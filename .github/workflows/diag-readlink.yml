@@ -18,6 +18,23 @@ jobs:
           curl -fsSL -o img.tgz https://github.com/Sentinel-Bluebuilder/sentinel-solana-node-manager/releases/download/node-image-0.3.11/sentinel-dvpnd-image-0.3.11-linux-amd64.tar.gz
           sudo docker load -i img.tgz | tee load.txt
           echo "IMG=$(sed -n 's/^Loaded image: //p' load.txt | head -1)" >> "$GITHUB_ENV"
+      - name: Image config and entrypoint
+        run: |
+          sudo docker image inspect "$IMG" --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
+          ep=$(sudo docker image inspect "$IMG" --format '{{index .Config.Entrypoint 0}}')
+          sudo docker run --rm --entrypoint /bin/cat "$IMG" "$ep" | head -60
+          sudo docker run --rm --entrypoint /bin/sh "$IMG" -c 'ls -l /bin/busybox /usr/bin/wg-quick /usr/bin/readlink; id; cat /etc/os-release | head -2; sed -n 1,15p /usr/bin/wg-quick'
+      - name: wg-quick under the app's settings
+        run: |
+          set +e
+          mkdir -p "$RUNNER_TEMP/home"
+          for mode in root-shell; do
+            sudo docker run --rm --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun --security-opt apparmor=unconfined \
+              --sysctl net.ipv4.ip_forward=1 -v "$RUNNER_TEMP/home:/root/.dvpnd" --entrypoint /bin/sh "$IMG" -c \
+              'printf "[Interface]\nPrivateKey = $(wg genkey 2>/dev/null || echo x)\nAddress = 10.9.0.1/24\n" > /tmp/t0.conf; chmod 600 /tmp/t0.conf; wg-quick up /tmp/t0.conf; echo rc=$?' 2>&1 | tail -8
+          done
+          echo "== host side"
+          ls -ld "$RUNNER_TEMP/home"; mount | grep -E " /home | /tmp " | head
       - name: Variants
         run: |
           set +e
