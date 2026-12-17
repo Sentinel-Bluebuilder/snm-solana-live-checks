@@ -31,6 +31,17 @@ jobs:
             grep -Fx "$at" exes.txt | sed "s|^|$n ($m): |"; done < profiles.txt
           echo "== attachments with globs (check by hand)"
           awk -F'|' '$3 ~ /[\*\{\[]/' profiles.txt | head -40
+      - name: Profile sources
+        run: |
+          set +e
+          dpkg -S /etc/apparmor.d/wg-quick /etc/apparmor.d/wg 2>&1
+          for f in /etc/apparmor.d/wg-quick /etc/apparmor.d/wg; do echo "===== $f"; cat "$f"; done
+          echo "===== every profile header"
+          grep -hE "^\s*profile " /etc/apparmor.d/* 2>/dev/null | sed 's/ flags.*//' | sort -u > heads.txt; wc -l < heads.txt
+          sudo docker run --rm --entrypoint /bin/sh "$IMG" -c 'for d in /bin /sbin /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin; do for f in $d/*; do [ -x "$f" ] && echo "$f"; done; done' > exes.txt
+          echo "== headers naming an image executable"
+          while read -r f; do grep -F " $f" heads.txt | sed "s|^|$f <- |"; done < exes.txt
+          b=$(basename -a $(cat exes.txt) | sort -u); for n in $b; do grep -E "^\s*profile $n[ {]" heads.txt; done | sort -u
       - name: Image config and entrypoint
         run: |
           sudo docker image inspect "$IMG" --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
