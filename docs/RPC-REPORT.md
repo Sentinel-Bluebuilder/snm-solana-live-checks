@@ -1,0 +1,110 @@
+# Blockchain calls: before and after (2026-12-14)
+
+How it works is in `SOLANA-MAPPING.md`, "RPC use". This page is the evidence.
+
+## Calls, measured
+
+Old and new code ran at the same time on two separate machines with their own internet address, against the public
+devnet server (`tools/rpc-load`).
+
+| Case | Old: calls, refused | New: calls, refused |
+|---|---|---|
+| 100 nodes, 15 min | 3,724, 74% | 591, 0 |
+| 100 nodes with pages open, 10 min | 2,863, 97% | 426, 0 |
+| 2 nodes with pages open, 12 min | 979, 43% | 476, 0 |
+| 2 nodes, 45 min | 3,494, 45% | 1,670, 0 |
+
+Most of the new calls are a one-time read of old payments (`getTransaction`). Without it:
+
+| Nodes | Old, per minute | New, per minute | New, per month |
+|---|---|---|---|
+| 2 | 14.1 | 1.1 | about 50,000 |
+| 100 | 307 (calculated: the server refused most) | 3.5 | about 150,000 |
+
+Helius gives 1,000,000 credits a month free. The old code used about 600,000 with 2 nodes and 13 million with 100.
+
+## Every setting
+
+Changed by clicking and by `settings.set`, then checked again after a restart, on Linux with its own wallet and node.
+
+| Setting | Proof |
+|---|---|
+| RPC endpoints | first one dead: calls, a node restart and a price change went through the second; key never shown, still works after a restart |
+| Most calls per second | set to 3: 37 calls under load, never more than 3 in a second |
+| Priority fee | 6,000 set: a node transaction cost 5,000 + 900 lamports on chain; 5,000 set: the wallet transaction carried 5,000 |
+| Image source, source folder | a node deployed from the download; a wrong folder is refused. A build from source was not run |
+| Docker socket | empty and right path connect, wrong path refused with the reason on the page |
+| Keep running in the tray | window closed: app stays (on), app ends (off) |
+| Stop nodes when the app quits | window closed and system quit, on and off: node stopped or running as chosen. The tray menu uses the same code and was not clicked |
+| Background refresh, 8 paces | `poll.watch` on pace at the defaults, at 20 s and 30 s, and as a hidden window |
+| Reset to defaults | changes the paces only |
+| Values out of range | refused with the allowed range |
+| Log out | the RPC key stays hidden on the page and in `settings.get` |
+
+## One node's life on devnet
+
+Deploy (14 calls, 0 refused), price change, paid test of 1 MB (10 calls, 0 refused), withdrawal, restart, removal,
+and the 1 tDVPN bond back an hour later, with an unusable localhost address first in the list.
+Balances and prices were read from the chain separately and matched.
+
+## Bugs found by these tests, fixed
+
+- A refused save showed a pop-up over "Save changes", so later saves did nothing. The reason is now on the page.
+- The priority fee never reached the node's own transactions.
+- `poll.set wallet=60 nodes=120`, as documented, was refused.
+- `poll.watch --hidden` failed although the timers were right.
+- An RPC address on this computer (`127.0.0.1`) was handed to nodes, which run in Docker and cannot reach it.
+- With a chosen speed, a method the server had used up was asked again and again.
+
+## Node software
+
+The node's own calls, measured on devnet on 2026-12-14. Old and new software ran side by side on one machine, each behind
+its own counter, with real outside users connecting to both. Released 2026-12-14 as node image 0.3.11; a node takes it at its next restart from the app.
+
+| Case | Old | New |
+|---|---|---|
+| Setting up a node, app and node together | 48 calls, 3 refused | 31 calls, 0 refused |
+| 25.6 min, one user paying by the hour, plus outside users | 130 | 25 |
+| 21.6 min, no paying user, 3 logins by outside users | 72 | 15 |
+| One 100 MB session paid by the GB | 4 | 1 |
+
+How: one read of up to 100 accounts every 5 min while somebody pays and every 15 min otherwise replaces the separate timers.
+A payment voucher is judged from the stored copy; before the node says no, it reads the chain once and judges again.
+A transaction takes 5 calls instead of one status question after another.
+
+What was tried on the running new node:
+
+| Test | Result |
+|---|---|
+| RPC refuses everything for 2.5 min during paid sessions | sessions went on |
+| User starts closing the payment channel in a session | the node was restarted a minute later, ended the session at once and collected the money. Without a restart it notices at its next read, at most 5 min later; the user must wait 2 h to take money out |
+| Node restart | open payment channels, tickets and records kept |
+| Old to new to old software on the same data | same database layout, nothing lost |
+| Collect and withdraw | 0.248865 + 0.296711 tDVPN left the nodes, exactly that arrived in the wallet |
+| User adds money during a session | old and new alike: the session still ends at the first amount, the added money stays in the channel |
+
+Also in our fork: reading open channels in batches (`cf01424`) and the clock check that waits for a new block.
+
+## App while nobody is there
+
+After 5 minutes without any input the app uses its hidden-window pace, also on open pages. The first movement refreshes at once.
+Measured: 2 calls in 10 min on Overview, 4 on Settings, 1 call within 4 s of the first movement.
+
+How to do the same in another project: `RPC-EFFICIENCY-GUIDE.md`.
+
+## Facts, checked at the source on 2026-12-14
+
+| Fact | Source | Result |
+|---|---|---|
+| Public devnet limits per method | [Solana docs](https://solana.com/docs/references/clusters); the server's own headers | Docs say 40 per 10 s. The server says 10 for `getTransaction` and `getSignatureStatuses`, 50 for `getMultipleAccounts`, 150 for `getBalance`. We follow the server |
+| Same limit seen by others | [x402-doctor #398](https://github.com/Fizzl13/x402-doctor/pull/398) | Confirmed |
+| Helius: 1M free, 10M for $49, $5 per extra million, scan = 10 credits | [plans](https://www.helius.dev/docs/billing/plans), [credits](https://www.helius.dev/docs/billing/credits) | Confirmed |
+| Error codes -32004, -32005, -32014, -32016, -32020 | [Agave source](https://github.com/anza-xyz/agave/blob/master/rpc-client-types/src/custom_error.rs) | Confirmed |
+| 100 accounts per call | [Agave source](https://github.com/anza-xyz/agave/blob/master/rpc-client-types/src/request.rs) | Confirmed |
+| Sign again only after the old one expired | [Solana, retrying transactions](https://solana.com/docs/core/transactions/retry) | Confirmed. The docs still say 79 s to expiry |
+| Blocks every 200 ms now | [Solana, reduced slot times](https://solana.com/upgrades/reduced-slot-times) | Confirmed. Devnet makes 250 a minute, so 150 blocks take about 36 s |
+| Priority fee: price per unit, or one total in the new format | [Solana fees](https://solana.com/docs/core/fees/fee-structure), [SIMD-0385](https://github.com/solana-foundation/solana-improvement-documents/blob/main/proposals/0385-transaction-v1.md) | Confirmed, and seen on chain |
+| `@solana/web3.js` 1.99.0 | [npm](https://www.npmjs.com/package/@solana/web3.js), [advisory](https://github.com/advisories/GHSA-jcxm-7wvp-g6p5) | Not affected. The newest line is 3.x; moving is a separate job |
+| Electron ends without `before-quit` when Windows shuts down | [Electron docs](https://www.electronjs.org/docs/latest/api/app#event-before-quit) | Confirmed. Nodes are then stopped by Docker, not by the app, and start again with Docker |
+| Docker does not restart a container that was stopped by hand | [Docker docs](https://docs.docker.com/engine/containers/start-containers-automatically/) | Confirmed |
+| Cloud prices | [machines](https://cloud.google.com/compute/all-pricing), [disks](https://cloud.google.com/compute/disks-image-pricing), [addresses](https://cloud.google.com/vpc/network-pricing) | e2-standard-8 $0.268 an hour, address in use $0.005 an hour, disk $0.04 to $0.10 per GB a month |

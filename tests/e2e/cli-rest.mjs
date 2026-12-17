@@ -1,0 +1,826 @@
+#!/usr/bin/env node
+/**
+ * Every CLI command cli-e2e.mjs does not reach: earnings, watched nodes, wallet recovery, saved
+ * logins, chain host, several protocols per node, Docker controls, forgetting a lost server and
+ * the standalone client (bin/sentinel-node-manager.js).
+ *
+ * Runs against the RUNNING app, like cli-e2e.mjs, one phase per call, because two steps need the
+ * app restarted in between (see --help). Every call is appended to cli-rest-state.json with the
+ * reply, recovery phrases removed, so `--phase coverage` can fail on a command nobody ran: the
+ * command list is read from the app's own `help`, never from a list kept here.
+ */
+
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { connectCli, sleep } from '../../scripts/e2e/nm032/nm032-cli.mjs';
+
+// ─── options ───
+
+const USAGE = `Usage: node tests/e2e/cli-rest.mjs --phase <name> [options]
+
+Phases, in order (after cli-e2e.mjs --keep):
+  read        earnings, watched nodes, wallet scan, saved logins, updater, error handling
+  protocols   several protocols on the kept local node, paid session on each
+  sessions    nodes.session and nodes.closeSession on a paying client that lost its connection
+  remote      ssh.test, host key, chain host, remote deploy with several protocols + HNS
+              --- restart the app ---
+  reconnect   nodes.reconnect --remember, saved logins
+              --- stop the app, run --phase lose (edits store.json), start the app ---
+  lose        offline: drop the remote node from the app's list
+  adopt       nodes.discover, nodes.discovered, nodes.recoveryServers, nodes.adopt
+  docker      docker.start / quit / forceQuit (refused on Linux), stopAllSentinel, start again
+  client      the standalone client: one command, errors, watcher, piped input, agent
+  remove      nodes.remove on every node of this app
+  bond        waits for the next bond to unlock, nodes.withdrawBond (start it before the 1 h is over)
+              --- make the second node's server refuse the login before its bond unlocks ---
+  forget      the server is gone: the funds come back, nodes.forgetServer closes the rest
+  coverage    every command in \`help\` was run and passed at least once
+
+Options:
+  --ssh-host <ip> --ssh-user <name> --ssh-key <file>   second node's server
+  --ssh-port <n>                                       its SSH port (default 22)
+  --public-host <ip>                                   address clients dial (default: --ssh-host; must be public)
+  --port <n>                                           second node's first port (default 23000)
+  --watch <address>                                    a node this app does not manage
+`;
+const argv = process.argv.slice(2);
+const opt = (n, d) => {
+  const i = argv.indexOf(`--${n}`);
+  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d;
+};
+if (argv.includes('--help') || argv.includes('-h')) {
+  process.stdout.write(USAGE);
+  process.exit(0);
+}
+const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch'];
+const unknown = argv.filter((a) => a.startsWith('--') && !KNOWN.includes(a.slice(2)));
+if (!opt('phase') || unknown.length) {
+  process.stderr.write(`${unknown.length ? `Unknown option ${unknown.join(', ')}\n` : ''}${USAGE}`);
+  process.exit(2);
+}
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ROOT = path.resolve(HERE, '..', '..');
+const STATE_FILE = path.join(HERE, 'cli-rest-state.json');
+const PHASE = opt('phase');
+const SSH = { host: opt('ssh-host'), user: opt('ssh-user'), key: opt('ssh-key'), port: Number(opt('ssh-port', '22')) };
+const PUBLIC_HOST = opt('public-host', SSH.host);
+const PORT2 = Number(opt('port', '23000'));
+const TX_GAP_MS = 7_000;
+const BITS = { wireguard: 1, v2ray: 2, openvpn: 4, amneziawg: 8, xray: 16, hysteria2: 32 };
+const sshFlags = () => `--ssh-host ${SSH.host} --ssh-port ${SSH.port} --ssh-user ${SSH.user} --ssh-key-file "${SSH.key}"`;
+
+// ─── state, checks ───
+
+const state = JSON.parse(await fs.readFile(STATE_FILE, 'utf8').catch((err) => {
+  if (err.code !== 'ENOENT') throw err;
+  return '{"checks":[],"calls":{}}';
+}));
+const saveState = () => fs.writeFile(STATE_FILE, JSON.stringify(state, null, 2));
+
+const redact = (t) => String(t)
+  .replace(/("mnemonic"\s*:\s*)"[^"]*"/gi, '$1"<24 words>"')
+  .replace(/\?[^\s'"\\]*key=[^\s'"\\]*/gi, '?***');
+
+let failed = 0;
+async function check(name, fn) {
+  const t0 = Date.now();
+  let status = 'PASS';
+  let detail;
+  try {
+    detail = (await fn()) ?? '';
+  } catch (err) {
+    status = 'FAIL';
+    detail = err.message;
+    failed += 1;
+  }
+  state.checks.push({ phase: PHASE, name, status, detail: redact(detail).slice(0, 400), ms: Date.now() - t0, at: new Date().toISOString() });
+  console.log(`  ${status}  ${name}  - ${redact(detail).slice(0, 260)}  (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
+  await saveState();
+  return status === 'PASS';
+}
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+let cli;
+async function run(line, timeoutMs) {
+  const r = await cli.run(line, timeoutMs);
+  const name = line.split(' ')[0];
+  const c = (state.calls[name] ??= { ok: 0, refused: 0, samples: [] });
+  let inner = r.ok;
+  try {
+    const j = JSON.parse(r.text);
+    if (j && (j.ok === false || j.started === false || j.quit === false)) inner = false;
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err; // plain-text replies are valid
+  }
+  if (inner) c.ok += 1;
+  else c.refused += 1;
+  if (c.samples.length < 6) c.samples.push({ line: redact(line), ok: r.ok, reply: redact(r.ok ? r.text : r.error).slice(0, 3000) });
+  return r;
+}
+async function call(line, timeoutMs) {
+  const r = await run(line, timeoutMs);
+  if (!r.ok) throw new Error(`${line.split(' ')[0]}: ${r.error}`);
+  if (r.text === '(ok — no value)') return undefined;
+  try {
+    return JSON.parse(r.text);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return r.text;
+  }
+}
+/** Refused: either the command threw, or it answered { ok: false }. Returns the reason. */
+async function refused(line, timeoutMs) {
+  const r = await run(line, timeoutMs);
+  if (!r.ok) return r.error;
+  let j;
+  try {
+    j = JSON.parse(r.text);
+  } catch (err) {
+    throw new Error(`expected a refusal, got: ${r.text.slice(0, 120)} (${err.message})`);
+  }
+  assert(j && (j.ok === false || j.error), `expected a refusal, got: ${r.text.slice(0, 160)}`);
+  return j.error;
+}
+const nodes = () => call('nodes.list');
+const localNode = async () => (await nodes()).find((n) => n.target === 'local' && !n.removalStage);
+const remoteNode = async () => (await nodes()).find((n) => n.target === 'remote' && !n.removalStage);
+
+async function waitDeploy(jobId) {
+  for (let i = 0; i < 180; i += 1) {
+    const st = await call(`deploy.status ${jobId}`);
+    if (st?.phase === 'done') return st;
+    if (st?.phase === 'error' || st?.phase === 'cancelled') throw new Error(`deploy ${st.phase}: ${st.log}`);
+    await sleep(5_000);
+  }
+  throw new Error('deploy did not finish in 15 minutes');
+}
+
+async function paidSession(nodeId, service, where = 'host') {
+  await sleep(TX_GAP_MS);
+  const r = await call(`nodes.test ${nodeId} --client ${where} --service ${service}`, 420_000);
+  assert(r.ok, r.error ?? r.unsupported ?? r.blockedUpstream ?? 'session failed');
+  assert(r.serviceType === service, `asked for ${service}, the session ran over ${r.serviceType}`);
+  assert(r.downloadedBytes > 0 && r.revenueAfter > r.revenueBefore, `bytes ${r.downloadedBytes}, revenue ${r.revenueBefore} -> ${r.revenueAfter}`);
+  return `${r.downloadedBytes} B, revenue ${r.revenueBefore} -> ${r.revenueAfter}, client on ${r.clientOn}`;
+}
+
+// ─── phases ───
+
+const phases = {
+  async read() {
+    // Replies kept in the state file, so docs/CLI.md can be compared with what the app really sends.
+    await check('every read-only command answers', async () => {
+      const id = (await localNode())?.id;
+      assert(id, 'no local node');
+      const lines = ['system.report', 'program.status', 'docker.overview', 'settings.get', 'settings.chainHealth', 'wallet.get', 'wallet.refreshBalance',
+        'wallet.qrSvg --text x', 'events.list --limit 3', 'deploy.status', 'updater.status', 'nodes.sweepTestChannels --dry-run', 'nodes.cleanHostLeftovers --dry-run', 'system.exportDiagnostics',
+        ...['status', 'chain', 'leases', 'inspect', 'daemon', 'sessions', 'positions', 'redemptions', 'logs', 'specs'].map((c) => `nodes.${c} ${id}`), `nodes.exportLogs ${id} --format txt`];
+      for (const line of lines) await call(line, 180_000);
+      // cli-e2e published them many transactions ago; they must still be found.
+      assert((await call(`nodes.specs ${id}`))?.memo?.includes('specs:v1'), 'nodes.specs no longer finds the published specs');
+      return `${lines.length} commands`;
+    });
+    for (const range of ['24h', '7d', '30d', '90d', 'all']) {
+      await check(`earnings.summary --range ${range}`, async () => {
+        const r = await call(`earnings.summary --range ${range}`);
+        assert(r.range === range && Array.isArray(r.bars) && r.hours.length === 24, JSON.stringify(r).slice(0, 160));
+        const sum = r.bars.reduce((a, b) => a + b.values.reduce((x, y) => x + y, 0), 0);
+        assert(Math.abs(sum - r.earned) < 1e-6, `bars add up to ${sum}, earned says ${r.earned}`);
+        return `earned ${r.earned}, lifetime ${r.lifetime}, ${r.bars.length} bars by ${r.bucket}`;
+      });
+    }
+    await check('earnings.summary --split country / none, --nodeId', async () => {
+      const n = await localNode();
+      const c = await call('earnings.summary --split country');
+      const one = await call(`earnings.summary --split none --nodeId ${n.id}`);
+      assert(one.keys.join() === 'all', `keys ${one.keys}`);
+      return `country keys [${c.keys}], this node ${one.earned}`;
+    });
+    await check('earnings.nodes', async () => {
+      const r = await call('earnings.nodes --range all');
+      assert(Array.isArray(r) && r.length > 0 && r.every((x) => x.trend.length === 12), JSON.stringify(r).slice(0, 160));
+      return `${r.length} node(s), ${r.map((x) => x.earned)}`;
+    });
+    await check('earnings.payouts shows the withdrawal made by cli-e2e', async () => {
+      const r = await call('earnings.payouts');
+      assert(r.some((p) => p.kind === 'withdraw' && p.txHash), JSON.stringify(r).slice(0, 160));
+      return `${r.length} payout(s)`;
+    });
+    await check('earnings.months', async () => {
+      const r = await call('earnings.months');
+      assert(r.length > 0 && /^\d{4}-\d{2}$/.test(r[0].month), JSON.stringify(r).slice(0, 160));
+      return JSON.stringify(r[0]);
+    });
+    for (const what of ['earnings', 'payouts', 'months']) {
+      await check(`earnings.export --what ${what}`, async () => {
+        const r = await call(`earnings.export --what ${what}`);
+        const text = await fs.readFile(r.path, 'utf8');
+        assert(r.ok && text.split('\n').filter(Boolean).length > 1, `file has no rows: ${text.slice(0, 120)}`);
+        return `${path.basename(r.path)}: ${text.split('\n')[0]}`;
+      });
+    }
+    await check('earnings commands refuse a bad range / split / export', async () => [
+      await refused('earnings.summary --range 5m'),
+      await refused('earnings.summary --split colour'),
+      await refused('earnings.export --what everything'),
+    ].join(' | '));
+
+    // Run after `cli-e2e.mjs`, so this node has served paid sessions.
+    await check('usage.*: every list agrees with usage.summary', async () => {
+      const sum = await call('usage.summary --range all');
+      const total = Object.values(sum.byPayment).reduce((a, b) => a + b.rx + b.tx, 0);
+      assert(total > 0, `no traffic recorded: ${JSON.stringify(sum).slice(0, 160)}`);
+      const perNode = (await call('usage.nodes --range all')).reduce((a, b) => a + b.rx + b.tx, 0);
+      const perMonth = (await call('usage.months')).reduce((a, b) => a + b.rx + b.tx, 0);
+      const sessions = await call('usage.sessions --range all --limit 500');
+      const perSession = sessions.rows.reduce((a, b) => a + b.rx + b.tx, 0);
+      const users = await call('usage.users --range all --limit 500');
+      const perUser = users.rows.reduce((a, b) => a + b.rx + b.tx, users.unnamed.rx + users.unnamed.tx);
+      for (const [name, v] of Object.entries({ perNode, perMonth, perUser })) assert(v === total, `${name} ${v}, summary ${total}`);
+      if (sessions.total <= 500) assert(perSession === total, `sessions ${perSession}, summary ${total}`);
+      return `${total} bytes, ${sessions.total} sessions, ${users.total} users`;
+    });
+    for (const what of ['usage', 'users', 'sessions', 'months']) {
+      await check(`usage.export --what ${what}`, async () => {
+        const r = await call(`usage.export --what ${what} --range all`);
+        const text = await fs.readFile(r.path, 'utf8');
+        assert(r.ok && text.split('\n').filter(Boolean).length > 1, `file has no rows: ${text.slice(0, 120)}`);
+        return `${path.basename(r.path)}: ${text.split('\n')[0]}`;
+      });
+    }
+    await check('earnings.payments and earnings.subscriptions', async () => {
+      const p = await call('earnings.payments --range all');
+      assert(p.total > 0 && p.rows.every((x) => x.type === 'p2p' && x.signature), JSON.stringify(p).slice(0, 160));
+      const s = await call('earnings.subscriptions');
+      assert(Array.isArray(s.providers) && Array.isArray(s.unleased), JSON.stringify(s).slice(0, 160));
+      return `${p.total} payment(s), ${s.providers.length} provider(s)`;
+    });
+    await check('nodes.setHost: a wrong address changes nothing, a right one works', async () => {
+      const n = await localNode();
+      const reason = await refused(`nodes.setHost ${n.id} --host "not a host"`);
+      const after = await localNode();
+      assert(JSON.stringify(after.remoteUrl) === JSON.stringify(n.remoteUrl), `address changed to ${after.remoteUrl}`);
+      // The same address given again must be accepted, and the node must stay online with it.
+      const host = n.remoteUrl.replace(/^https?:\/\//, '').replace(/:\d+$/, '');
+      const r = await call(`nodes.setHost ${n.id} --host ${host}`, 300_000);
+      assert(r?.ok, JSON.stringify(r));
+      for (let i = 0; i < 30 && (await call(`nodes.status ${n.id}`)).health?.state !== 'online'; i++) await sleep(5_000);
+      assert((await call(`nodes.status ${n.id}`)).health?.state === 'online', 'the node did not come back online');
+      assert((await localNode()).remoteUrl === n.remoteUrl, 'the address changed');
+      return `${reason} | same address accepted, node online`;
+    });
+
+    const foreign = opt('watch');
+    await check('nodes.watch a node this app does not manage', async () => {
+      const r = await call(`nodes.watch ${foreign} --label "someone else"`);
+      assert(r.address === foreign && r.label === 'someone else' && r.chain?.owner, JSON.stringify(r).slice(0, 200));
+      return `owner ${r.chain.owner}`;
+    });
+    await check('nodes.watched lists it with its chain state', async () => {
+      const r = await call('nodes.watched');
+      assert(r.length === 1 && r[0].address === foreign && r[0].chain, JSON.stringify(r).slice(0, 200));
+      return `${r.length} watched`;
+    });
+    await check('nodes.chain and nodes.leases take that address', async () => {
+      const c = await call(`nodes.chain ${foreign}`);
+      const l = await call(`nodes.leases ${foreign}`, 180_000);
+      assert(c.owner && Array.isArray(l), 'unexpected shape');
+      return `status ${c.status}, ${l.length} lease(s)`;
+    });
+    await check('nodes.watch refuses its own node, a wallet address and a typo', async () => {
+      const own = await localNode();
+      const wallet = (await call('wallet.get')).address;
+      return [await refused(`nodes.watch ${own.nodePda}`), await refused(`nodes.watch ${wallet}`), await refused('nodes.watch notanaddress')].join(' | ');
+    });
+    await check('nodes.unwatch, then nothing is watched', async () => {
+      assert((await call(`nodes.unwatch ${foreign}`)).removed === true, 'not removed');
+      assert((await call(`nodes.unwatch ${foreign}`)).removed === false, 'removed twice');
+      assert((await call('nodes.watched')).length === 0, 'still watched');
+      return 'removed once, second call says removed:false';
+    });
+    await check('nodes.discover: the managed node is not reported as missing', async () => {
+      const own = await localNode();
+      const r = await call('nodes.discover', 300_000);
+      assert(r.scannedTxs > 0 && r.alreadyManaged >= 1, JSON.stringify(r).slice(0, 200));
+      assert(!r.found.some((f) => f.operatorAddress === own.operatorAddress), 'the managed node is in found');
+      return `scanned ${r.scannedTxs}, managed ${r.alreadyManaged}, found ${r.found.length}, funded only ${r.fundedOnly}`;
+    });
+    await check('nodes.discover --wallet reads another wallet and saves nothing', async () => {
+      const before = JSON.stringify(await call('nodes.discovered'));
+      const own = await localNode();
+      const r = await call(`nodes.discover --wallet ${own.operatorAddress}`, 300_000);
+      assert(JSON.stringify(await call('nodes.discovered')) === before, 'the saved list changed');
+      return `scanned ${r.scannedTxs}, found ${r.found.length}`;
+    });
+    await check('nodes.recoveryServers / logins.list', async () => {
+      const s = await call('nodes.recoveryServers');
+      const l = await call('logins.list');
+      assert(Array.isArray(s) && Array.isArray(l), 'not lists');
+      return `${s.length} server(s), ${l.length} saved login(s)`;
+    });
+    await check('logins.forget for a host with no login says removed:false', async () => {
+      const r = await call('logins.forget --ssh-host 192.0.2.9');
+      assert(r.removed === false, JSON.stringify(r));
+      return 'removed:false';
+    });
+    await check('updater.status / check / install say updates are off', async () => {
+      const s = await call('updater.status');
+      const c = await call('updater.check');
+      const i = await refused('updater.install');
+      assert(/disabled/i.test(s.error) && /disabled/i.test(c.error), JSON.stringify(s));
+      return i;
+    });
+    await check('nodes.history for every window, positional and --nodeId', async () => {
+      const n = await localNode();
+      const out = [];
+      for (const w of ['1h', '24h', '7d', '30d']) out.push((await call(`nodes.history ${n.id} --window ${w}`)).length);
+      await call(`nodes.history --nodeId ${n.id} --window 1h`);
+      return `samples ${out}`;
+    });
+    await check('nodes.exportLogs --format log / json / given lines; bad format refused', async () => {
+      const n = await localNode();
+      const a = await call(`nodes.exportLogs ${n.id} --format log`);
+      const b = await call(`nodes.exportLogs ${n.id} --format json --lines '["one","two"]'`);
+      const text = await fs.readFile(b.path, 'utf8');
+      JSON.parse(text);
+      assert(text.includes('two'), 'given lines not written');
+      await fs.access(a.path);
+      return refused(`nodes.exportLogs ${n.id} --format pdf`);
+    });
+    await check('nodes.forgetServer / withdrawBond refused on a running node', async () => {
+      const n = await localNode();
+      return `${await refused(`nodes.forgetServer ${n.id}`)} | ${await refused(`nodes.withdrawBond ${n.id}`)}`;
+    });
+    await check('every command refuses an undeclared flag', async () => {
+      const names = await commandNames();
+      for (const name of names) {
+        const r = await cli.run(`${name} --zz-not-a-flag 1`);
+        assert(!r.ok && /Unknown flag/.test(r.error), `${name}: ${r.ok ? 'ran' : r.error}`);
+        const h = await cli.run(`help ${name}`);
+        assert(h.ok && h.text.startsWith(`${name} — `) && h.text.includes('Usage:'), `help ${name}: ${h.text || h.error}`);
+      }
+      return `${names.length} commands, each with working help`;
+    });
+  },
+
+  async protocols() {
+    const n = await localNode();
+    await check('nodes.setProtocols wireguard,v2ray,xray -> chain mask 19', async () => {
+      const r = await call(`nodes.setProtocols ${n.id} --protocols wireguard,v2ray,xray`, 480_000);
+      assert(r.ok, r.error);
+      const c = await call(`nodes.chain ${n.id}`);
+      assert(c.protocols === BITS.wireguard + BITS.v2ray + BITS.xray, `chain mask ${c.protocols}`);
+      const rec = await call(`nodes.get ${n.id}`);
+      assert(rec.serviceTypes.join() === 'wireguard,v2ray,xray', `record ${rec.serviceTypes}`);
+      return `mask ${c.protocols}, ${rec.portCount ?? 5} ports`;
+    });
+    for (const p of ['wireguard', 'v2ray', 'xray']) await check(`nodes.test --service ${p} (one of three)`, () => paidSession(n.id, p));
+    await check('nodes.test refuses a protocol the node does not serve', () => refused(`nodes.test ${n.id} --service openvpn`, 120_000));
+    await check('nodes.setProtocols refuses an unknown protocol', () => refused(`nodes.setProtocols ${n.id} --protocols wireguard,ipsec`));
+    await check('nodes.setProtocol (one) on a node serving several: chain and record agree', async () => {
+      const r = await call(`nodes.setProtocol ${n.id} --service v2ray`, 480_000);
+      assert(r.ok, r.error);
+      const c = await call(`nodes.chain ${n.id}`);
+      const rec = await call(`nodes.get ${n.id}`);
+      const listed = rec.serviceTypes ?? [rec.serviceType];
+      assert(c.protocols === BITS.v2ray, `chain mask ${c.protocols}`);
+      assert(listed.join() === 'v2ray', `the chain says v2ray only, the app's record says ${listed}`);
+      return 'v2ray only, on chain and in the record';
+    });
+    await check('nodes.test over it', () => paidSession(n.id, 'v2ray'));
+    await check('nodes.setProtocols back to wireguard alone', async () => {
+      const r = await call(`nodes.setProtocols ${n.id} --protocols wireguard`, 480_000);
+      assert(r.ok, r.error);
+      const c = await call(`nodes.chain ${n.id}`);
+      assert(c.protocols === BITS.wireguard, `chain mask ${c.protocols}`);
+      return 'mask 1';
+    });
+  },
+
+  async sessions() {
+    // One connection runs its commands one by one, so a session cannot be read while nodes.test runs.
+    // Cut the test's client off mid-session instead: the node keeps its place, as for any lost connection.
+    const n = await localNode();
+    assert(n, 'no running local node');
+    const service = (n.serviceTypes ?? [n.serviceType])[0];
+    const docker = (...args) =>
+      new Promise((resolve, reject) => {
+        execFile('docker', args, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, out, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(0, 300))) : resolve(out.trim())));
+      });
+    const nodeBox = await docker('ps', '-q', '--filter', `label=sentinel-sol.node-id=${n.id}`);
+    assert(nodeBox, 'the node has no container here');
+    const open = async () => {
+      const r = JSON.parse(await docker('exec', nodeBox, 'sentinel-dvpn', '--home', '/root/.dvpnd/ctl', '--output', 'json', 'node', 'sessions', '--instance', 'n1'));
+      return (r.sessions ?? r).filter((x) => x.status !== 'closed');
+    };
+    /** Only this test's own client: it has the test marker and uses this node's folder. */
+    const clientBox = async () => {
+      for (const id of (await docker('ps', '-q')).split(/\s+/).filter(Boolean)) {
+        const [c] = JSON.parse(await docker('inspect', id).catch(() => '[null]'));
+        if (c?.Config.Env.some((e) => e.startsWith('TC=test-client-')) && c.HostConfig.Binds.some((b) => b.includes(n.id))) return id;
+      }
+      return undefined;
+    };
+    let sid;
+    await check('nodes.sessions and nodes.session show a client whose connection was lost', async () => {
+      let over = false;
+      const test = run(`nodes.test ${n.id} --service ${service}`, 420_000).finally(() => {
+        over = true;
+      });
+      let box;
+      while (!over && !(await open()).length) await sleep(300);
+      box = await clientBox();
+      assert(box, 'the client was gone before it could be cut off');
+      await docker('kill', box);
+      const end = JSON.parse((await test).text);
+      assert(!end.ok, 'the cut-off test still says ok');
+      const list = await call(`nodes.sessions ${n.id}`);
+      assert(list.length === 1, `${list.length} sessions listed`);
+      sid = list[0].id;
+      const one = await call(`nodes.session ${n.id} --id ${sid}`);
+      assert(JSON.stringify(one).includes(sid), JSON.stringify(one));
+      return `list: ${JSON.stringify(list[0])} | one: ${JSON.stringify(one).slice(0, 400)} | test: ${end.error}`;
+    });
+    await check('nodes.closeSession frees its place', async () => {
+      assert(sid, 'no session to close');
+      const r = await call(`nodes.closeSession ${n.id} --id ${sid}`);
+      assert(r.ok, r.error);
+      assert((await call(`nodes.sessions ${n.id}`)).length === 0, 'still listed after closing');
+      assert((await open()).length === 0, 'the node itself still has it open');
+      return JSON.stringify(r).slice(0, 300);
+    });
+    await sleep(TX_GAP_MS);
+    await check('the node still serves the next client', () => paidSession(n.id, service));
+    await check('an unknown session is refused', async () => `${await refused(`nodes.session ${n.id} --id nope`)} | ${await refused(`nodes.closeSession ${n.id} --id nope`)}`);
+  },
+
+  async remote() {
+    await check('ssh.test with a key file', async () => {
+      const r = await call(`ssh.test --host ${SSH.host} --port ${SSH.port} --username ${SSH.user} --key-file "${SSH.key}"`);
+      assert(r.ok, r.message);
+      return `${r.osInfo} ${r.latencyMs} ms`;
+    });
+    await check('ssh.test with a wrong password is refused', async () => {
+      const r = await call(`ssh.test --host ${SSH.host} --username ${SSH.user} --port ${SSH.port} --password wrong`, 60_000);
+      assert(r.ok === false, 'a wrong password was accepted');
+      return r.message;
+    });
+    await check('ssh.forgetHostKey, then the server can be trusted again', async () => {
+      const f = await call(`ssh.forgetHostKey --host ${SSH.host} --port ${SSH.port}`);
+      assert(f.ok, JSON.stringify(f));
+      const r = await call(`ssh.test --host ${SSH.host} --port ${SSH.port} --username ${SSH.user} --key-file "${SSH.key}"`);
+      assert(r.ok, r.message);
+      return 'forgotten, reconnected';
+    });
+    await check('nodes.chainHost: set, show, forget, show', async () => {
+      assert((await call('nodes.chainHost')).label === null, 'a chain host was already set');
+      const s = await call(`nodes.chainHost ${sshFlags()}`, 600_000);
+      assert(s.ok && s.label === `${SSH.user}@${SSH.host}:${SSH.port}`, JSON.stringify(s));
+      assert((await call('nodes.chainHost')).label === s.label, 'not shown');
+      assert((await call('nodes.chainHost --off')).ok, 'not forgotten');
+      assert((await call('nodes.chainHost')).label === null, 'still shown');
+      return s.label;
+    });
+    await check('deploy.start refuses --service with --protocols, and ssh flags without a host', async () => [
+      await refused('deploy.start --target local --moniker x --gb 1 --hr 1 --service wireguard --protocols xray --port 25000'),
+      await refused('deploy.start --target remote --moniker x --gb 1 --hr 1 --service wireguard --port 25000 --ssh-user root'),
+      await refused('deploy.start --target remote --moniker x --gb 1 --hr 1 --service wireguard --port 25000'),
+    ].join(' | '));
+    const ok = await check('deploy.start --target remote --protocols wireguard,hysteria2 --hns', async () => {
+      await sleep(TX_GAP_MS);
+      const j = await call(`deploy.start --target remote --moniker cli-rest --gb 0.002 --hr 0.001 --lease 0.003 --protocols wireguard,hysteria2 --port ${PORT2} --host ${PUBLIC_HOST} --country US --hns ${sshFlags()}`);
+      await waitDeploy(j.jobId);
+      const all = await call('deploy.status');
+      assert(all.some((f) => f.jobId === j.jobId), 'deploy.status without a job id does not list it');
+      const c = await call(`nodes.chain ${j.nodeId}`);
+      assert(c.protocols === BITS.wireguard + BITS.hysteria2, `chain mask ${c.protocols}`);
+      state.remoteId = j.nodeId;
+      return `${j.nodeId}, mask ${c.protocols}, country ${c.country}`;
+    });
+    if (!ok) return;
+    const id = state.remoteId;
+    await check('nodes.inspect: reachable, TLS pin matches, discoverable', async () => {
+      const r = await call(`nodes.inspect ${id}`, 180_000);
+      assert(r.reachable && r.tlsPinMatches && r.discoverable, r.guidance ?? r.error ?? JSON.stringify(r).slice(0, 200));
+      return 'all three';
+    });
+    await check('nodes.test --client here --service hysteria2 (client outside the server)', () => paidSession(id, 'hysteria2', 'here'));
+    await check('nodes.status: hnsd runs and the node is Online', async () => {
+      const r = await call(`nodes.status ${id}`, 180_000);
+      assert(r.hnsdRunning === true && r.reachable, JSON.stringify({ ...r, logTail: undefined }).slice(0, 300));
+      return `health ${JSON.stringify(r.health)}, sync ${JSON.stringify(r.hnsSync)}`;
+    });
+    await check('nodes.cleanHostLeftovers --dry-run on the server spares the live node', async () => {
+      const r = await call(`nodes.cleanHostLeftovers --dry-run ${sshFlags()}`, 180_000);
+      assert(!r.found.some((f) => f.nodeId === id), 'the live node is listed as a leftover');
+      return `${r.host}: ${r.found.length} leftover(s)`;
+    });
+  },
+
+  async reconnect() {
+    await check('after a restart the server node waits for a login', async () => {
+      const s = (await call('nodes.recoveryServers')).find((x) => x.host === SSH.host);
+      assert(s && s.connected === false && s.listedWaiting >= 1, JSON.stringify(s));
+      return JSON.stringify(s);
+    });
+    await check('nodes.reconnect --remember', async () => {
+      const r = await call(`nodes.reconnect ${sshFlags()} --remember`, 180_000);
+      assert(r.ok && r.saved === true && r.nodes.includes('cli-rest'), JSON.stringify(r));
+      return JSON.stringify(r);
+    });
+    await check('logins.list shows the login without the secret', async () => {
+      const r = await call('logins.list');
+      assert(r.length === 1 && r[0].method === 'key' && !/PRIVATE KEY/.test(JSON.stringify(r)), JSON.stringify(r).slice(0, 200));
+      return JSON.stringify(r[0]);
+    });
+    await check('the server node can be managed again', async () => {
+      const n = await remoteNode();
+      const r = await call(`nodes.daemon ${n.id}`, 120_000);
+      return JSON.stringify(r).slice(0, 120);
+    });
+    await check('logins.forget', async () => {
+      const r = await call(`logins.forget --ssh-host ${SSH.host} --ssh-port ${SSH.port}`);
+      assert(r.removed === true && (await call('logins.list')).length === 0, 'still saved');
+      return 'forgotten';
+    });
+  },
+
+  async lose() {
+    const base = process.platform === 'win32' ? process.env.APPDATA
+      : process.platform === 'darwin' ? path.join(os.homedir(), 'Library', 'Application Support')
+        : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
+    const dir = path.join(base, 'sentinel-node-manager-solana');
+    for (const f of ['store.json', 'store.json.bak']) {
+      const file = path.join(dir, f);
+      const raw = await fs.readFile(file, 'utf8').catch((err) => {
+        if (err.code !== 'ENOENT') throw err;
+        return null;
+      });
+      if (!raw) continue;
+      await fs.writeFile(`${file}.before-lose`, raw);
+      const s = JSON.parse(raw);
+      const gone = s.nodes.filter((n) => n.target === 'remote').map((n) => n.id);
+      s.nodes = s.nodes.filter((n) => n.target !== 'remote');
+      for (const id of gone) delete s.nodeBackups[id];
+      await fs.writeFile(file, JSON.stringify(s, null, 2));
+      console.log(`  ${f}: dropped ${gone.join(', ')}`);
+    }
+  },
+
+  async adopt() {
+    await check('nodes.discover finds the lost node from the wallet', async () => {
+      assert(!(await nodes()).some((n) => n.id === state.remoteId), 'the node is still in the list');
+      const r = await call('nodes.discover', 300_000);
+      const f = r.found.filter((x) => x.host === PUBLIC_HOST);
+      assert(f.length === 1, JSON.stringify(r).slice(0, 300));
+      state.lostOwner = f[0].operatorAddress;
+      return `${f[0].moniker} on ${f[0].host}`;
+    });
+    await check('nodes.discovered / nodes.recoveryServers offer it', async () => {
+      const d = await call('nodes.discovered');
+      const s = (await call('nodes.recoveryServers')).find((x) => x.host === PUBLIC_HOST || x.host === SSH.host);
+      assert(d.some((x) => x.operatorAddress === state.lostOwner) && s?.discovered === 1, JSON.stringify({ d, s }).slice(0, 300));
+      return JSON.stringify(s);
+    });
+    await check('nodes.adopt with a login the server refuses', async () => {
+      const r = await call(`nodes.adopt --ssh-host ${SSH.host} --ssh-port ${SSH.port} --ssh-user ${SSH.user} --ssh-password wrong`, 120_000);
+      assert(r.outcome === 'wrong-login' && r.adopted.length === 0, JSON.stringify(r));
+      return r.message;
+    });
+    await check('nodes.adopt brings the node back with its key', async () => {
+      const r = await call(`nodes.adopt ${sshFlags()} --remember`, 300_000);
+      assert(r.outcome === 'reconnected' && r.adopted.length === 1 && r.saved === true, JSON.stringify(r));
+      const n = await remoteNode();
+      assert(n.id === state.remoteId && (n.serviceTypes ?? []).join() === 'wireguard,hysteria2', `record ${n.id} ${n.serviceTypes}`);
+      assert(!(await call('nodes.discovered')).some((x) => x.operatorAddress === state.lostOwner), 'still listed as found');
+      return r.message;
+    });
+    await check('nodes.revealMnemonic on a recovered node explains there is no phrase', () => refused(`nodes.revealMnemonic ${state.remoteId}`));
+    await check('a paid session works on the recovered node', () => paidSession(state.remoteId, 'wireguard'));
+  },
+
+  async docker() {
+    const real = process.platform !== 'linux';
+    if (!real) {
+      await check('docker.start / quit / forceQuit explain themselves on Linux', async () => {
+        const a = await call('docker.start');
+        const b = await call('docker.quit');
+        const c = await call('docker.forceQuit');
+        assert(a.started === false && b.quit === false && c.quit === false && a.error && b.error && c.error, 'no reason given');
+        assert((await call('docker.overview')).reachable, 'Docker went away');
+        return `${a.error} | ${b.error} | ${c.error}`;
+      });
+    } else {
+      const reachable = async () => (await call('docker.overview', 60_000)).reachable;
+      const until = async (want, minutes) => {
+        // By the clock: with a hung Docker each question can take a minute, so counting tries ran for hours.
+        const end = Date.now() + minutes * 60_000;
+        while (Date.now() < end) {
+          if ((await reachable()) === want) return;
+          await sleep(5_000);
+        }
+        throw new Error(`Docker did not become ${want ? 'reachable' : 'unreachable'} in ${minutes} min`);
+      };
+      for (const stop of ['docker.quit', 'docker.forceQuit']) {
+        await check(`${stop} stops Docker Desktop, docker.start brings it back`, async () => {
+          assert(await reachable(), 'Docker was not running before the test');
+          const q = await call(stop, 120_000);
+          assert(q.quit === true, JSON.stringify(q));
+          await until(false, 3);
+          const s = await call('docker.start', 60_000);
+          assert(s.started === true, JSON.stringify(s));
+          await until(true, 8);
+          return `${JSON.stringify(q).slice(0, 300)}; started again`;
+        });
+      }
+    }
+    await check('docker.stopAllSentinel stops this app’s containers, nodes.start brings them back', async () => {
+      const list = (await nodes()).filter((n) => !n.removalStage);
+      // A container of "someone else" must survive. Counting containers is not enough: the app's own
+      // short helper containers come and go during the test.
+      const docker = (args) => new Promise((resolve, reject) => {
+        execFile('docker', args, { timeout: 60_000 }, (err, out, stderr) => (err ? reject(new Error(stderr || err.message)) : resolve(out.trim())));
+      });
+      const before = await call('docker.overview');
+      const image = before.sentinelContainers.find((c) => c.state === 'running')?.image;
+      assert(image, 'no node container is running, so there is nothing to stop');
+      const stranger = await docker(['run', '-d', '--rm', '--name', 'cli-rest-stranger', '--entrypoint', '/bin/sleep', image, '600']);
+      const running = before.sentinelContainers.filter((c) => c.state === 'running').length;
+      const r = await call('docker.stopAllSentinel', 120_000);
+      assert(r.failed === 0 && r.stopped === running, `${JSON.stringify(r)}, ${running} were running`);
+      const alive = await docker(['ps', '-q', '--no-trunc', '--filter', `id=${stranger}`]);
+      await docker(['rm', '-f', stranger]).catch((err) => console.log(`  (${err.message})`));
+      assert(alive === stranger, 'another container was stopped');
+      assert(!(await call('docker.overview')).sentinelContainers.some((c) => c.state === 'running'), 'a node container is still running');
+      for (const n of list) await call(`nodes.start ${n.id}`, 240_000);
+      return `stopped ${r.stopped}, started ${list.length}`;
+    });
+  },
+
+  async client() {
+    cli.close();
+    cli = undefined;
+    await sleep(1_500);
+    const bin = path.join(ROOT, 'bin', 'sentinel-node-manager.js');
+    const exec = (args, { input, env } = {}) => new Promise((resolve) => {
+      const p = execFile(process.execPath, [bin, ...args], { env: { ...process.env, ...env }, timeout: 60_000 }, (err, stdout, stderr) => {
+        resolve({ code: err ? err.code : 0, stdout, stderr });
+      });
+      p.stdin.end(input ?? '');
+    });
+    await check('--help', async () => {
+      const r = await exec(['--help']);
+      assert(r.code === 0 && r.stdout.includes('-e "cmd"'), JSON.stringify(r).slice(0, 200));
+      return 'exit 0';
+    });
+    await check('-e runs one command; stdout is only the JSON', async () => {
+      const r = await exec(['-e', 'settings.get']);
+      assert(r.code === 0 && Array.isArray(JSON.parse(r.stdout).rpcUrls), JSON.stringify(r).slice(0, 200));
+      return 'exit 0, stdout parses as JSON';
+    });
+    await check('-e with a refused command exits 1', async () => {
+      const r = await exec(['-e', 'nodes.teleport']);
+      assert(r.code === 1 && /Unknown command/.test(r.stdout), JSON.stringify(r).slice(0, 200));
+      return r.stdout.trim();
+    });
+    await check('-e with a failed action ({"ok":false}) exits non-zero', async () => {
+      const r = await exec(['-e', 'wallet.send --to nope --amount 1']);
+      assert(/"ok": false/.test(r.stdout), r.stdout.slice(0, 200));
+      assert(r.code !== 0, 'the reply says ok:false, but the exit code is 0');
+      return `exit ${r.code}`;
+    });
+    if (process.platform === 'linux') {
+      await check('-e with a refused Docker Desktop command ({"quit":false}, {"started":false}) exits 1', async () => {
+        for (const c of ['docker.quit', 'docker.forceQuit', 'docker.start']) {
+          const r = await exec(['-e', c]);
+          assert(r.code === 1, `${c}: exit ${r.code}, ${r.stdout.slice(0, 160)}`);
+        }
+        return 'exit 1, 3 times';
+      });
+    }
+    await check('--agent with piped lines runs them in order', async () => {
+      const r = await exec(['--agent'], { input: 'wallet.get\nnodes.watched\nexit\n' });
+      assert(r.stdout.indexOf('"address"') >= 0 && r.stdout.lastIndexOf('[]') > r.stdout.indexOf('"address"'), r.stdout.slice(0, 300));
+      return `exit ${r.code}, both replies, in order`;
+    });
+    await check('piped lines without exit still give every reply', async () => {
+      const r = await exec([], { input: 'wallet.refreshBalance\nwallet.get\nnodes.watched\n' });
+      const n = r.stdout.split('"address"').length - 1;
+      assert(n >= 2 && r.stdout.lastIndexOf(']') > r.stdout.lastIndexOf('"address"'), `${n} wallet replies: ${r.stdout.slice(0, 300)}`);
+      return `exit ${r.code}, three replies`;
+    });
+    await check('a second client is read-only and cannot run a command (exit 3)', async () => {
+      const holder = await connectCli();
+      const r = await exec(['-e', 'wallet.get']);
+      holder.close();
+      await sleep(1_500);
+      assert(r.code === 3, `exit ${r.code}: ${r.stderr.slice(0, 200)}`);
+      return 'exit 3';
+    });
+    await check('no server: exit 2 (no endpoint) and 1 (nothing listening)', async () => {
+      const a = await exec(['-e', 'wallet.get'], { env: { HOME: '/nonexistent', APPDATA: '/nonexistent', XDG_CONFIG_HOME: '/nonexistent' } });
+      const b = await exec(['-e', 'wallet.get'], { env: { SENTINEL_NODE_MANAGER_CLI_ENDPOINT: process.platform === 'win32' ? '\\\\.\\pipe\\snm-nonexistent' : '/nonexistent.sock' } });
+      assert(a.code === 2 && b.code === 1, `exits ${a.code}, ${b.code}`);
+      return 'exit 2 and 1';
+    });
+  },
+
+  async remove() {
+    for (const n of (await nodes()).filter((x) => !x.removalStage)) {
+      await check(`nodes.remove ${n.moniker}`, async () => {
+        await call(`nodes.remove ${n.id}`);
+        for (let i = 0; i < 60; i += 1) {
+          const r = await call(`nodes.get ${n.id}`);
+          if (!r) return 'already gone';
+          if (r.removalStage === 'unbonding') return `bond unlocks ${r.unbondsAt}`;
+          await sleep(5_000);
+        }
+        throw new Error(`stuck at ${JSON.stringify((await call(`nodes.get ${n.id}`))?.removalError)}`);
+      });
+      await sleep(TX_GAP_MS);
+    }
+  },
+
+  async bond() {
+    await check('nodes.withdrawBond as soon as the bond unlocks', async () => {
+      const waiting = (await nodes()).filter((n) => n.removalStage === 'unbonding').sort((a, b) => Date.parse(a.unbondsAt) - Date.parse(b.unbondsAt));
+      assert(waiting.length > 0, 'no node is waiting for its bond');
+      let last = '';
+      // The app withdraws by itself too: if it was quicker on one node, the next one gets its turn.
+      for (const n of waiting) {
+        await sleep(Math.max(0, Date.parse(n.unbondsAt) + 15_500 - Date.now()));
+        const r = await run(`nodes.withdrawBond ${n.id}`, 600_000);
+        const reply = r.ok ? JSON.parse(r.text) : { ok: false, error: r.error };
+        if (reply?.ok) return `${n.moniker}: bond back`;
+        last = `${n.moniker}: ${reply?.error}`;
+        console.log(`  ${last}`);
+      }
+      throw new Error(last);
+    });
+  },
+
+  async forget() {
+    await check('nodes.forgetServer after the server is gone', async () => {
+      const mine = (await nodes()).find((n) => n.target === 'remote' && n.removalStage && (!SSH.host || n.host === SSH.host));
+      assert(mine, 'no remote node is being removed');
+      let n = mine;
+      for (let i = 0; i < 240 && n && !(n.removalStage === 'sweep' && n.pendingHostCleanup); i += 1) {
+        await sleep(10_000);
+        n = await call(`nodes.get ${mine.id}`);
+      }
+      assert(n, 'the removal finished by itself: its server still accepted the login');
+      assert(n.removalStage === 'sweep' && n.pendingHostCleanup, `waiting at ${n.removalStage}: ${JSON.stringify(n.removalError)}`);
+      const r = await call(`nodes.forgetServer ${n.id}`, 120_000);
+      assert(r.ok, r.error);
+      assert(!(await call(`nodes.get ${n.id}`)), 'the node is still in the list');
+      return `${n.moniker} closed; it waited because: ${n.pendingHostCleanup.reason}`;
+    });
+  },
+
+  async coverage() {
+    const names = await commandNames();
+    const main = JSON.parse(await fs.readFile(path.join(HERE, 'e2e-calls.json'), 'utf8').catch((err) => {
+      if (err.code !== 'ENOENT') throw err;
+      return '{}';
+    }));
+    // These cannot succeed here: a clear refusal is the correct result.
+    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : [])]);
+    for (const name of names) {
+      await check(`coverage: ${name}`, async () => {
+        const c = state.calls[name] ?? { ok: 0, refused: 0 };
+        const ok = c.ok + (main[name] ?? 0);
+        if (ok > 0) return `worked ${ok} time(s)`;
+        assert(c.refused > 0, 'never run');
+        assert(refusalIsRight.has(name), `only ever refused (${c.refused} time(s)), never seen working`);
+        return 'refused with an explanation, as it should be on this system';
+      });
+    }
+    console.log(`  ${names.length} commands in help`);
+  },
+};
+
+async function commandNames() {
+  const h = await cli.run('help');
+  return [...h.text.matchAll(/^ {2}([a-z]+\.[A-Za-z]+) /gm)].map((m) => m[1]);
+}
+
+// ─── main ───
+
+if (!phases[PHASE]) {
+  process.stderr.write(`Unknown phase ${PHASE}\n${USAGE}`);
+  process.exit(2);
+}
+console.log(`cli-rest, phase ${PHASE}`);
+if (PHASE !== 'lose') cli = await connectCli(process.env.SENTINEL_NODE_MANAGER_CLI_ENDPOINT);
+await phases[PHASE]();
+cli?.close();
+await saveState();
+console.log(failed ? `\n${failed} FAILED` : '\nall passed');
+process.exitCode = failed ? 1 : 0;

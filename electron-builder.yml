@@ -1,0 +1,146 @@
+appId: com.sentinel.nodemanager.solana
+productName: Sentinel Node Manager Solana
+# One name pattern for every installer: Sentinel-Node-Manager-0.3.0-win-x64.exe, -mac-arm64.dmg, -linux-x64.deb …
+artifactName: Sentinel-Node-Manager-${version}-${os}-${arch}.${ext}
+
+# No publish channel: auto-update is disabled (see src/main/services/updater.ts).
+directories:
+  buildResources: build
+  output: release
+
+files:
+  - out/**/*
+  - package.json
+  # These optional native add-ons do not compile for Electron 45 (ssh2's crypto and cpu-features use
+  # V8 calls Electron removed) or would carry the build machine's CPU type (bigint-buffer). Ship none:
+  # ssh2 and bigint-buffer use their JavaScript code.
+  - '!node_modules/ssh2/lib/protocol/crypto/build/**'
+  - '!node_modules/cpu-features/build/**'
+  - '!node_modules/bigint-buffer/build/**'
+
+extraResources:
+  # The command-line client: one file, run with Node.js from outside app.asar (docs/CLI.md).
+  - from: bin
+    to: bin
+    filter:
+      - 'sentinel-node-manager.js'
+  # Licence notices for the npm packages the app ships (tools/gen-notices.mjs).
+  - from: .
+    to: .
+    filter:
+      - 'THIRD-PARTY-NOTICES.md'
+  # Tray + window icons are resolved from <resources>/build at runtime (tray.ts, index.ts).
+  - from: build
+    to: build
+    filter:
+      - 'tray-icon*.png'
+      - 'icon.png'
+
+# No signing for now (user decision). macOS hardenedRuntime is off so that
+# unsigned builds launch from Gatekeeper without a manual entitlement flow.
+mac:
+  icon: build/icon.icns
+  # Electron 44 and later need macOS 13; an older Mac then says so instead of failing to open the app.
+  minimumSystemVersion: '13.0'
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  identity: null
+
+dmg:
+  writeUpdateInfo: false
+
+win:
+  icon: build/icon.ico
+  # Windows is cross-built on Linux: these optional native add-ons come out as Linux .node files
+  # there, which Windows cannot load. Leaving them out makes ssh2 / bigint-buffer use their
+  # JavaScript fallbacks. better-sqlite3 is not optional and brings a ready file per system and arch.
+  # A platform `files` list made only of '!' patterns makes electron-builder fall back to **/*
+  # (the whole repo). Repeat the top-level positives first.
+  files:
+    - out/**/*
+    - package.json
+    - '!node_modules/bigint-buffer/build/**'
+    - '!node_modules/cpu-features/build/**'
+    - '!node_modules/ssh2/lib/protocol/crypto/build/**'
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+    - target: portable
+      arch: [x64]
+  verifyUpdateCodeSignature: false
+
+# Few clicks: one-click, per-user install (no admin prompt), Desktop + Start-menu shortcut,
+# the app opens when setup finishes. Uninstall from Settings → Apps keeps the wallet/settings.
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: Sentinel Node Manager
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
+  artifactName: Sentinel-Node-Manager-${version}-win-${arch}-setup.${ext}
+
+portable:
+  artifactName: Sentinel-Node-Manager-${version}-win-${arch}-portable.${ext}
+
+linux:
+  icon: build/icon.png
+  category: Network
+  synopsis: Host Sentinel dVPN nodes on Solana devnet
+  maintainer: Sentinel Node Manager Solana <noreply@users.noreply.github.com>
+  target:
+    # AppImage is x64 only: electron-builder's arm64 AppImage runtime links the unversioned
+    # libz.so (a zlib dev-package symlink), so it fails to start on a clean arm64 desktop
+    # (L6 11-10). arm64 Linux gets deb + rpm, which pass on clean Ubuntu, Debian and Fedora.
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64, arm64]
+    - target: rpm
+      arch: [x64, arm64]
+
+# The wallet is encrypted with the system keyring (Secret Service via libsecret). A custom list
+# replaces electron-builder's defaults, so it must also name what Electron itself loads: ALSA and
+# GBM. Without them a clean Ubuntu 24.04 / Debian 12 install fails at launch with
+# "libasound.so.2: cannot open shared object file" (L4 11-10). Ubuntu 24.04 renamed ALSA to
+# libasound2t64, hence the alternative.
+deb:
+  depends: [libsecret-1-0, libnss3, libgtk-3-0, libnotify4, libxss1, libxtst6, xdg-utils, libatspi2.0-0, libuuid1, 'libasound2t64 | libasound2', libgbm1]
+rpm:
+  depends: [libsecret, nss, gtk3, libnotify, libXScrnSaver, libXtst, xdg-utils, at-spi2-core, libuuid, alsa-lib, mesa-libgbm]
+
+# Nothing is compiled while packaging: better-sqlite3 13 is N-API and ships ready files that run on any
+# Node.js and Electron, and the add-ons that would need compiling are left out (see `files`).
+npmRebuild: false
+
+asar: true
+# Electron's own advice for shipped apps (docs/tutorial/fuses.md): the program cannot be started as a
+# bare Node.js or with a debugger attached, and it loads only the app.asar it was built with.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  resetAdHocDarwinSignature: true
+asarUnpack:
+  # Native bindings must sit on disk to be loadable.
+  - '**/*.node'
+  - node_modules/better-sqlite3/**/*
+  - node_modules/cpu-features/**/*
+  # ssh2's JavaScript stays inside app.asar (sealed by the integrity fuse); only a native part would sit on disk.
+  # None ships today (`files` leaves its crypto build out), so ssh2 runs fully from the archive.
+  # The live-checks workflow proves it loads there (job packaged-ssh2).
+  - node_modules/ssh2/**/*.node

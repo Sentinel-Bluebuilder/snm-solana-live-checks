@@ -1,0 +1,210 @@
+name: Live checks
+
+# The checks that need a real Linux server, run on a GitHub runner that logs in to itself over SSH. Free on a private
+# repo within the monthly Linux minutes: no macOS or Windows runners here.
+#   container-proc  a node container made over SSH keeps /proc/sys read-only except net
+#   probe-timer     the port check's temporary firewall rules go away after the SSH login ends
+#   packaged-ssh2   ssh2 runs from inside app.asar in the packaged Linux app
+#   paid-session    deploy one node, one paid session, remove it, and get every token back (devnet; needs secrets)
+on:
+  workflow_dispatch:
+    inputs:
+      paid_session:
+        description: Run the paid devnet session too (spends from DEVNET_TEST_KEYFILE, about 2.5 h)
+        type: boolean
+        default: true
+  schedule:
+    - cron: '17 4 * * 1' # Mondays 04:17 UTC
+
+permissions:
+  contents: read
+
+env:
+  SNM_LIVE_SSH_HOST: 127.0.0.1
+  SNM_LIVE_SSH_PORT: '22'
+
+jobs:
+  container-proc:
+    name: node container /proc rules over SSH
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: SSH from this runner to itself
+        run: bash .github/live/ssh-self.sh
+      - name: Docker is there (install it when an image ever drops it)
+        run: |
+          command -v docker >/dev/null || { curl -fsSL https://get.docker.com | sudo sh; }
+          sudo -n docker version --format 'docker {{.Server.Version}}'
+      - name: Probe image
+        run: |
+          sudo -n docker build -q -t snm-probe:live .github/live/probe
+          echo "SNM_LIVE_IMAGE=snm-probe:live" >> "$GITHUB_ENV"
+      - run: npx vitest run tests/unit/container-proc-live.test.ts
+
+  probe-timer:
+    name: port-check rules removed after logout
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: SSH from this runner to itself
+        run: bash .github/live/ssh-self.sh
+      - name: logind ends a login's processes when it logs out (as on Ubuntu desktops and some VPS images)
+        run: |
+          sudo mkdir -p /etc/systemd/logind.conf.d
+          printf '[Login]\nKillUserProcesses=yes\n' | sudo tee /etc/systemd/logind.conf.d/snm-live.conf >/dev/null
+          sudo systemctl restart systemd-logind
+          # Negative control: a process left behind by an SSH login must be gone once it logs out.
+          ssh -o BatchMode=yes -i "$SNM_LIVE_SSH_KEY" "$SNM_LIVE_SSH_USER@127.0.0.1" 'nohup sleep 4321 >/dev/null 2>&1 &'
+          sleep 5
+          if pgrep -f 'sleep 4321' >/dev/null; then echo "::error::KillUserProcesses is not in effect; the test would prove nothing"; exit 1; fi
+          echo "a login's leftover process was ended at logout"
+      - run: npx vitest run tests/unit/server-reach-live.test.ts
+
+  packaged-ssh2:
+    name: ssh2 inside the packaged app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.live-profile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install install-electron --no
+      - run: npm run build
+      - run: npx --no-install electron-builder --linux dir --x64 --publish never
+      - name: ssh2's JavaScript is inside app.asar; only native files are unpacked
+        run: |
+          node -e "
+            const asar = require('@electron/asar');
+            const files = asar.listPackage('release/linux-unpacked/resources/app.asar', { isPack: false }).map((f) => f.replace(/\\\\/g, '/'));
+            for (const f of ['/node_modules/ssh2/package.json', '/node_modules/ssh2/lib/client.js', '/node_modules/ssh2/lib/protocol/Protocol.js']) {
+              if (!files.includes(f)) { console.error('missing from app.asar: ' + f); process.exit(1); }
+            }
+            console.log('ssh2 entries in app.asar: ' + files.filter((f) => f.startsWith('/node_modules/ssh2/')).length);
+          "
+          U=release/linux-unpacked/resources/app.asar.unpacked/node_modules/ssh2
+          if [ -d "$U" ]; then
+            LEFT=$(find "$U" -type f ! -name '*.node')
+            if [ -n "$LEFT" ]; then echo "::error::ssh2 files unpacked that are not native:"; echo "$LEFT"; exit 1; fi
+          fi
+          echo "no ssh2 JavaScript outside the archive"
+      - name: SSH from this runner to itself
+        run: bash .github/live/ssh-self.sh
+      - name: Display and libraries for Electron
+        run: sudo apt-get install -y -q xvfb libnss3 libgbm1 libgtk-3-0 libsecret-1-0 libasound2t64
+      - name: The packaged app loads ssh2 and logs in over SSH
+        run: |
+          EXE=release/linux-unpacked/sentinel-node-manager-solana
+          [ -x "$EXE" ] || EXE=$(find release/linux-unpacked -maxdepth 1 -type f -executable ! -name '*.so*' ! -name 'chrome*' | head -1)
+          echo "packaged binary: $EXE"
+          mkdir -p "$XDG_CONFIG_HOME"
+          xvfb-run -a node tests/e2e/ci-ssh2-packaged.mjs "$EXE" --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY"
+
+  paid-session:
+    name: paid devnet session, deploy to removal
+    if: github.event_name == 'schedule' || inputs.paid_session
+    runs-on: ubuntu-latest
+    # Unbonding (1 h) and the test channel's grace (2 h) run inside the job: the node key lives only in this profile.
+    timeout-minutes: 240
+    # One run at a time spends from the test wallet.
+    concurrency:
+      group: live-paid-session
+      cancel-in-progress: false
+    env:
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.live-profile
+      SNM_CI_DEADLINE_MIN: '225'
+      # Set to '1' when DEVNET_TEST_KEYFILE is a wallet only this job spends from.
+      SNM_ASSERT_DELTAS: '1'
+    steps:
+      - name: Test wallet present
+        id: key
+        env:
+          KEYFILE: ${{ secrets.DEVNET_TEST_KEYFILE }}
+        run: |
+          if [ -z "$KEYFILE" ]; then
+            echo "::warning::Secret DEVNET_TEST_KEYFILE is not set: the paid session is skipped."
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KEYFILE" > "$RUNNER_TEMP/wallet.json"
+          node -e "const k = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); if (!Array.isArray(k) || k.length !== 64 || !k.every((n) => Number.isInteger(n) && n >= 0 && n < 256)) { console.error('DEVNET_TEST_KEYFILE is not a 64-number key file'); process.exit(1); }" "$RUNNER_TEMP/wallet.json"
+          echo "have=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.have == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.key.outputs.have == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.key.outputs.have == 'true'
+        run: |
+          npm ci
+          npx --no-install install-electron --no
+          npm run build
+      - name: SSH from this runner to itself
+        if: steps.key.outputs.have == 'true'
+        run: bash .github/live/ssh-self.sh
+      - name: Host for a WireGuard node and its test client
+        if: steps.key.outputs.have == 'true'
+        run: |
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+          sudo modprobe wireguard
+          test -c /dev/net/tun
+          sudo -n docker version --format 'docker {{.Server.Version}}'
+          # The prebuilt node image downloads without a login.
+          curl -fsSIL -o /dev/null https://github.com/Sentinel-Bluebuilder/sentinel-solana-node-manager/releases/download/node-image-0.3.11/sentinel-dvpnd-image-0.3.11-linux-amd64.tar.gz
+          IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "runner public IP: $IP"
+          echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
+      - name: Deploy, paid session, removal, refunds
+        if: steps.key.outputs.have == 'true'
+        env:
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: |
+          mkdir -p "$XDG_CONFIG_HOME"
+          cat > "$RUNNER_TEMP/paid-session.sh" <<'EOF'
+          set -eu
+          # A Secret Service for the app's key store (safeStorage), unlocked, on this session bus.
+          eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          export SNM_AUTO_START_CLI=1 SNM_AUTO_START_CLI_TOKEN=i-understand-this-opens-a-local-control-channel
+          xvfb-run -a npx --no-install electron . --no-sandbox > "$RUNNER_TEMP/app.log" 2>&1 &
+          APP=$!
+          set +e
+          node tests/e2e/ci-paid-session.mjs --keyfile "$RUNNER_TEMP/wallet.json" --ssh-user "$SNM_LIVE_SSH_USER" \
+            --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --port 47000
+          RC=$?
+          kill "$APP" 2>/dev/null
+          wait "$APP" 2>/dev/null
+          exit $RC
+          EOF
+          dbus-run-session -- bash "$RUNNER_TEMP/paid-session.sh"
+      - name: App log
+        if: always() && steps.key.outputs.have == 'true'
+        run: |
+          rm -f "$RUNNER_TEMP/wallet.json"
+          tail -n 300 "$RUNNER_TEMP/app.log" 2>/dev/null || echo "no app log"

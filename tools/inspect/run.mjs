@@ -1,0 +1,149 @@
+#!/usr/bin/env node
+// ─── npm run inspect: every screen, no window ───
+// Starts the built app with --inspect-headless (own data folder), walks pages × sizes × themes × data sets,
+// writes report.json, problems.txt and one PNG per screen into <userData>/inspect/<date-time>/.
+// Exit code: 0 = every screen opened and measured; 1 = a screen failed to open, settle, resize or capture.
+// Design problems are REPORTED in problems.txt only and never fail the run (owner, 2026-12-16).
+//
+// Options: --pages overview,nodes   --sizes 1024x640,1280x720   --themes dark,light
+//          --data live,normal        --user-data-dir <path>       --mask   --keep (leave the app running)
+import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { promises as fs, existsSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+
+const require = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+// ─── Options ───
+const argv = process.argv.slice(2);
+const opt = (name, fallback) => {
+  const i = argv.indexOf('--' + name);
+  return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
+};
+const list = (name, fallback) => opt(name, fallback).split(',').map(s => s.trim()).filter(Boolean);
+const SIZES = list('sizes', '1024x640,1280x720').map(s => s.split('x').map(Number));
+const THEMES = list('themes', 'dark,light');
+const DATA = list('data', 'normal');
+const ONLY = opt('pages', '') ? list('pages', '') : null;
+const MASK = argv.includes('--mask');
+const KEEP = argv.includes('--keep');
+const userData = path.resolve(opt('user-data-dir', path.join(os.tmpdir(), 'snm-inspect-' + Date.now())));
+
+// ─── Start the app ───
+const main = path.join(root, 'out/main/index.cjs');
+if (!existsSync(main)) {
+  console.error('No build in out/: run `npm run build` first.');
+  process.exit(1);
+}
+// A port.json left by a run that was killed would point at a dead port.
+await fs.rm(path.join(userData, 'inspect', 'port.json'), { force: true });
+const electron = require('electron');
+const child = spawn(electron, [root, '--inspect-headless', '--user-data-dir=' + userData], {
+  cwd: root,
+  // Ignored unless asked for: a pipe this script no longer reads would break the app's console writes.
+  stdio: ['ignore', process.env.SNM_INSPECT_VERBOSE ? 'inherit' : 'ignore', process.env.SNM_INSPECT_VERBOSE ? 'inherit' : 'ignore'],
+  env: { ...process.env, SNM_HEADLESS: '1', ELECTRON_RENDERER_URL: '' },
+  windowsHide: true,
+});
+let exited = false;
+child.once('exit', code => { exited = true; if (!stopping) console.error(`App exited early (code ${code}).`); });
+let stopping = false;
+const stop = () => {
+  stopping = true;
+  if (exited) return;
+  if (process.platform === 'win32') spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+  else child.kill('SIGTERM');
+};
+process.on('SIGINT', () => { stop(); process.exit(130); });
+
+const portFile = path.join(userData, 'inspect', 'port.json');
+async function waitForPort() {
+  const until = Date.now() + 90_000;
+  while (Date.now() < until) {
+    if (exited) throw new Error('The app stopped before it opened its port');
+    try { return JSON.parse(await fs.readFile(portFile, 'utf8')); } catch { /* not written yet: keep waiting */ }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  throw new Error('No inspection port after 90 s');
+}
+
+let conn;
+async function call(cmd, args = {}) {
+  const res = await fetch(`http://127.0.0.1:${conn.port}/`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${conn.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ cmd, args }),
+  });
+  const body = await res.json();
+  if (!body.ok) throw new Error(`${cmd}: ${body.error}`);
+  return body.value;
+}
+
+// ─── Walk ───
+const failures = [];
+/** The last picture: the same bytes for a different screen means the capture was stale. */
+let lastShot = { hash: '', where: '' };
+const results = [];
+const problems = [];
+let code = 0;
+try {
+  conn = await waitForPort();
+  console.log(`Inspection port ${conn.port}, data folder ${userData}`);
+  const { pages } = await call('ui.pages');
+  const chosen = pages.filter(p => p.openable && (!ONLY || ONLY.includes(p.id)));
+  for (const data of DATA) {
+    try { await call('ui.data', { set: data }); } catch (e) { failures.push({ data, step: 'ui.data', error: e.message }); continue; }
+    for (const [width, height] of SIZES) {
+      const sized = await call('ui.size', { width, height }).catch(e => ({ error: e.message }));
+      if (sized.error || !sized.exact) failures.push({ data, size: `${width}x${height}`, step: 'ui.size', error: sized.error ?? `got ${sized.width}x${sized.height}` });
+      for (const theme of THEMES) {
+        await call('ui.theme', { theme });
+        for (const page of chosen) {
+          const tabs = page.tabs.length ? page.tabs : [{ id: '' }];
+          for (const tab of tabs) {
+            const where = page.id + (tab.id ? '/' + tab.id : '');
+            const name = `${page.id}${tab.id ? '-' + tab.id : ''}-${width}x${height}-${theme}${DATA.length > 1 ? '-' + data : ''}`.replace(/[^\w.-]+/g, '_');
+            try {
+              const opened = await call('ui.open', { page: page.id, ...(tab.id ? { tab: tab.id } : {}) });
+              if (!opened.matches) throw new Error(`asked for ${page.id}, the app shows ${opened.shown}`);
+              if (!opened.settled) failures.push({ where, size: `${width}x${height}`, theme, data, step: 'settle', error: `not settled after ${opened.ms} ms` });
+              const { report, problems: found } = await call('ui.inspect', { where });
+              const shot = await call('ui.screenshot', { file: name + '.png', maskAddresses: MASK });
+              const hash = createHash('sha256').update(await fs.readFile(shot.file)).digest('hex');
+              const same = hash === lastShot.hash && lastShot.where !== where;
+              const before = lastShot.where;
+              lastShot = { hash, where };
+              if (same) throw new Error(`screenshot is the same picture as ${before}: capture was stale`);
+              results.push({ where, shown: opened.shown, sidebar: opened.sidebar, settled: opened.settled, quiet: opened.quiet, size: `${width}x${height}`, theme, data, screenshot: shot.file, report });
+              problems.push(...found.map(p => ({ ...p, data })));
+              process.stdout.write(`ok   ${name}  (${found.length} design notes)\n`);
+            } catch (e) {
+              failures.push({ where, size: `${width}x${height}`, theme, data, step: 'open/inspect/screenshot', error: e.message });
+              process.stdout.write(`FAIL ${name}  ${e.message}\n`);
+            }
+          }
+        }
+      }
+    }
+  }
+  const state = await call('ui.state');
+  const runDir = state.runDir;
+  await fs.mkdir(runDir, { recursive: true });
+  const line = p => [p.rule, p.severity, p.where, p.size, p.theme, p.data, p.selector, p.message, `measured=${p.measured} expected=${p.expected}`].map(s => String(s).replace(/[\t\r\n]+/g, ' ')).join('\t');
+  await fs.writeFile(path.join(runDir, 'report.json'), JSON.stringify({ at: new Date().toISOString(), sizes: SIZES, themes: THEMES, data: DATA, failures, screens: results }, null, 1));
+  await fs.writeFile(path.join(runDir, 'problems.txt'), problems.map(line).join('\n') + (problems.length ? '\n' : ''));
+  await fs.writeFile(path.join(runDir, 'failures.txt'), failures.map(f => JSON.stringify(f)).join('\n') + (failures.length ? '\n' : ''));
+  console.log(`\n${results.length} screens, ${failures.length} failures, ${problems.length} design notes (report only).`);
+  console.log(`Run folder: ${runDir}`);
+  code = failures.length ? 1 : 0;
+} catch (e) {
+  console.error('Inspection failed:', e.message);
+  code = 1;
+} finally {
+  if (!KEEP) stop();
+}
+process.exitCode = code;

@@ -1,0 +1,241 @@
+{
+  "runId": "2026-10-14T14-00-09-687Z",
+  "target": "local",
+  "finish": false,
+  "pass": 32,
+  "fail": 1,
+  "skip": 0,
+  "results": [
+    {
+      "phase": "P0 server",
+      "check": "connect to the app CLI server",
+      "status": "PASS",
+      "detail": "\\\\.\\pipe\\sentinel-node-manager-solana-Connect",
+      "ms": 0
+    },
+    {
+      "phase": "P0 server",
+      "check": "help lists every Solana command",
+      "status": "PASS",
+      "detail": "32 required commands present",
+      "ms": 5
+    },
+    {
+      "phase": "P0 server",
+      "check": "help <command> and exit/quit are handled by the registry",
+      "status": "PASS",
+      "detail": "nodes.test — Run a real paid session against the node from a throwaway client container (wallet pays).",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "system.report",
+      "status": "PASS",
+      "detail": "Windows 10.0.26200 · Docker 29.4.0",
+      "ms": 21
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.set: dedicated RPC first, public devnet as fallback",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com → api.devnet.solana.com",
+      "ms": 4
+    },
+    {
+      "phase": "P0 server",
+      "check": "program.status: devnet program, not paused, image identity matches",
+      "status": "PASS",
+      "detail": "feeBps 200 · minNodeBond 1000000 · unbonding 3600s · image unknown",
+      "ms": 3527
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.get (RPC API keys redacted for pipe clients)",
+      "status": "PASS",
+      "detail": "rpc devnet.helius-rpc.com, api.devnet.solana.com · upstream C:\\Users\\Connect\\Desktop\\sentinel-solana\\upstream",
+      "ms": 3
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.chainHealth = devnet",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com slot 511009904 1422 ms · api.devnet.solana.com slot 511009915 225 ms",
+      "ms": 227
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.create → logout → wallet.restore (same phrase) → logout",
+      "status": "PASS",
+      "detail": "NG5v8RAKxPZ3cznggAYRHvzuhYHTGTPamTMz2cT7Dxw: derivation verified, restore returns the same address",
+      "ms": 421
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.restore rejects a bad phrase",
+      "status": "PASS",
+      "detail": "That recovery phrase doesn't look right. Please enter the 12, 15, 18, 21, or 24 English words from your wallet backup, separated by single spaces.",
+      "ms": 2
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.importKey (funded devnet test key)",
+      "status": "PASS",
+      "detail": "9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj",
+      "ms": 15
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.refreshBalance",
+      "status": "PASS",
+      "detail": "11.8770 SOL · 960704.013834 tDVPN (SOL cross-checked on chain)",
+      "ms": 1212
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet has funds for the full run",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 0
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.qrSvg",
+      "status": "PASS",
+      "detail": "1954 chars",
+      "ms": 11
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "events.list",
+      "status": "PASS",
+      "detail": "5 events",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects a non-Solana address",
+      "status": "PASS",
+      "detail": "Recipient \"sent1abcdefghij\" is not a valid Solana wallet address.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects zero amount",
+      "status": "PASS",
+      "detail": "Amount must be greater than 0.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects an unknown protocol",
+      "status": "PASS",
+      "detail": "--service must be one of wireguard|amneziawg|v2ray|xray|openvpn|hysteria2",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects a port block past 65535",
+      "status": "PASS",
+      "detail": "The port must be a whole number between 1024 and 65531. The node uses 5 ports starting there.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.get requires a node id",
+      "status": "PASS",
+      "detail": "Missing positional argument: nodeId",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown command is rejected",
+      "status": "PASS",
+      "detail": "Unknown command: nodes.teleport. Type 'help' to see every command.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown flag is rejected (never a silent un-flagged run)",
+      "status": "PASS",
+      "detail": "Unknown flag --dryrun for nodes.sweepTestChannels. Allowed: --dry-run. Usage: nodes.sweepTestChannels [--dry-run]",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "surplus positional argument is rejected",
+      "status": "PASS",
+      "detail": "Too many arguments for nodes.list (1 unexpected; did a multi-word value need quotes?). Usage: nodes.list",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "bare value flag is rejected",
+      "status": "PASS",
+      "detail": "--to requires a non-empty value",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.sweepTestChannels --dry-run sends nothing",
+      "status": "PASS",
+      "detail": "would start-close 0 · would close 0 · waiting 0",
+      "ms": 2998
+    },
+    {
+      "phase": "P2 validation",
+      "check": "ssh.test fails cleanly on an unreachable host",
+      "status": "PASS",
+      "detail": "Timed out while waiting for handshake",
+      "ms": 12027
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.reconnect fails cleanly on an unreachable host",
+      "status": "PASS",
+      "detail": "Timed out while waiting for handshake",
+      "ms": 12008
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.cancel on an unknown job returns false",
+      "status": "PASS",
+      "detail": "false",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "updater is disabled (no release channel)",
+      "status": "PASS",
+      "detail": "Updates are disabled: this build has no release channel.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "docker.overview + docker.prune",
+      "status": "PASS",
+      "detail": "2 running · 2 node image(s) · pruned 0",
+      "ms": 139
+    },
+    {
+      "phase": "P3 send",
+      "check": "wallet.send self-send 0.001 tDVPN + 0.0001 SOL (one tx)",
+      "status": "PASS",
+      "detail": "58nWeoK1RBGXritC21qiKvbkcajVXR9s7GmCKpGvXBqDe4accxAWxQZoGBbiMAt3Vh8WRUPkckYTw2r3zqEvvQD · slot 511010048 · fee 5000 lamports (confirmed via RPC)",
+      "ms": 4532
+    },
+    {
+      "phase": "P4 deploy (local)",
+      "check": "deploy.start + poll to done (e2e-10141400, wireguard, ports 20000–20004)",
+      "status": "FAIL",
+      "detail": "Ports 20000–20004 overlap node \"dvpn-jc2f\" (20000–20004). Pick a port at least 5 away.",
+      "ms": 5
+    },
+    {
+      "phase": "P14 report",
+      "check": "system.exportDiagnostics",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-diagnostics\\sentinel-dvpn-diagnostics-2026-10-14.zip",
+      "ms": 20
+    }
+  ]
+}

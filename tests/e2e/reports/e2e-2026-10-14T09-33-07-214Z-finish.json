@@ -1,0 +1,150 @@
+{
+  "runId": "2026-10-14T09-33-07-214Z",
+  "target": "local",
+  "finish": true,
+  "pass": 20,
+  "fail": 0,
+  "skip": 0,
+  "results": [
+    {
+      "phase": "P0 server",
+      "check": "connect to the app CLI server",
+      "status": "PASS",
+      "detail": "\\\\.\\pipe\\sentinel-node-manager-solana-Connect",
+      "ms": 0
+    },
+    {
+      "phase": "P0 server",
+      "check": "help lists every Solana command",
+      "status": "PASS",
+      "detail": "24 required commands present",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "system.report",
+      "status": "PASS",
+      "detail": "Windows 10.0.26200 · Docker 29.4.0",
+      "ms": 21
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.set: dedicated RPC first, public devnet as fallback",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com → api.devnet.solana.com",
+      "ms": 3
+    },
+    {
+      "phase": "P0 server",
+      "check": "program.status: devnet program, not paused, image identity matches",
+      "status": "PASS",
+      "detail": "feeBps 200 · minNodeBond 1000000 · unbonding 3600s · image unknown",
+      "ms": 3661
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.get",
+      "status": "PASS",
+      "detail": "rpc devnet.helius-rpc.com, api.devnet.solana.com · upstream C:\\Users\\Connect\\Desktop\\sentinel-solana\\upstream",
+      "ms": 1
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.chainHealth = devnet",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com slot 510942876 5337 ms · api.devnet.solana.com slot 510942885 221 ms",
+      "ms": 5560
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.importKey (funded devnet test key)",
+      "status": "PASS",
+      "detail": "9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj",
+      "ms": 13
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.refreshBalance",
+      "status": "PASS",
+      "detail": "11.9949 SOL · 961825.271873 tDVPN (SOL cross-checked on chain)",
+      "ms": 1214
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet has funds for the full run",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 0
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.qrSvg",
+      "status": "PASS",
+      "detail": "1954 chars",
+      "ms": 8
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "events.list",
+      "status": "PASS",
+      "detail": "5 events",
+      "ms": 2
+    },
+    {
+      "phase": "P13 finish",
+      "check": "nodes.reconnect 103.192.199.225 (memory-only creds after app restart)",
+      "status": "PASS",
+      "detail": "0 node(s) re-attached: ",
+      "ms": 1532
+    },
+    {
+      "phase": "P13 finish",
+      "check": "e2e-10140727: on chain — node + unbonding closed, key emptied",
+      "status": "PASS",
+      "detail": "key 0 lamports, 0 token accounts, node closed",
+      "ms": 314
+    },
+    {
+      "phase": "P13 finish",
+      "check": "e2e-10140736: on chain — node + unbonding closed, key emptied",
+      "status": "PASS",
+      "detail": "key 0 lamports, 0 token accounts, node closed, unbonding closed",
+      "ms": 334
+    },
+    {
+      "phase": "P13 finish",
+      "check": "e2e-10140803: on chain — node + unbonding closed, key emptied",
+      "status": "PASS",
+      "detail": "key 0 lamports, 0 token accounts, node closed, unbonding closed",
+      "ms": 323
+    },
+    {
+      "phase": "P13 finish",
+      "check": "e2e-10140812: on chain — node + unbonding closed, key emptied",
+      "status": "PASS",
+      "detail": "key 0 lamports, 0 token accounts, node closed, unbonding closed",
+      "ms": 357
+    },
+    {
+      "phase": "P13 finish",
+      "check": "nodes.sweepTestChannels (close + refund)",
+      "status": "PASS",
+      "detail": "closed 5 · refunded 990000 base units · still waiting 14",
+      "ms": 67158
+    },
+    {
+      "phase": "P13 finish",
+      "check": "final wallet balance",
+      "status": "PASS",
+      "detail": "12.0057 SOL · 961826.261873 tDVPN (9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj)",
+      "ms": 1857
+    },
+    {
+      "phase": "P14 report",
+      "check": "system.exportDiagnostics",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-diagnostics\\sentinel-dvpn-diagnostics-2026-10-14.zip",
+      "ms": 4
+    }
+  ]
+}

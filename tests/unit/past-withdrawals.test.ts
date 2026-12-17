@@ -1,0 +1,155 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import type { ParsedTransactionWithMeta } from '@solana/web3.js';
+
+// Earnings a recovered node withdrew before this computer knew it: read from the key's history (past-withdrawals.ts),
+// filed in the ledger (earnings.ts recordPastMoves). The ledger part needs better-sqlite3 for this runtime.
+
+function sqliteLoads(): boolean {
+  try {
+    const Database = createRequire(import.meta.url)('better-sqlite3');
+    new Database(':memory:').close();
+    return true;
+  } catch (err) {
+    console.warn(`[past-withdrawals.test] ledger part SKIPPED: better-sqlite3 cannot load here (${(err as Error).message.split('\n')[0]})`);
+    return false;
+  }
+}
+const describeLedger = sqliteLoads() ? describe : describe.skip;
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: () => {
+      const dir = process.env['SENTINEL_TEST_USERDATA'];
+      if (!dir) throw new Error('SENTINEL_TEST_USERDATA not set');
+      return dir;
+    },
+  },
+  safeStorage: { isEncryptionAvailable: () => false },
+}));
+const store = { nodes: [] as unknown[], events: [] as unknown[] };
+vi.mock('../../src/main/services/store', () => ({ readStore: async () => store }));
+vi.mock('../../src/main/services/chain-read', () => ({ readProgramParams: async () => ({ feeBps: 200 }) }));
+
+const PROGRAM = 'J52dyXW3a6mkatvrQct3fo6dA9vqUtcsdBt5gGqrTBXs';
+const MINT = 'Hen2LVP6KooGaXEvdSyCHWghsEY4gLLn7wix8z6zHFSa';
+const KEY = 'NodeKey1111111111111111111111111111111111111';
+const VAULT = 'Vau1t11111111111111111111111111111111111111';
+const WALLET = 'Wa11et1111111111111111111111111111111111111';
+const T = 1_790_000_000; // seconds
+
+type Bal = [index: number, owner: string, amount: number];
+function tx(opts: { pre: Bal[]; post: Bal[]; logs?: string[]; err?: unknown; time?: number; mint?: string }): ParsedTransactionWithMeta {
+  const b = ([accountIndex, owner, amount]: Bal) => ({ accountIndex, owner, mint: opts.mint ?? MINT, uiTokenAmount: { amount: String(amount), decimals: 6, uiAmount: amount / 1e6 } });
+  return {
+    blockTime: opts.time ?? T,
+    slot: 1,
+    transaction: { signatures: ['s'], message: { accountKeys: [], instructions: [], recentBlockhash: '' } },
+    meta: { err: opts.err ?? null, fee: 5000, preBalances: [], postBalances: [], preTokenBalances: opts.pre.map(b), postTokenBalances: opts.post.map(b), logMessages: opts.logs ?? [] },
+  } as unknown as ParsedTransactionWithMeta;
+}
+const PROGRAM_LOGS = (name: string) => [`Program ${PROGRAM} invoke [1]`, `Program log: Instruction: ${name}`, `Program ${PROGRAM} success`];
+
+describe('reading a node key transaction', () => {
+  it('a withdrawal of revenue to the key is earned, nothing paid', async () => {
+    const { movesOfTx } = await import('../../src/main/services/past-withdrawals');
+    const moves = movesOfTx(tx({ pre: [[1, VAULT, 900_000], [2, KEY, 0]], post: [[1, VAULT, 0], [2, KEY, 900_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue') }), KEY, 'w1');
+    expect(moves).toEqual([{ sig: 'w1', at: T * 1000, kind: 'earned', base: 900_000 }]);
+  });
+
+  it('sending from the key to the wallet is a payout to that wallet', async () => {
+    const { movesOfTx } = await import('../../src/main/services/past-withdrawals');
+    const moves = movesOfTx(tx({ pre: [[1, KEY, 900_000], [2, WALLET, 5]], post: [[1, KEY, 0], [2, WALLET, 900_005]] }), KEY, 'p1');
+    expect(moves).toEqual([{ sig: 'p1', at: T * 1000, kind: 'paid', base: 900_000, destination: WALLET }]);
+  });
+
+  it('a withdrawal straight to the wallet in one transaction is both', async () => {
+    const { movesOfTx } = await import('../../src/main/services/past-withdrawals');
+    const moves = movesOfTx(tx({ pre: [[1, VAULT, 400_000]], post: [[1, VAULT, 0], [3, WALLET, 400_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue') }), KEY, 'b1');
+    expect(moves.map((m) => [m.kind, m.base, m.destination])).toEqual([['earned', 400_000, undefined], ['paid', 400_000, WALLET]]);
+  });
+
+  it('the bond, funding, other tokens and failed transactions are not earnings', async () => {
+    const { movesOfTx } = await import('../../src/main/services/past-withdrawals');
+    // Bond into the program.
+    expect(movesOfTx(tx({ pre: [[1, KEY, 1_000_000]], post: [[1, KEY, 0], [2, VAULT, 1_000_000]], logs: PROGRAM_LOGS('RegisterNode') }), KEY, 'x')).toEqual([]);
+    // The wallet funds the key.
+    expect(movesOfTx(tx({ pre: [[1, WALLET, 2_000_000]], post: [[1, WALLET, 1_000_000], [2, KEY, 1_000_000]] }), KEY, 'x')).toEqual([]);
+    // Another token.
+    expect(movesOfTx(tx({ pre: [[1, KEY, 9]], post: [[1, KEY, 0], [2, WALLET, 9]], mint: 'Other111111111111111111111111111111111111111' }), KEY, 'x')).toEqual([]);
+    // Failed.
+    expect(movesOfTx(tx({ pre: [[1, KEY, 9]], post: [[1, KEY, 0], [2, WALLET, 9]], err: { InstructionError: [0, 'Custom'] } }), KEY, 'x')).toEqual([]);
+  });
+});
+
+let tmp: string;
+beforeEach(async () => {
+  tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sentinel-past-'));
+  process.env['SENTINEL_TEST_USERDATA'] = tmp;
+  store.nodes = [];
+  store.events = [];
+  vi.resetModules();
+});
+afterEach(async () => {
+  const { closeMetrics } = await import('../../src/main/services/metrics');
+  closeMetrics();
+  await fs.rm(tmp, { recursive: true, force: true });
+  delete process.env['SENTINEL_TEST_USERDATA'];
+});
+
+const node = { id: '33333333-3333-4333-8333-333333333333', moniker: 'back-1', name: 'back-1', country: 'de', target: 'remote' as const, host: '203.0.113.20' };
+const DAY = 86_400_000;
+const NOW = new Date(2026, 11, 15, 12, 0).getTime();
+
+describeLedger('filing the earlier history', () => {
+  const history = [
+    { sig: 'w1', at: NOW - 20 * DAY, kind: 'earned' as const, base: 2_000_000 },
+    { sig: 'p1', at: NOW - 20 * DAY + 60_000, kind: 'paid' as const, base: 2_000_000, destination: WALLET },
+    { sig: 'w2', at: NOW - 5 * DAY, kind: 'earned' as const, base: 500_000 },
+    // Beyond what was earned: funding that came back is not a payout of earnings.
+    { sig: 'p2', at: NOW - 5 * DAY + 60_000, kind: 'paid' as const, base: 1_500_000, destination: WALLET },
+    // After the first reading here: the app's own records cover it.
+    { sig: 'w3', at: NOW + 60_000, kind: 'earned' as const, base: 9_000_000 },
+  ];
+
+  it('adds the earned and the payouts from before the first reading, once', async () => {
+    const e = await import('../../src/main/services/earnings');
+    e.recordReading(node, NOW, 300_000);
+    expect(e.pastNotRead([node.id]).map((n) => n.id)).toEqual([node.id]);
+
+    expect(e.recordPastMoves(node.id, history, true)).toBe(4);
+    expect(e.lifetimeEarned(node.id)).toBe(2_800_000);
+    const paid = e.payoutList('all', NOW, node.id);
+    expect(paid.map((p) => [p.txHash, p.amount])).toEqual(expect.arrayContaining([['p1', 2], ['p2', 0.5]]));
+    expect(paid).toHaveLength(2);
+    expect(e.unpaidEarned(node.id)).toBeCloseTo(0.3);
+    // The months the withdrawals were made in.
+    const months = e.earningsMonths(node.id);
+    expect(months.reduce((a, m) => a + m.earned, 0)).toBeCloseTo(2.8);
+    expect(months.reduce((a, m) => a + m.paid, 0)).toBeCloseTo(2.5);
+
+    // Filed again (a second look, or another start): nothing changes.
+    expect(e.recordPastMoves(node.id, history, true)).toBe(0);
+    expect(e.lifetimeEarned(node.id)).toBe(2_800_000);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(2);
+    expect(e.pastNotRead([node.id])).toEqual([]);
+  });
+
+  it('keeps a payout the app already has once, and reads again after an incomplete history', async () => {
+    const e = await import('../../src/main/services/earnings');
+    e.recordReading(node, NOW, 0);
+    e.recordPayout({ id: 'p1', node, at: NOW - 20 * DAY + 60_000, amountDVPN: 2, txHash: 'p1', kind: 'withdraw', destination: WALLET });
+    e.recordPastMoves(node.id, history.slice(0, 2), false);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(1);
+    expect(e.pastNotRead([node.id]).map((n) => n.id)).toEqual([node.id]);
+  });
+
+  it('does nothing for a node not read on this computer yet', async () => {
+    const e = await import('../../src/main/services/earnings');
+    expect(e.pastNotRead([node.id])).toEqual([]);
+    expect(e.recordPastMoves(node.id, history, true)).toBe(0);
+  });
+});

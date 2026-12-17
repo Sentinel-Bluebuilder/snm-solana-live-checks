@@ -1,0 +1,143 @@
+{
+  "runId": "2026-10-14T05-30-04-704Z",
+  "target": "local",
+  "finish": false,
+  "pass": 18,
+  "fail": 1,
+  "skip": 0,
+  "results": [
+    {
+      "phase": "P0 server",
+      "check": "connect to the app CLI server",
+      "status": "PASS",
+      "detail": "\\\\.\\pipe\\sentinel-node-manager-solana-Connect",
+      "ms": 0
+    },
+    {
+      "phase": "P0 server",
+      "check": "help lists every Solana command",
+      "status": "PASS",
+      "detail": "15 required commands present",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "system.report",
+      "status": "PASS",
+      "detail": "Windows 10.0.26200 · Docker 29.4.0",
+      "ms": 21
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.chainHealth = devnet",
+      "status": "PASS",
+      "detail": "1/1 RPC ok · slot 510881719 · 246 ms",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.get",
+      "status": "PASS",
+      "detail": "rpc https://api.devnet.solana.com · upstream C:\\Users\\Connect\\Desktop\\sentinel-solana\\upstream",
+      "ms": 2
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.importKey (funded devnet test key)",
+      "status": "PASS",
+      "detail": "9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj",
+      "ms": 103
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.refreshBalance",
+      "status": "PASS",
+      "detail": "14.9153 SOL · 1000993.944869 tDVPN (SOL cross-checked on chain)",
+      "ms": 599
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet has funds for the full run",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 0
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.qrSvg",
+      "status": "PASS",
+      "detail": "1954 chars",
+      "ms": 12
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "events.list",
+      "status": "PASS",
+      "detail": "1 events",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects a non-Solana address",
+      "status": "PASS",
+      "detail": "Recipient \"sent1abcdefghij\" is not a valid Solana wallet address.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects zero amount",
+      "status": "PASS",
+      "detail": "Amount must be greater than 0.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects an unknown protocol",
+      "status": "PASS",
+      "detail": "--service must be one of wireguard|amneziawg|v2ray|xray|openvpn|hysteria2",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects a port block past 65535",
+      "status": "PASS",
+      "detail": "The port must be a whole number between 1024 and 65531. The node uses 5 ports starting there.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.get requires a node id",
+      "status": "PASS",
+      "detail": "Missing positional argument: nodeId",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown command is rejected",
+      "status": "PASS",
+      "detail": "Unknown command: nodes.teleport. Type 'help' to see every command.",
+      "ms": 2
+    },
+    {
+      "phase": "P3 send",
+      "check": "wallet.send self-send 0.001 tDVPN + 0.0001 SOL (one tx)",
+      "status": "PASS",
+      "detail": "3rTDS3T2kbZaLQxjgEmuZGEDXYLDNQ7ykPZBYwpqDqkhMpQHnGxQjYzzHSRtjjNBfiR8Aog9pyHWrShHGs8ntey3 · slot 510881835 · fee 5000 lamports (confirmed via RPC)",
+      "ms": 921
+    },
+    {
+      "phase": "P4 deploy (local)",
+      "check": "deploy.start + poll to done (e2e-10140530, wireguard, ports 20000–20004)",
+      "status": "FAIL",
+      "detail": "deploy error: [05:33:20.225] The node started but did not list itself within 180s. Last logs:\nnly file system\n[GIN-debug] [WARNING] Running in \"debug\" mode. Switch to \"release\" mode in production.\n - using env:\texport GIN_MODE=release\n - using code:\tgin.SetMode(gin.ReleaseMode)\nerror: starting service: setting up egress: enabling ipv4 forwarding: open /proc/sys/net/ipv4/ip_forward: read-only file ",
+      "ms": 190935
+    },
+    {
+      "phase": "P14 report",
+      "check": "system.exportDiagnostics",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-diagnostics\\sentinel-dvpn-diagnostics-2026-10-14.zip",
+      "ms": 5
+    }
+  ]
+}

@@ -1,0 +1,71 @@
+name: Mac check
+
+# Every change to the app: build the installer on both kinds of Mac, install it from the .dmg, open the installed
+# app, check the database and the key store.
+# Docker and nodes are not covered (GitHub's Apple silicon machines cannot run Docker).
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['docs/**', 'memory/**', '**/*.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Apple silicon, os: macos-latest, arch: arm64 }
+          - { name: Intel, os: macos-15-intel, arch: x64 }
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      SMOKE_DIR: ${{ github.workspace }}/smoke-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install install-electron --no
+      - run: npm run build
+      - run: npx --no-install electron-builder --mac dmg --${{ matrix.arch }} --publish never
+      - name: Install from the .dmg, marked as downloaded
+        run: |
+          DMG=$(ls release/*-mac-${{ matrix.arch }}.dmg)
+          hdiutil verify -quiet "$DMG"
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$DMG"
+          test -L "$RUNNER_TEMP/dmg/Applications"
+          APP=$(basename "$(ls -d "$RUNNER_TEMP"/dmg/*.app)")
+          ditto "$RUNNER_TEMP/dmg/$APP" "/Applications/$APP"
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "/Applications/$APP"
+          # Unsigned, so macOS must ask ("Open Anyway"). It must not call the app damaged.
+          spctl --assess --type execute -vv "/Applications/$APP" 2>&1 | tee "$RUNNER_TEMP/spctl.txt" || true
+          if grep -qiE 'damaged|invalid|modified' "$RUNNER_TEMP/spctl.txt"; then exit 1; fi
+          # What "Open Anyway" does for the user.
+          xattr -dr com.apple.quarantine "/Applications/$APP"
+          echo "SMOKE_APP=/Applications/$APP" >> "$GITHUB_ENV"
+      - run: npm run test:smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-${{ matrix.arch }}
+          path: |
+            smoke-out/*.png
+            smoke-out/*.log
+            smoke-out/*.json
+          if-no-files-found: ignore
+          retention-days: 7

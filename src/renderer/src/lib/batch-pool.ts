@@ -1,0 +1,160 @@
+// ─── Batch deploy scheduling ───
+// Several servers deploy at the same time; one server never runs two deploys at once (the main
+// process refuses a second deploy to a host that is mid-deploy, deploy.ts lockKey). Solana has no
+// per-wallet sequence numbers, so funding transactions from one wallet may go out side by side.
+
+/** Parallel deploy choices offered on the batch screen. 1 = the old one-at-a-time behaviour. */
+export const PARALLEL_CHOICES = [1, 5, 10, 20] as const;
+export const DEFAULT_PARALLEL = 10;
+/** SSH tests at once for "Test all" (a handshake is cheap, but not 1,000 at a time). */
+export const TEST_PARALLEL = 20;
+
+/** What one node takes from the app wallet (deploy.ts: NODE_SEED_SOL 0.05 + DEPLOY_SOL_BUFFER 0.01, 1 tDVPN bond). */
+export const SOL_PER_NODE = 0.06;
+export const DVPN_PER_NODE = 1;
+
+export interface PoolItem {
+  id: string;
+  /** Hosts compare case-insensitively, whitespace trimmed. */
+  host: string;
+}
+
+/**
+ * Run `run(item)` for every item, at most `limit` at a time and never two items with the same host
+ * at once. Items keep their order as far as the host rule allows. `stopped()` is checked before each
+ * start: a stop lets running items finish and starts nothing new. Resolves when everything started has
+ * settled; a rejected `run` does not stop the others (the caller records the failure on its row).
+ */
+export async function runHostPool<T extends PoolItem>(
+  items: readonly T[],
+  limit: number,
+  run: (item: T) => Promise<void>,
+  stopped: () => boolean = () => false,
+): Promise<void> {
+  const max = Math.max(1, Math.floor(limit));
+  const pending = [...items];
+  const busyHosts = new Set<string>();
+  const running = new Set<Promise<void>>();
+  const hostOf = (item: T) => item.host.trim().toLowerCase();
+
+  const startable = (): T | undefined => {
+    const idx = pending.findIndex((item) => !busyHosts.has(hostOf(item)));
+    return idx < 0 ? undefined : pending.splice(idx, 1)[0];
+  };
+
+  for (;;) {
+    while (!stopped() && running.size < max) {
+      const item = startable();
+      if (!item) break;
+      const host = hostOf(item);
+      busyHosts.add(host);
+      const task: Promise<void> = Promise.resolve()
+        .then(() => run(item))
+        .catch((err: unknown) => {
+          console.warn('[batch] deploy failed', item.id, (err as Error)?.message ?? err);
+        })
+        .finally(() => {
+          busyHosts.delete(host);
+          running.delete(task);
+        });
+      running.add(task);
+    }
+    if (running.size === 0) return;
+    await Promise.race(running);
+  }
+}
+
+/** What a batch of `nodes` needs from the wallet, and whether the balances cover it. A balance that was not read (undefined) does not stop a batch: each deploy checks again. */
+export function batchFunding(nodes: number, sol: number | undefined, dvpn: number | undefined): {
+  needSol: number;
+  needDvpn: number;
+  ok: boolean;
+  /** How many of the batch's nodes the wallet covers (the smaller of the two limits). */
+  affordable: number;
+} {
+  const needSol = Number((nodes * SOL_PER_NODE).toFixed(9));
+  const needDvpn = nodes * DVPN_PER_NODE;
+  const solOk = sol === undefined || sol >= needSol;
+  const affordable = Math.min(
+    nodes,
+    sol === undefined ? nodes : Math.floor(sol / SOL_PER_NODE),
+    dvpn === undefined ? nodes : Math.floor(dvpn / DVPN_PER_NODE),
+  );
+  return { needSol, needDvpn, ok: solOk && (dvpn === undefined || dvpn >= needDvpn), affordable: Math.max(0, affordable) };
+}
+
+/** Most rows (nodes) one batch takes, by paste or Add host. */
+export const MAX_BATCH_ROWS = 1000;
+
+/** First port of the first node on a server; each further node on that server takes the next block. */
+export const FIRST_NODE_PORT = 41000;
+
+/**
+ * Default first port for a new row: blocks count per server, not across the whole list, so the 900th
+ * row on a fresh server still starts at 41000. `taken` is the first ports already used on that host.
+ */
+export function nextPortForHost(taken: readonly number[], blockSize: number): number {
+  const used = new Set(taken);
+  for (let port = FIRST_NODE_PORT; port + blockSize - 1 <= 65535; port += blockSize) {
+    if (![...used].some((p) => port < p + blockSize && p < port + blockSize)) return port;
+  }
+  return FIRST_NODE_PORT;
+}
+
+/** Above this many nodes in one batch, the free public devnet RPC rate-limits the deploys. */
+export const PUBLIC_RPC_BATCH_LIMIT = 20;
+const PUBLIC_RPC_HOSTS = ['api.devnet.solana.com'];
+
+/** True when every configured RPC is the free public one (or none is set, which means it). */
+export function usesOnlyPublicRpc(urls: readonly string[] | undefined): boolean {
+  if (!urls || urls.length === 0) return true;
+  return urls.every((u) => PUBLIC_RPC_HOSTS.some((h) => u.toLowerCase().includes(h)));
+}
+
+// ─── CSV import ───
+
+export interface BatchLine {
+  host: string;
+  username: string;
+  sshPort: number;
+  moniker?: string;
+  /** Undefined = the app picks the next free range on that server. */
+  nodePort?: number;
+}
+
+export interface BatchLineProblem {
+  /** Line number in the pasted text, counted from 1 with empty lines included. */
+  line: number;
+  kind: 'host' | 'ssh-port' | 'node-port';
+  value: string;
+}
+
+const wholeNumber = (text: string, min: number, max: number): number | undefined => {
+  const n = /^\d+$/.test(text) ? Number(text) : NaN;
+  return n >= min && n <= max ? n : undefined;
+};
+
+/**
+ * Read pasted lines of "host, user, sshPort, moniker, nodePort". Only the host is required. A value
+ * that is there but cannot be used is reported, never replaced by a default.
+ */
+export function parseBatchCsv(text: string, maxNodePort: number): { lines: BatchLine[]; problems: BatchLineProblem[] } {
+  const lines: BatchLine[] = [];
+  const problems: BatchLineProblem[] = [];
+  let first = true;
+  text.split(/\r?\n/).forEach((raw, index) => {
+    if (!raw.trim()) return;
+    const [host = '', username = '', ssh = '', moniker = '', port = ''] = raw.replace(/^\uFEFF/, '').split(',').map((s) => s.trim());
+    const header = first && host.toLowerCase() === 'host' && (username === '' || /^user(name)?$/i.test(username));
+    first = false;
+    if (header) return;
+    const line = index + 1;
+    const sshPort = ssh === '' ? 22 : wholeNumber(ssh, 1, 65535);
+    const nodePort = port === '' ? undefined : wholeNumber(port, 1024, maxNodePort);
+    if (!host) problems.push({ line, kind: 'host', value: raw.trim() });
+    else if (sshPort === undefined) problems.push({ line, kind: 'ssh-port', value: ssh });
+    else if (port !== '' && nodePort === undefined) problems.push({ line, kind: 'node-port', value: port });
+    else lines.push({ host, username: username || 'root', sshPort, moniker: moniker || undefined, nodePort });
+  });
+  return { lines, problems };
+}

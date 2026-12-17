@@ -1,0 +1,577 @@
+{
+  "runId": "2026-10-14T14-20-12-177Z",
+  "target": "remote",
+  "finish": false,
+  "pass": 73,
+  "fail": 6,
+  "skip": 2,
+  "results": [
+    {
+      "phase": "P0 server",
+      "check": "connect to the app CLI server",
+      "status": "PASS",
+      "detail": "\\\\.\\pipe\\sentinel-node-manager-solana-Connect",
+      "ms": 0
+    },
+    {
+      "phase": "P0 server",
+      "check": "help lists every Solana command",
+      "status": "PASS",
+      "detail": "32 required commands present",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "help <command> and exit/quit are handled by the registry",
+      "status": "PASS",
+      "detail": "nodes.test — Run a real paid session against the node from a throwaway client container (wallet pays).",
+      "ms": 1
+    },
+    {
+      "phase": "P0 server",
+      "check": "system.report",
+      "status": "PASS",
+      "detail": "Windows 10.0.26200 · Docker 29.4.0",
+      "ms": 23
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.set: dedicated RPC first, public devnet as fallback",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com → api.devnet.solana.com",
+      "ms": 7
+    },
+    {
+      "phase": "P0 server",
+      "check": "program.status: devnet program, not paused, image identity matches",
+      "status": "PASS",
+      "detail": "feeBps 200 · minNodeBond 1000000 · unbonding 3600s · image unknown",
+      "ms": 3489
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.get (RPC API keys redacted for pipe clients)",
+      "status": "PASS",
+      "detail": "rpc devnet.helius-rpc.com, api.devnet.solana.com · upstream C:\\Users\\Connect\\Desktop\\sentinel-solana\\upstream",
+      "ms": 1
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.chainHealth = devnet",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com slot 511014939 1413 ms · api.devnet.solana.com slot 511014949 215 ms",
+      "ms": 216
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.create → logout → wallet.restore (same phrase) → logout",
+      "status": "PASS",
+      "detail": "BjtQvvasBpbC27oEzTS13URxYdPD9RsAh7PhgMhBdAtv: derivation verified, restore returns the same address",
+      "ms": 416
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.restore rejects a bad phrase",
+      "status": "PASS",
+      "detail": "That recovery phrase doesn't look right. Please enter the 12, 15, 18, 21, or 24 English words from your wallet backup, separated by single spaces.",
+      "ms": 1
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.importKey (funded devnet test key)",
+      "status": "PASS",
+      "detail": "9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj",
+      "ms": 16
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.refreshBalance",
+      "status": "PASS",
+      "detail": "10.9009 SOL · 949621.813814 tDVPN (SOL cross-checked on chain)",
+      "ms": 1245
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet has funds for the full run",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 0
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.qrSvg",
+      "status": "PASS",
+      "detail": "1954 chars",
+      "ms": 9
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "events.list",
+      "status": "PASS",
+      "detail": "5 events",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects a non-Solana address",
+      "status": "PASS",
+      "detail": "Recipient \"sent1abcdefghij\" is not a valid Solana wallet address.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects zero amount",
+      "status": "PASS",
+      "detail": "Amount must be greater than 0.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects an unknown protocol",
+      "status": "PASS",
+      "detail": "--service must be one of wireguard|amneziawg|v2ray|xray|openvpn|hysteria2",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects a port block past 65535",
+      "status": "PASS",
+      "detail": "The port must be a whole number between 1024 and 65531. The node uses 5 ports starting there.",
+      "ms": 0
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.get requires a node id",
+      "status": "PASS",
+      "detail": "Missing positional argument: nodeId",
+      "ms": 0
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown command is rejected",
+      "status": "PASS",
+      "detail": "Unknown command: nodes.teleport. Type 'help' to see every command.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown flag is rejected (never a silent un-flagged run)",
+      "status": "PASS",
+      "detail": "Unknown flag --dryrun for nodes.sweepTestChannels. Allowed: --dry-run. Usage: nodes.sweepTestChannels [--dry-run]",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "surplus positional argument is rejected",
+      "status": "PASS",
+      "detail": "Too many arguments for nodes.list (1 unexpected; did a multi-word value need quotes?). Usage: nodes.list",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "bare value flag is rejected",
+      "status": "PASS",
+      "detail": "--to requires a non-empty value",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.sweepTestChannels --dry-run sends nothing",
+      "status": "PASS",
+      "detail": "would start-close 1 · would close 0 · waiting 1",
+      "ms": 2849
+    },
+    {
+      "phase": "P2 validation",
+      "check": "ssh.test fails cleanly on an unreachable host",
+      "status": "PASS",
+      "detail": "Timed out while waiting for handshake",
+      "ms": 12003
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.reconnect fails cleanly on an unreachable host",
+      "status": "PASS",
+      "detail": "Timed out while waiting for handshake",
+      "ms": 12017
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.cancel on an unknown job returns false",
+      "status": "PASS",
+      "detail": "false",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "updater is disabled (no release channel)",
+      "status": "PASS",
+      "detail": "Updates are disabled: this build has no release channel.",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "docker.overview + docker.prune",
+      "status": "PASS",
+      "detail": "2 running · 2 node image(s) · pruned 0",
+      "ms": 136
+    },
+    {
+      "phase": "P3 send",
+      "check": "wallet.send self-send 0.001 tDVPN + 0.0001 SOL (one tx)",
+      "status": "PASS",
+      "detail": "2ELeDZXEV17hmqTBoLx9ELMV6dCMQ9KKwCc4mZtLEbZBjYKPi3R92gJHKmQMVYRpk9nfWrv8mcH4Fubv5bGH1kh8 · slot 511015084 · fee 5000 lamports (confirmed via RPC)",
+      "ms": 4310
+    },
+    {
+      "phase": "P4 deploy (remote)",
+      "check": "deploy.start + poll to done (e2e-10141420, wireguard, ports 41000–41004)",
+      "status": "PASS",
+      "detail": "node 059728eb-95ed-4738-a5e4-7e958678f024",
+      "ms": 66915
+    },
+    {
+      "phase": "P4 deploy (remote)",
+      "check": "host firewall opened for the node block (ufw managed by the app)",
+      "status": "PASS",
+      "detail": "ufw rules for 41000–41004 tcp+udp",
+      "ms": 0
+    },
+    {
+      "phase": "P4 deploy (remote)",
+      "check": "node PDA exists on chain, owned by the dvpn program (independent RPC)",
+      "status": "PASS",
+      "detail": "4PNpiZkPHfc76WKwNAyg76ZGm3EQvkybvfZLrGHTv5A7 · 337 B · open_node 3DKQQPNJAhKM6DAE… confirmed",
+      "ms": 239
+    },
+    {
+      "phase": "P4b failed-deploy recovery",
+      "check": "deploy.start → cancel after funding → key swept, node forgotten (independent RPC)",
+      "status": "PASS",
+      "detail": "node key 7msD1pff… funded, cancelled → 0 lamports, 0 token accounts, record gone",
+      "ms": 30293
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.chain: listed, prices, uri, protocol bit",
+      "status": "PASS",
+      "detail": "https://103.192.199.225:41000 · listedAt 2026-10-14T14:21:46.000Z",
+      "ms": 2946
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.status",
+      "status": "PASS",
+      "detail": "slot 511015568 · expires 2026-10-15T14:21:46.000Z · 18 log lines",
+      "ms": 5431
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.list contains the node",
+      "status": "PASS",
+      "detail": "4 node(s)",
+      "ms": 2
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.logs",
+      "status": "PASS",
+      "detail": "{\"level\":\"info\",\"role\":\"node\",\"protocol\":\"grpc\",\"grpc.component\":\"server\",\"grpc.service\":\"sentinel.d",
+      "ms": 1549
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.history --window 1h",
+      "status": "PASS",
+      "detail": "1 samples",
+      "ms": 1
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.daemon (control socket status + version)",
+      "status": "PASS",
+      "detail": "{\"commit\":\"unknown\",\"tag\":\"unknown\",\"network\":\"devnet\",\"program_id\":\"J52dyXW3a6mkatvrQct3fo6dA9vqUtcsdBt5gGqrTBXs\",\"mint",
+      "ms": 2479
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.exportLogs --format txt writes the recent container logs to a file",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-logs\\e2e-10141420-logs-2026-10-14T14-22-54-604Z.txt (6370 B)",
+      "ms": 1793
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.leases (on-chain lease search; none expected on a fresh node)",
+      "status": "PASS",
+      "detail": "0 lease(s)",
+      "ms": 1523
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.revealMnemonic → 24 words that derive the node key; backup round-trip",
+      "status": "PASS",
+      "detail": "derives 76smBXxsdYLdztJSU2RaoXfjPNxABWUbniP6KZaJHEKY (matches the node key); backup round-trip ok",
+      "ms": 64
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.session rejects an unknown session id",
+      "status": "PASS",
+      "detail": "reading a session failed: error: calling daemon: rpc error: code = NotFound desc = not found: record not found",
+      "ms": 2059
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.inspect: reachable from here, signed metadata + TLS pin, discoverable",
+      "status": "FAIL",
+      "detail": "Clients cannot reach https://103.192.199.225:41000. Open TCP+UDP 41000–41004 in the cloud provider firewall / security group (the host ufw rules are already in place).",
+      "ms": 19459
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.sessions / nodes.positions / nodes.redemptions (fresh node)",
+      "status": "PASS",
+      "detail": "0 sessions · 0 positions · redemptions {}",
+      "ms": 6526
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.publishSpecs (memo signed by the node key)",
+      "status": "PASS",
+      "detail": "xEsroKuo9qrM799yoZquH9nCuQs2aoBoHciVthYDKZRzN22TAoMiUV9xa1qjhmnwtL7hG11ajWFeTE77vcwsxP3",
+      "ms": 10011
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.publishSpecs is idempotent (no second tx)",
+      "status": "PASS",
+      "detail": "same signature returned",
+      "ms": 1
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.specs reads the memo back from chain",
+      "status": "PASS",
+      "detail": "[91] specs:v1:{\"cpu\":\"Intel Core Processor (Haswell, no TSX)\",\"c\":8,\"cr\":8,\"r\":32096,\"rr\":32096}",
+      "ms": 281
+    },
+    {
+      "phase": "P6 session · wireguard",
+      "check": "nodes.test paid session over wireguard",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 0 → 1960 · channel BsoWACBY4trxJpadKFAXsZATtLnAr3QHCkx7yYRBGUVZ",
+      "ms": 59807
+    },
+    {
+      "phase": "P6 session · wireguard",
+      "check": "outside client from this machine over wireguard (public URI, no hairpin)",
+      "status": "FAIL",
+      "detail": "This machine cannot reach https://103.192.199.225:41000 (the node's public URI). Open TCP+UDP 41000–41004 in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
+      "ms": 9125
+    },
+    {
+      "phase": "P7 session · amneziawg",
+      "check": "nodes.setProtocol amneziawg → chain bit 32",
+      "status": "PASS",
+      "detail": "on chain: 32",
+      "ms": 22888
+    },
+    {
+      "phase": "P7 session · amneziawg",
+      "check": "nodes.test paid session over amneziawg",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 1960 → 3920 · channel 6fW1tQ19TvqavkTf51wLw8mmurv5tESf45JSj75sDgne",
+      "ms": 62190
+    },
+    {
+      "phase": "P7 session · amneziawg",
+      "check": "outside client from this machine over amneziawg (public URI, no hairpin)",
+      "status": "SKIP",
+      "detail": "client host limitation: amneziawg client cannot run on 103.192.199.225: kernel lacks nft_fib_ipv6 (IPv6 fib), which the AmneziaWG client kill switch needs. The node side is unaffected; test from a Linux host with full nftables (e.g. deploy over SSH).",
+      "ms": 2464
+    },
+    {
+      "phase": "P7 session · v2ray",
+      "check": "nodes.setProtocol v2ray → chain bit 2",
+      "status": "PASS",
+      "detail": "on chain: 2",
+      "ms": 20079
+    },
+    {
+      "phase": "P7 session · v2ray",
+      "check": "nodes.test paid session over v2ray",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 3920 → 5880 · channel AyDfqeW8DRNe3bdJsWVXQG4CfWDrKeqWjHSSf1kqJf4W",
+      "ms": 41768
+    },
+    {
+      "phase": "P7 session · v2ray",
+      "check": "outside client from this machine over v2ray (public URI, no hairpin)",
+      "status": "FAIL",
+      "detail": "This machine cannot reach https://103.192.199.225:41000 (the node's public URI). Open TCP+UDP 41000–41004 in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
+      "ms": 8512
+    },
+    {
+      "phase": "P7 session · xray",
+      "check": "nodes.setProtocol xray → chain bit 4",
+      "status": "PASS",
+      "detail": "on chain: 4",
+      "ms": 20369
+    },
+    {
+      "phase": "P7 session · xray",
+      "check": "nodes.test paid session over xray",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 5880 → 7840 · channel BE1s9J7oj8nDJ3ci58TFhAouVKXpRT8RXVcGMKu5xUH",
+      "ms": 48847
+    },
+    {
+      "phase": "P7 session · xray",
+      "check": "outside client from this machine over xray (public URI, no hairpin)",
+      "status": "FAIL",
+      "detail": "This machine cannot reach https://103.192.199.225:41000 (the node's public URI). Open TCP+UDP 41000–41004 in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
+      "ms": 8437
+    },
+    {
+      "phase": "P7 session · openvpn",
+      "check": "nodes.setProtocol openvpn → chain bit 8",
+      "status": "PASS",
+      "detail": "on chain: 8",
+      "ms": 21635
+    },
+    {
+      "phase": "P7 session · openvpn",
+      "check": "nodes.test paid session over openvpn",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 7840 → 9800 · channel AqGrkw4j6dDrCjnFATLkAwC6uwRgNoe52Uf4Y8yzSXgL",
+      "ms": 43759
+    },
+    {
+      "phase": "P7 session · openvpn",
+      "check": "outside client from this machine over openvpn (public URI, no hairpin)",
+      "status": "FAIL",
+      "detail": "This machine cannot reach https://103.192.199.225:41000 (the node's public URI). Open TCP+UDP 41000–41004 in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
+      "ms": 8421
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.setProtocol hysteria2 → chain bit 16",
+      "status": "PASS",
+      "detail": "on chain: 16",
+      "ms": 21041
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.test paid session over hysteria2",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 9800 → 11760 · channel 6Z6DsHxsHc7FLFMxjbnu78ty7LFLSnQ8euzyp369Adfr",
+      "ms": 46966
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "outside client from this machine over hysteria2 (public URI, no hairpin)",
+      "status": "FAIL",
+      "detail": "This machine cannot reach https://103.192.199.225:41000 (the node's public URI). Open TCP+UDP 41000–41004 in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
+      "ms": 8389
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.setProtocol back to wireguard",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 18165
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.positions + nodes.redemptions show the paid sessions",
+      "status": "PASS",
+      "detail": "6 positions · 6 redemptions",
+      "ms": 5653
+    },
+    {
+      "phase": "P8 pricing",
+      "check": "nodes.updatePricing → three prices on chain",
+      "status": "PASS",
+      "detail": "{\"perGb\":3000,\"perHour\":2000,\"leasePerHour\":1500}",
+      "ms": 28032
+    },
+    {
+      "phase": "P8 pricing",
+      "check": "prices survive nodes.restart (config is the source of truth)",
+      "status": "PASS",
+      "detail": "unchanged",
+      "ms": 61292
+    },
+    {
+      "phase": "P9 withdraw",
+      "check": "nodes.withdraw → revenue lands in the wallet",
+      "status": "PASS",
+      "detail": "revenue 11760 → 0 · wallet +15760 base units",
+      "ms": 33351
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.stop → container down",
+      "status": "PASS",
+      "detail": "offline",
+      "ms": 3546
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.start → daemon up, node listed and unexpired",
+      "status": "PASS",
+      "detail": "listed until 2026-10-15T14:21:46.000Z",
+      "ms": 18786
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.relist → fresh listedAt on chain",
+      "status": "PASS",
+      "detail": "listedAt 1791987706 → 1791988534",
+      "ms": 20616
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.closeSession rejects an unknown session cleanly",
+      "status": "PASS",
+      "detail": "closing session 00000000-0000-0000-0000-000000000000 failed: error: calling daemon: rpc error: code ",
+      "ms": 2448
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.redeem (nothing outstanding is fine)",
+      "status": "PASS",
+      "detail": "{\"signatures\":[\"5cU1kk85RnQKV18dbGMcpAMsR3zLRQAnKevvNSAMNsGb4pGFpC4wqh1ZgKaLJ4vh6oQ8i4J6Me8NzdXECzzb",
+      "ms": 1779
+    },
+    {
+      "phase": "P11 test channels",
+      "check": "nodes.sweepTestChannels (start-close)",
+      "status": "PASS",
+      "detail": "closing 7 · closed 0 · waiting 7",
+      "ms": 85412
+    },
+    {
+      "phase": "P12 remove",
+      "check": "nodes.remove → delisted, closed, bond unbonding",
+      "status": "PASS",
+      "detail": "node account closed · unbonding Fi7iRTqfkwjkSomiFUpPGZtYdPrhZgwNympzbCoJ3n1F until 2026-10-14T15:37:50.000Z",
+      "ms": 32301
+    },
+    {
+      "phase": "P12 remove",
+      "check": "bond withdrawal + key sweep + channel refunds",
+      "status": "SKIP",
+      "detail": "time-gated: run with --finish after unbonding (1 h) and channel grace (2 h)",
+      "ms": 0
+    },
+    {
+      "phase": "P14 report",
+      "check": "system.exportDiagnostics",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-diagnostics\\sentinel-dvpn-diagnostics-2026-10-14.zip",
+      "ms": 21
+    }
+  ]
+}

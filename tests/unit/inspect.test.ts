@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { INSPECT_PAGES, problemLine, type PageReport, type TableReport, type CellReport } from '../../src/shared/inspect';
+import { checkPage, checkShift } from '../../src/main/services/inspect/rules';
+
+const cell = (text: string, start: number, end: number, extra: Partial<CellReport> = {}): CellReport => ({
+  text, box: { x: start - 8, y: 0, width: end - start + 16, height: 40 }, textAlign: 'center', lines: 1,
+  cut: false, slide: false, span: { start, centre: (start + end) / 2, end }, mono: false, flag: false, ...extra,
+});
+
+const page = (tables: TableReport[], extra: Partial<PageReport> = {}): PageReport => ({
+  at: '', route: '#', window: { width: 1280, height: 720 }, theme: 'dark', language: 'en', scrolls: false, scrollers: [],
+  outside: [], unreachable: [], cardRows: [], subheadings: [], wrapped: [], tables, ...extra,
+});
+
+const ctx = { where: 'nodes', size: '1280x720', theme: 'dark', data: 'normal' };
+
+describe('screen inspection catalogue', () => {
+  it('lists every route of the renderer', () => {
+    const source = readFileSync('src/renderer/src/store/app.ts', 'utf8');
+    const block = source.slice(source.indexOf('export type Route ='), source.indexOf("| { name: 'help' };") + 20);
+    const names = [...block.matchAll(/name: '([a-z-]+)'/g)].map(m => m[1]);
+    expect(names.length).toBeGreaterThan(15);
+    for (const name of names) expect(INSPECT_PAGES.map(p => p.route.name)).toContain(name);
+  });
+  it('page ids are unique', () => {
+    expect(new Set(INSPECT_PAGES.map(p => p.id)).size).toBe(INSPECT_PAGES.length);
+  });
+});
+
+describe('design notes (report only)', () => {
+  it('flags a heading that is not over its cells', () => {
+    const t: TableReport = {
+      selector: 'table.x', title: 'Nodes', rows: 2, rowsShown: 2, rowHeights: [44, 44], pager: true,
+      box: { x: 0, y: 0, width: 600, height: 200 },
+      columns: [{ index: 0, heading: cell('Peers', 100, 140), cells: [cell('12', 130, 146), cell('4', 134, 142)] }],
+    };
+    const found = checkPage(page([t]), ctx);
+    const align = found.find(p => p.rule === 'TA-ALIGN');
+    expect(align).toBeDefined();
+    expect(problemLine(align!).split('\t')).toHaveLength(9);
+  });
+  it('passes an aligned table and flags wraps, units, cut text and uneven rows', () => {
+    const ok: TableReport = {
+      selector: 'table.ok', title: 'Ok', rows: 2, rowsShown: 2, rowHeights: [44, 44], pager: false,
+      box: { x: 0, y: 0, width: 600, height: 200 },
+      columns: [{ index: 0, heading: cell('Peers', 100, 140), cells: [cell('12', 112, 128), cell('4', 116, 124)] }],
+    };
+    expect(checkPage(page([ok]), ctx)).toEqual([]);
+    const bad: TableReport = {
+      ...ok, rowHeights: [44, 56],
+      columns: [{ index: 0, heading: cell('Earned (tDVPN)', 100, 140, { lines: 2 }), cells: [cell('a very long name', 100, 140, { cut: true }), cell('x', 118, 122)] }],
+    };
+    const rules = checkPage(page([bad]), ctx).map(p => p.rule);
+    expect(rules).toEqual(expect.arrayContaining(['TH-WRAP', 'TH-UNIT', 'ROW-CUT', 'ROW-HEIGHT']));
+  });
+  it('reports a moved card after a switch', () => {
+    const before = [{ selector: 'section.card#1', box: { x: 0, y: 100, width: 300, height: 200 } }];
+    const after = [{ selector: 'section.card#1', box: { x: 0, y: 108, width: 300, height: 200 } }];
+    expect(checkShift(before, after, ctx, 'button.tab')).toHaveLength(1);
+    expect(checkShift(before, before, ctx, 'button.tab')).toHaveLength(0);
+  });
+});

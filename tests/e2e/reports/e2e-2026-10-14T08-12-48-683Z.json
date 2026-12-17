@@ -1,0 +1,409 @@
+{
+  "runId": "2026-10-14T08-12-48-683Z",
+  "target": "remote",
+  "finish": false,
+  "pass": 55,
+  "fail": 0,
+  "skip": 2,
+  "results": [
+    {
+      "phase": "P0 server",
+      "check": "connect to the app CLI server",
+      "status": "PASS",
+      "detail": "\\\\.\\pipe\\sentinel-node-manager-solana-Connect",
+      "ms": 0
+    },
+    {
+      "phase": "P0 server",
+      "check": "help lists every Solana command",
+      "status": "PASS",
+      "detail": "23 required commands present",
+      "ms": 2
+    },
+    {
+      "phase": "P0 server",
+      "check": "system.report",
+      "status": "PASS",
+      "detail": "Windows 10.0.26200 · Docker 29.4.0",
+      "ms": 16
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.set: dedicated RPC first, public devnet as fallback",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com → api.devnet.solana.com",
+      "ms": 3
+    },
+    {
+      "phase": "P0 server",
+      "check": "program.status: devnet program, not paused, image identity matches",
+      "status": "PASS",
+      "detail": "feeBps 200 · minNodeBond 1000000 · unbonding 3600s · image unknown",
+      "ms": 3327
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.get",
+      "status": "PASS",
+      "detail": "rpc devnet.helius-rpc.com, api.devnet.solana.com · upstream C:\\Users\\Connect\\Desktop\\sentinel-solana\\upstream",
+      "ms": 1
+    },
+    {
+      "phase": "P0 server",
+      "check": "settings.chainHealth = devnet",
+      "status": "PASS",
+      "detail": "devnet.helius-rpc.com slot 510922745 1405 ms · api.devnet.solana.com slot 510922748 281 ms",
+      "ms": 1688
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.importKey (funded devnet test key)",
+      "status": "PASS",
+      "detail": "9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj",
+      "ms": 13
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.refreshBalance",
+      "status": "PASS",
+      "detail": "11.7523 SOL · 964156.878306 tDVPN (SOL cross-checked on chain)",
+      "ms": 1201
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet has funds for the full run",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 0
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "wallet.qrSvg",
+      "status": "PASS",
+      "detail": "1954 chars",
+      "ms": 7
+    },
+    {
+      "phase": "P1 wallet",
+      "check": "events.list",
+      "status": "PASS",
+      "detail": "5 events",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects a non-Solana address",
+      "status": "PASS",
+      "detail": "Recipient \"sent1abcdefghij\" is not a valid Solana wallet address.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "wallet.send rejects zero amount",
+      "status": "PASS",
+      "detail": "Amount must be greater than 0.",
+      "ms": 1
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects an unknown protocol",
+      "status": "PASS",
+      "detail": "--service must be one of wireguard|amneziawg|v2ray|xray|openvpn|hysteria2",
+      "ms": 2
+    },
+    {
+      "phase": "P2 validation",
+      "check": "deploy.start rejects a port block past 65535",
+      "status": "PASS",
+      "detail": "The port must be a whole number between 1024 and 65531. The node uses 5 ports starting there.",
+      "ms": 0
+    },
+    {
+      "phase": "P2 validation",
+      "check": "nodes.get requires a node id",
+      "status": "PASS",
+      "detail": "Missing positional argument: nodeId",
+      "ms": 0
+    },
+    {
+      "phase": "P2 validation",
+      "check": "unknown command is rejected",
+      "status": "PASS",
+      "detail": "Unknown command: nodes.teleport. Type 'help' to see every command.",
+      "ms": 0
+    },
+    {
+      "phase": "P3 send",
+      "check": "wallet.send self-send 0.001 tDVPN + 0.0001 SOL (one tx)",
+      "status": "PASS",
+      "detail": "2uRQ6Jrd2ymWw7CySf9dZmM8KXTGfhL5sz15becqSMY6tYbLGAjJfrt9VaPKMLiusAMjjiFUnexpJAK95RmG2zih · slot 510922758 · fee 5000 lamports (confirmed via RPC)",
+      "ms": 2399
+    },
+    {
+      "phase": "P4 deploy (remote)",
+      "check": "deploy.start + poll to done (e2e-10140812, wireguard, ports 41060–41064)",
+      "status": "PASS",
+      "detail": "node aaa71462-4177-41ed-8501-8fa5bc9d1a5a",
+      "ms": 62045
+    },
+    {
+      "phase": "P4 deploy (remote)",
+      "check": "node PDA exists on chain, owned by the dvpn program (independent RPC)",
+      "status": "PASS",
+      "detail": "ETgxM8u2Sa7cq5p9rDa7KTMchAuxnebggwhJ21ti63dc · 337 B · open_node 5aHHTaAkX4HnHujX… confirmed",
+      "ms": 239
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.chain: listed, prices, uri, protocol bit",
+      "status": "PASS",
+      "detail": "https://103.192.199.225:41060 · listedAt 2026-10-14T08:13:50.000Z",
+      "ms": 1389
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.status",
+      "status": "PASS",
+      "detail": "slot 510923061 · expires 2026-10-15T08:13:50.000Z · 14 log lines",
+      "ms": 5672
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.list contains the node",
+      "status": "PASS",
+      "detail": "5 node(s)",
+      "ms": 1
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.logs",
+      "status": "PASS",
+      "detail": "{\"level\":\"info\",\"role\":\"node\",\"protocol\":\"grpc\",\"grpc.component\":\"server\",\"grpc.service\":\"sentinel.d",
+      "ms": 1504
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.history --window 1h",
+      "status": "PASS",
+      "detail": "0 samples",
+      "ms": 1
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.daemon (control socket status + version)",
+      "status": "PASS",
+      "detail": "{\"commit\":\"unknown\",\"tag\":\"unknown\",\"network\":\"devnet\",\"program_id\":\"J52dyXW3a6mkatvrQct3fo6dA9vqUtcsdBt5gGqrTBXs\",\"mint",
+      "ms": 2354
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.inspect: reachable from here, signed metadata + TLS pin, discoverable",
+      "status": "SKIP",
+      "detail": "listed + discoverable, but this machine cannot reach it (host/provider firewall): Clients cannot reach https://103.192.199.225:41060. Open TCP+UDP 41060–41064 in your router or cloud provider firewall (on a VPS, the provider's security group).",
+      "ms": 17784
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.sessions / nodes.positions / nodes.redemptions (fresh node)",
+      "status": "PASS",
+      "detail": "0 sessions · 0 positions · redemptions {}",
+      "ms": 5837
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.publishSpecs (memo signed by the node key)",
+      "status": "PASS",
+      "detail": "2x69GJtnyWqZYNQnY4isooK4JfipKqzZDHTb2yyR6aXW9kTv9Sa3jNPtgvSosgSo4WAQbWzroQRgkTYGH3WcaLiP",
+      "ms": 11318
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.publishSpecs is idempotent (no second tx)",
+      "status": "PASS",
+      "detail": "same signature returned",
+      "ms": 1
+    },
+    {
+      "phase": "P5 inspect",
+      "check": "nodes.specs reads the memo back from chain",
+      "status": "PASS",
+      "detail": "[91] specs:v1:{\"cpu\":\"Intel Core Processor (Haswell, no TSX)\",\"c\":8,\"cr\":8,\"r\":32096,\"rr\":32096}",
+      "ms": 281
+    },
+    {
+      "phase": "P6 session · wireguard",
+      "check": "nodes.test paid session over wireguard",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 0 → 1960 · channel GFjL9zGfiEN5ym2TXod5xRHo8yRJWYgJWLAEbfM6RpEX",
+      "ms": 44921
+    },
+    {
+      "phase": "P7 session · amneziawg",
+      "check": "nodes.setProtocol amneziawg → chain bit 32",
+      "status": "PASS",
+      "detail": "on chain: 32",
+      "ms": 19537
+    },
+    {
+      "phase": "P7 session · amneziawg",
+      "check": "nodes.test paid session over amneziawg",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 1960 → 3920 · channel ERWqVUeJCFNQYDDvNSVmtANhVwvztL87hfJFNuomkuzy",
+      "ms": 57470
+    },
+    {
+      "phase": "P7 session · v2ray",
+      "check": "nodes.setProtocol v2ray → chain bit 2",
+      "status": "PASS",
+      "detail": "on chain: 2",
+      "ms": 20223
+    },
+    {
+      "phase": "P7 session · v2ray",
+      "check": "nodes.test paid session over v2ray",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 3920 → 5880 · channel FoZR3TA5LaRLcJbi4SwcFy416mjZPn3jW8yWNgxmjZ6j",
+      "ms": 46302
+    },
+    {
+      "phase": "P7 session · xray",
+      "check": "nodes.setProtocol xray → chain bit 4",
+      "status": "PASS",
+      "detail": "on chain: 4",
+      "ms": 19600
+    },
+    {
+      "phase": "P7 session · xray",
+      "check": "nodes.test paid session over xray",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 5880 → 7840 · channel 76iLXhkQ1gcB5Z5ePtC4zGWUSpXb96Tb2CJFZyV8Z7E",
+      "ms": 51991
+    },
+    {
+      "phase": "P7 session · openvpn",
+      "check": "nodes.setProtocol openvpn → chain bit 8",
+      "status": "PASS",
+      "detail": "on chain: 8",
+      "ms": 20356
+    },
+    {
+      "phase": "P7 session · openvpn",
+      "check": "nodes.test paid session over openvpn",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 7840 → 9800 · channel BkcMtcbXDs9nsCQqrmEksjhXRbHM36XMnbNLBWRFDSNt",
+      "ms": 47624
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.setProtocol hysteria2 → chain bit 16",
+      "status": "PASS",
+      "detail": "on chain: 16",
+      "ms": 17946
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.test paid session over hysteria2",
+      "status": "PASS",
+      "detail": "1000000 B through the tunnel · revenue 9800 → 11760 · channel 2xM3FzuKFFhM1CUJL3GrfvZc9LzesSFvJXoKvzynrKEi",
+      "ms": 51929
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.setProtocol back to wireguard",
+      "status": "PASS",
+      "detail": "ok",
+      "ms": 17719
+    },
+    {
+      "phase": "P7 session · hysteria2",
+      "check": "nodes.positions + nodes.redemptions show the paid sessions",
+      "status": "PASS",
+      "detail": "6 positions · 6 redemptions",
+      "ms": 4310
+    },
+    {
+      "phase": "P8 pricing",
+      "check": "nodes.updatePricing → three prices on chain",
+      "status": "PASS",
+      "detail": "{\"perGb\":3000,\"perHour\":2000,\"leasePerHour\":1500}",
+      "ms": 28390
+    },
+    {
+      "phase": "P8 pricing",
+      "check": "prices survive nodes.restart (config is the source of truth)",
+      "status": "PASS",
+      "detail": "unchanged",
+      "ms": 63351
+    },
+    {
+      "phase": "P9 withdraw",
+      "check": "nodes.withdraw → revenue lands in the wallet",
+      "status": "PASS",
+      "detail": "revenue 11760 → 0 · wallet +11760 base units",
+      "ms": 31322
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.stop → container down",
+      "status": "PASS",
+      "detail": "offline",
+      "ms": 3608
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.start → daemon up, node listed and unexpired",
+      "status": "PASS",
+      "detail": "listed until 2026-10-15T08:13:50.000Z",
+      "ms": 23988
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.relist → fresh listedAt on chain",
+      "status": "PASS",
+      "detail": "listedAt 1791965630 → 1791966317",
+      "ms": 19719
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.closeSession rejects an unknown session cleanly",
+      "status": "PASS",
+      "detail": "closing session 00000000-0000-0000-0000-000000000000 failed: error: calling daemon: rpc error: code ",
+      "ms": 2033
+    },
+    {
+      "phase": "P10 lifecycle",
+      "check": "nodes.redeem (nothing outstanding is fine)",
+      "status": "PASS",
+      "detail": "{\"signatures\":[\"5D1L6kFAxWXDTNGY2RNpA651Nvg644CYuEXPvbrfBvNxK7Sq2drTPSfP8gv1bRvndFHMJestDr99Qh6JL8oW",
+      "ms": 1707
+    },
+    {
+      "phase": "P11 test channels",
+      "check": "nodes.sweepTestChannels (start-close)",
+      "status": "PASS",
+      "detail": "closing 6 · closed 5 · waiting 19",
+      "ms": 137892
+    },
+    {
+      "phase": "P12 remove",
+      "check": "nodes.remove → delisted, closed, bond unbonding",
+      "status": "PASS",
+      "detail": "node account closed · unbonding 2RXTPTzGiWoQ6CWgEgnCDXiyET4HPepgWCRaC3GUQg1Q until 2026-10-14T09:28:06.000Z",
+      "ms": 25488
+    },
+    {
+      "phase": "P12 remove",
+      "check": "bond withdrawal + key sweep + channel refunds",
+      "status": "SKIP",
+      "detail": "time-gated: run with --finish after unbonding (1 h) and channel grace (2 h)",
+      "ms": 0
+    },
+    {
+      "phase": "P14 report",
+      "check": "system.exportDiagnostics",
+      "status": "PASS",
+      "detail": "C:\\Users\\Connect\\AppData\\Local\\Temp\\sentinel-dvpn-diagnostics\\sentinel-dvpn-diagnostics-2026-10-14.zip",
+      "ms": 6
+    }
+  ]
+}
