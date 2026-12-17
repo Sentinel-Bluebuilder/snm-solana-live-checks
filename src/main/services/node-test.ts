@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { NODE_ENV, NODE_HOME, localCtlImageTag } from './docker';
+import { NODE_ENV, NODE_HOME, NODE_TOOL_COPIES, localCtlImageTag } from './docker';
 import { withRuntime } from './node-runtime';
 import { appKeypair } from './wallet';
 import { readStore } from './store';
@@ -53,6 +53,8 @@ export const CLIENT_SYSCTLS: Record<string, string> = {
 
 export const CLIENT_SCRIPT = String.raw`
 set -u
+# Host AppArmor profiles for /usr/bin/wg-quick and /usr/bin/wg (Ubuntu 25.04+) stop the client's WireGuard too.
+${NODE_TOOL_COPIES}
 IPV=""
 H=/root/.dvpnd/$TC
 # The daemon socket is named in $H/ctl/config.toml (no flag: older and newer dvpnctl spell it differently).
