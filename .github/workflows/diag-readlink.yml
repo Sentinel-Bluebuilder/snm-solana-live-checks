@@ -1,0 +1,45 @@
+name: Diagnose readlink permission denied
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Host
+        run: |
+          cat /etc/os-release | head -3; uname -r
+          sudo docker info --format '{{.ServerVersion}} {{json .SecurityOptions}}'
+          sudo aa-status 2>/dev/null | head -5 || true
+          ls -l /usr/bin/readlink
+      - name: Image
+        run: |
+          curl -fsSL -o img.tgz https://github.com/Sentinel-Bluebuilder/sentinel-solana-node-manager/releases/download/node-image-0.3.11/sentinel-dvpnd-image-0.3.11-linux-amd64.tar.gz
+          sudo docker load -i img.tgz | tee load.txt
+          echo "IMG=$(sed -n 's/^Loaded image: //p' load.txt | head -1)" >> "$GITHUB_ENV"
+      - name: Variants
+        run: |
+          set +e
+          r() { echo "== $1"; shift; sudo docker run --rm --entrypoint /bin/sh "$@" "$IMG" -c 'ls -l /usr/bin/readlink; readlink -f /usr/bin/wg-quick; echo rc=$?' 2>&1 | tail -4; }
+          r plain
+          r apparmor-unconfined --security-opt apparmor=unconfined
+          r caps --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun
+          r all-cli --security-opt apparmor=unconfined --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun
+          echo "== API create with the app's HostConfig"
+          body=$(cat <<JSON
+          {"Image":"$IMG","Entrypoint":["/bin/sh","-c"],"Cmd":["ls -l /usr/bin/readlink; readlink -f /usr/bin/wg-quick; echo rc=\$?"],
+           "HostConfig":{"CapAdd":["NET_ADMIN","NET_RAW"],"SecurityOpt":["apparmor=unconfined"],
+             "ReadonlyPaths":["/proc/bus","/proc/fs","/proc/irq","/proc/sysrq-trigger","/proc/sys/abi","/proc/sys/crypto","/proc/sys/debug","/proc/sys/dev","/proc/sys/fs","/proc/sys/kernel","/proc/sys/sunrpc","/proc/sys/user","/proc/sys/vm"],
+             "Devices":[{"PathOnHost":"/dev/net/tun","PathInContainer":"/dev/net/tun","CgroupPermissions":"rwm"}]}}
+          JSON
+          )
+          id=$(echo "$body" | sudo curl -s --unix-socket /var/run/docker.sock -H 'Content-Type: application/json' -d @- http://localhost/containers/create | sed -n 's/.*"Id":"\([^"]*\)".*/\1/p')
+          echo "id=$id"
+          sudo curl -s --unix-socket /var/run/docker.sock -X POST http://localhost/containers/$id/start
+          sleep 3; sudo docker logs $id 2>&1 | tail -4
+          sudo docker inspect $id --format '{{json .HostConfig.SecurityOpt}} {{json .AppArmorProfile}}'
+          sudo docker rm -f $id >/dev/null
+          echo "== kernel denials"
+          sudo dmesg | grep -iE "apparmor|denied" | tail -10
+          sudo journalctl -k --no-pager | grep -iE "apparmor=\"DENIED\"" | tail -10
