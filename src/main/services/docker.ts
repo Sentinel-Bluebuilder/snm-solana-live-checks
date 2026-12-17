@@ -783,9 +783,24 @@ export function nodeCommand(layout: CliLayout): string[] {
  * without them never stops the node.
  */
 export const NODE_MSS = 1160;
+
+/**
+ * Ubuntu 25.04 and later ship AppArmor profiles for WireGuard's tools that attach by path: `wg-quick` to
+ * /usr/bin/wg-quick and `wg` to /usr/bin/wg. A node container runs unconfined (NODE_API_SECURITY_OPT), and an
+ * unconfined process that runs a program at such a path takes on the host's profile. That profile allows only
+ * Ubuntu's coreutils, so in the Alpine image wg-quick cannot even run readlink: "wg-quick: line 11:
+ * /usr/bin/readlink: Permission denied", exit 126, and no WireGuard node starts (GitHub runner, Ubuntu 26.04,
+ * 2026-12-17). Copies in /usr/local/bin come first in the image's PATH and match no host profile. wg-quick puts
+ * its own folder first in PATH, so it then runs the copied wg too. A failed copy never stops the node.
+ */
+export const NODE_TOOL_COPIES =
+  'for b in wg-quick wg; do if [ -x /usr/bin/$b ] && [ ! -e /usr/local/bin/$b ]; then' +
+  ' cp -p /usr/bin/$b /usr/local/bin/$b || echo "could not copy $b: WireGuard may not start on Ubuntu 25.04 or later"; fi; done';
+
 export function nodeEntrypoint(entrypoint: string[], platform: NodeJS.Platform = process.platform): string[] | undefined {
   if (!entrypoint.length) return undefined;
   const rules = [
+    NODE_TOOL_COPIES,
     'nft add table ip nmmss && nft add chain ip nmmss forward "{ type filter hook forward priority -150; }"' +
       ` && nft add rule ip nmmss forward tcp flags syn tcp option maxseg size set ${NODE_MSS}` +
       ' || echo "segment rule not set: OpenVPN users behind a relay may get no data"',

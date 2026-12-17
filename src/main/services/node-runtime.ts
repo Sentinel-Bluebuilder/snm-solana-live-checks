@@ -21,6 +21,7 @@ import {
   NODE_ENV,
   NODE_SYSCTLS,
   nodeProcConfig,
+  nodeEntrypoint,
   NODE_LOG_OPTS,
   containerLogs,
   containerName,
@@ -745,9 +746,13 @@ class RemoteRuntime implements NodeRuntime {
         bindings[`${p}/${proto}`] = [{ HostPort: String(p) }];
       }
     }
+    // The same start-up steps as a node on this computer (docker.ts runNode): tool copies that dodge the host's
+    // AppArmor profiles, and the TCP segment rule. The image's own entrypoint then runs as before.
+    const entrypoint = nodeEntrypoint(await this.imageEntrypoint(), 'linux');
     await this.createWithReadonlyProc(next, {
       Image: this.imageTag,
       Cmd: nodeCommand(await cliLayoutOf(this)),
+      ...(entrypoint ? { Entrypoint: entrypoint } : {}),
       Labels: { 'sentinel-sol.node-id': this.nodeId },
       Env: NODE_ENV,
       ExposedPorts: exposed,
@@ -771,6 +776,22 @@ class RemoteRuntime implements NodeRuntime {
     );
     if (r.exitCode !== 0) throw plainStartError(new Error(`docker start failed on ${this.label}: ${r.output.trim().slice(-400)}`));
     return name;
+  }
+
+  /** The node image's entrypoint on the server (empty when it has none or cannot be read: then nothing is wrapped). */
+  private async imageEntrypoint(): Promise<string[]> {
+    const r = await this.sh(this.docker(['image', 'inspect', '--format', '{{json .Config.Entrypoint}}', this.imageTag]), 60_000);
+    if (r.exitCode !== 0) {
+      log.warn('could not read the node image entrypoint', { server: this.label, output: r.output.trim().slice(-200) });
+      return [];
+    }
+    try {
+      const parsed: unknown = JSON.parse(r.output.trim().split('\n').pop() ?? 'null');
+      return Array.isArray(parsed) && parsed.every((x) => typeof x === 'string') ? parsed : [];
+    } catch (err) {
+      log.warn('node image entrypoint is not JSON', { server: this.label, err: (err as Error).message });
+      return [];
+    }
   }
 
   async stopContainer(): Promise<void> {

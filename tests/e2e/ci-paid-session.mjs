@@ -159,34 +159,42 @@ finish();
 // ─── helpers ───
 
 async function removeNode() {
+  // A final redeem that keeps failing holds the removal up to 15 min before the app goes on by itself
+  // (node-manager REDEEM_RETRY_MS), so this waits longer than that before calling it stuck.
   await step('nodes.remove → unbonding', async () => {
     await call(`nodes.remove ${nodeId}`, 120_000);
-    for (let i = 0; i < 90; i++) {
-      await sleep(10_000);
+    const until = Math.min(Date.now() + 30 * 60_000, DEADLINE - 70 * 60_000);
+    while (Date.now() < until) {
+      await sleep(15_000);
       const n = await call(`nodes.get ${nodeId}`).catch(() => null);
       if (!n) return 'removed already';
       node = { ...node, ...n };
       if (n.removalStage === 'unbonding' || n.removalStage === 'withdraw-bond' || n.removalStage === 'sweep') return `${n.removalStage} until ${n.unbondsAt ?? '?'}`;
     }
-    throw new Error(`stuck at ${node.removalStage}`);
+    throw new Error(`stuck at ${node.removalStage}${node.removalError ? `: ${node.removalError.message}` : ''}`);
   });
+  // Followed to the end whatever the step above said: leaving early leaves the bond and the gas on a node key
+  // that exists only in this run's profile, lost when the runner goes.
   await step('bond withdrawn after unbonding, node key swept, node forgotten', async () => {
     let n = await call(`nodes.get ${nodeId}`).catch(() => null);
-    const due = Date.parse(n?.unbondsAt ?? '') || 0;
-    if (n && due > Date.now()) {
-      const waitMs = due - Date.now() + 60_000;
-      assert(Date.now() + waitMs < DEADLINE, `unbonding ends ${n.unbondsAt}, after this run's deadline (${left()} min left)`);
-      console.log(`        · waiting ${Math.round(waitMs / 60_000)} min for unbonding`);
-      await sleep(waitMs);
-    }
-    // The app finishes a removal itself once the bond unlocks; ask too, in case its timer is slower.
-    n = await call(`nodes.get ${nodeId}`).catch(() => null);
-    if (n?.removalStage === 'unbonding') await call(`nodes.withdrawBond ${nodeId}`, 600_000);
-    for (let i = 0; i < 60 && n; i++) {
-      await sleep(10_000);
+    let asked = 0;
+    while (n && Date.now() < DEADLINE - 10 * 60_000) {
+      const due = Date.parse(n.unbondsAt ?? '') || 0;
+      if (due > Date.now()) {
+        const waitMs = Math.min(due - Date.now() + 60_000, DEADLINE - 10 * 60_000 - Date.now());
+        console.log(`        · waiting ${Math.round(waitMs / 60_000)} min for unbonding (${n.removalStage})`);
+        await sleep(Math.max(waitMs, 15_000));
+      } else {
+        // The app finishes a removal itself once the bond unlocks; ask too, in case its timer is slower.
+        if (n.removalStage === 'unbonding' && due && Date.now() - asked > 5 * 60_000) {
+          asked = Date.now();
+          await call(`nodes.withdrawBond ${nodeId}`, 600_000).catch((err) => console.log(`        · withdrawBond: ${err.message}`));
+        }
+        await sleep(30_000);
+      }
       n = await call(`nodes.get ${nodeId}`).catch(() => null);
     }
-    assert(!n, `still listed at stage ${n?.removalStage}`);
+    assert(!n, `still listed at stage ${n?.removalStage}${n?.removalError ? `: ${n.removalError.message}` : ''} (${left()} min left)`);
     return 'removed';
   });
 }

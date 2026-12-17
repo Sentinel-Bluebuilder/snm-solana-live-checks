@@ -25,7 +25,7 @@ vi.mock('../../src/main/services/ssh', () => ({
   },
 }));
 
-import { NODE_READONLY_PATHS, nodeProcConfig } from '../../src/main/services/docker';
+import { NODE_READONLY_PATHS, NODE_TOOL_COPIES, nodeEntrypoint, nodeProcConfig } from '../../src/main/services/docker';
 import { dockerApiRequest, parseDockerApiAnswer, dockerApiError } from '../../src/main/services/docker-remote-api';
 import { openRuntime } from '../../src/main/services/node-runtime';
 
@@ -109,6 +109,31 @@ describe('a node on a server', () => {
     await rt.close();
   });
 
+  it('starts through the image entrypoint, after copying wg-quick and wg out of reach of host AppArmor profiles', async () => {
+    const rt = await openRuntime(node, creds);
+    const base = h.answer;
+    h.answer = (command, stdin) =>
+      command.includes("'image' 'inspect'") ? { code: 0, stdout: '["/usr/local/sbin/node-entrypoint"]\n', stderr: '' } : base(command, stdin);
+    await rt.startContainer([41000]);
+    const ep: string[] = sentConfig().Entrypoint;
+    expect(ep.slice(0, 2)).toEqual(['/bin/sh', '-c']);
+    expect(ep[2].startsWith(NODE_TOOL_COPIES)).toBe(true);
+    expect(ep[2]).toContain('tcp option maxseg size set');
+    expect(ep[2]).toMatch(/exec "\$0" "\$@"$/);
+    expect(ep.slice(3)).toEqual(['/usr/local/sbin/node-entrypoint']);
+    await rt.close();
+  });
+
+  it('leaves the entrypoint alone when the image has none or it cannot be read', async () => {
+    const rt = await openRuntime(node, creds);
+    const base = h.answer;
+    h.answer = (command, stdin) =>
+      command.includes("'image' 'inspect'") ? { code: 1, stdout: '', stderr: 'no such image' } : base(command, stdin);
+    await rt.startContainer([41000]);
+    expect(sentConfig().Entrypoint).toBeUndefined();
+    await rt.close();
+  });
+
   it('runs the test client the same way and removes it after', async () => {
     const rt = await openRuntime(node, creds);
     h.answer = (command) =>
@@ -134,5 +159,16 @@ describe('a node on a server', () => {
     await expect(rt.startContainer([41000])).rejects.toThrow(/disk is full!/);
     expect(h.commands.some((c) => c.command.includes("'rename'"))).toBe(false);
     await rt.close();
+  });
+});
+
+describe('the start-up steps of every node container', () => {
+  it('copy wg-quick and wg to /usr/local/bin only when they are in /usr/bin and not copied yet, and never stop the node', () => {
+    expect(NODE_TOOL_COPIES).toContain('[ -x /usr/bin/$b ] && [ ! -e /usr/local/bin/$b ]');
+    expect(NODE_TOOL_COPIES).toContain('cp -p /usr/bin/$b /usr/local/bin/$b || echo');
+    for (const platform of ['linux', 'darwin', 'win32'] as const) {
+      expect(nodeEntrypoint(['/e'], platform)![2]).toContain(NODE_TOOL_COPIES);
+    }
+    expect(nodeEntrypoint([], 'linux')).toBeUndefined();
   });
 });
