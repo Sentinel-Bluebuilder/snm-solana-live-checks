@@ -18,6 +18,19 @@ jobs:
           curl -fsSL -o img.tgz https://github.com/Sentinel-Bluebuilder/sentinel-solana-node-manager/releases/download/node-image-0.3.11/sentinel-dvpnd-image-0.3.11-linux-amd64.tar.gz
           sudo docker load -i img.tgz | tee load.txt
           echo "IMG=$(sed -n 's/^Loaded image: //p' load.txt | head -1)" >> "$GITHUB_ENV"
+      - name: Host profiles that attach by path, against the image's executables
+        run: |
+          set +e
+          sudo sh -c 'for d in /sys/kernel/security/apparmor/policy/profiles/*/; do n=$(cat $d/name); at=$(cat $d/attach 2>/dev/null); m=$(cat $d/mode); echo "$n|$m|$at"; done' | sort > profiles.txt
+          wc -l < profiles.txt
+          grep -iE "wg|wire|awg|openvpn|xray|v2ray|hyster|dnsmasq|unbound|hnsd|dvpn|iptables|nft|ip$|busybox|bash" profiles.txt
+          sudo docker run --rm --entrypoint /bin/sh "$IMG" -c 'for d in /bin /sbin /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin; do for f in $d/*; do [ -x "$f" ] && echo "$f"; done; done' > exes.txt
+          wc -l < exes.txt
+          echo "== image executables a host profile attaches to"
+          while IFS='|' read -r n m at; do [ -n "$at" ] || continue; case "$at" in /*) ;; *) continue;; esac
+            grep -Fx "$at" exes.txt | sed "s|^|$n ($m): |"; done < profiles.txt
+          echo "== attachments with globs (check by hand)"
+          awk -F'|' '$3 ~ /[\*\{\[]/' profiles.txt | head -40
       - name: Image config and entrypoint
         run: |
           sudo docker image inspect "$IMG" --format 'User={{.Config.User}} Entrypoint={{json .Config.Entrypoint}} Cmd={{json .Config.Cmd}}'
