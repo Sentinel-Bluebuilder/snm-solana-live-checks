@@ -5,10 +5,8 @@
 mkdir -p /root/.dvpnd
 {
   echo 1 > /proc/sys/net/ipv4/ip_forward && echo NET_OK
-  awk 'BEGIN { k = "KERNEL_WRITABLE"; s = "SYSRQ_WRITABLE" }
-    $5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" }
-    $5 == "/proc/sysrq-trigger" { s = ($6 ~ /(^|,)ro(,|$)/) ? "SYSRQ_RO" : "SYSRQ_WRITABLE" }
-    END { print k; print s }' /proc/self/mountinfo
+  /ro-of.sh KERNEL /proc/sys/kernel/core_pattern
+  /ro-of.sh SYSRQ /proc/sysrq-trigger
   echo "FORWARD=$(cat /proc/sys/net/ipv4/ip_forward)"
   if [ -c /dev/net/tun ]; then echo TUN_OK; else echo TUN_MISSING; fi
 } > /root/.dvpnd/probe.txt 2>&1

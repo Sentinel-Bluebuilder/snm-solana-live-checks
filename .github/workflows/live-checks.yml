@@ -54,14 +54,13 @@ jobs:
           echo "SNM_LIVE_IMAGE=snm-probe:live" >> "$GITHUB_ENV"
       - name: The mount-table check sees an open /proc (negative control, nothing written)
         run: |
-          out=$(sudo -n docker run --rm --security-opt systempaths=unconfined --entrypoint /bin/sh snm-probe:live -c \
-            'awk '"'"'BEGIN { k = "KERNEL_WRITABLE"; s = "SYSRQ_WRITABLE" } $5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } $5 == "/proc/sysrq-trigger" { s = ($6 ~ /(^|,)ro(,|$)/) ? "SYSRQ_RO" : "SYSRQ_WRITABLE" } END { print k; print s }'"'"' /proc/self/mountinfo')
-          echo "$out"
-          echo "$out" | grep -qx KERNEL_WRITABLE && echo "$out" | grep -qx SYSRQ_WRITABLE
-          def=$(sudo -n docker run --rm --entrypoint /bin/sh snm-probe:live -c \
-            'awk '"'"'BEGIN { k = "KERNEL_WRITABLE" } $5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } END { print k }'"'"' /proc/self/mountinfo')
+          check='/ro-of.sh KERNEL /proc/sys/kernel/core_pattern; /ro-of.sh SYSRQ /proc/sysrq-trigger'
+          open=$(sudo -n docker run --rm --security-opt systempaths=unconfined --entrypoint /bin/sh snm-probe:live -c "$check")
+          echo "systempaths=unconfined: $open"
+          echo "$open" | grep -qx KERNEL_WRITABLE && echo "$open" | grep -qx SYSRQ_WRITABLE
+          def=$(sudo -n docker run --rm --entrypoint /bin/sh snm-probe:live -c "$check")
           echo "docker default: $def"
-          [ "$def" = KERNEL_RO ]
+          echo "$def" | grep -qx KERNEL_RO && echo "$def" | grep -qx SYSRQ_RO
       - run: npx vitest run tests/unit/container-proc-live.test.ts
 
   probe-timer:
@@ -138,7 +137,7 @@ jobs:
       - name: SSH from this runner to itself
         run: bash .github/live/ssh-self.sh
       - name: Display and libraries for Electron
-        run: sudo apt-get install -y -q xvfb libnss3 libgbm1 libgtk-3-0 libsecret-1-0 libasound2t64
+        run: sudo apt-get update -q && sudo apt-get install -y -q xvfb libnss3 libgbm1 libgtk-3-0 libsecret-1-0 libasound2t64
       - name: The packaged app loads ssh2 and logs in over SSH
         run: |
           EXE=release/linux-unpacked/sentinel-node-manager-solana
@@ -203,6 +202,7 @@ jobs:
       - name: Host for a WireGuard node and its test client
         if: steps.key.outputs.have == 'true'
         run: |
+          sudo apt-get update -q
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
           sudo modprobe wireguard
           test -c /dev/net/tun

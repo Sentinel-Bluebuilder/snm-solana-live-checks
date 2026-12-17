@@ -20,6 +20,12 @@ const live = !!(host && user && keyFile && image);
 
 const NODE_ID = 'c0ffee00-1111-4222-8333-444455556666';
 
+/** Shell that prints LABEL_RO when the mount covering PATH is read-only (same as .github/live/probe/ro-of.sh). */
+function roOf(label: string, path: string): string {
+  return `awk -v l=${label} -v p=${path} '{ m = $5; if ((m == "/" || p == m || index(p, m "/") == 1) && length(m) >= b) ` +
+    `{ b = length(m); r = ($6 ~ /(^|,)ro(,|$)/) } } END { print l (r ? "_RO" : "_WRITABLE") }' /proc/self/mountinfo`;
+}
+
 describe.skipIf(!live)('a node container on a real server', () => {
   it('is made through the API with the network settings writable and nothing else', async () => {
     const { openRuntime } = await import('../../src/main/services/node-runtime');
@@ -32,10 +38,8 @@ describe.skipIf(!live)('a node container on a real server', () => {
         'echo 1 > /proc/sys/net/ipv4/ip_forward && echo NET_OK; ' +
           // Read-only is read from the mount table, never tested by writing (writing 'b' to sysrq-trigger would
           // reboot a machine whose /proc were open) and never with `test -w`, which busybox answers yes for root.
-          "awk 'BEGIN { k = \"KERNEL_WRITABLE\"; s = \"SYSRQ_WRITABLE\" } " +
-          '$5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } ' +
-          '$5 == "/proc/sysrq-trigger" { s = ($6 ~ /(^|,)ro(,|$)/) ? "SYSRQ_RO" : "SYSRQ_WRITABLE" } ' +
-          "END { print k; print s }' /proc/self/mountinfo",
+          // The mount that covers the path decides: the node makes /proc/sys/kernel read-only, not /proc/sys.
+          `${roOf('KERNEL', '/proc/sys/kernel/core_pattern')}; ${roOf('SYSRQ', '/proc/sysrq-trigger')}`,
       ], { extra: { unmaskSysPaths: true, capAdd: ['NET_ADMIN', 'NET_RAW'], tun: true, env: ['SNM_SECRET=not-in-argv'] } });
       expect(once.output).toContain('NET_OK');
       expect(once.output).toContain('KERNEL_RO');
