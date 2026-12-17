@@ -30,9 +30,12 @@ describe.skipIf(!live)('a node container on a real server', () => {
       // The one-shot path (the test client): /proc/sys/net writable, kernel read-only.
       const once = await rt.runOnce(['/bin/sh', '-c'], [
         'echo 1 > /proc/sys/net/ipv4/ip_forward && echo NET_OK; ' +
-          'test -w /proc/sys/kernel/core_pattern && echo KERNEL_WRITABLE || echo KERNEL_RO; ' +
-          // Only asks whether it could write: writing 'b' would reboot a machine whose /proc were open.
-        'test -w /proc/sysrq-trigger && echo SYSRQ_WRITABLE || echo SYSRQ_RO',
+          // Read-only is read from the mount table, never tested by writing (writing 'b' to sysrq-trigger would
+          // reboot a machine whose /proc were open) and never with `test -w`, which busybox answers yes for root.
+          "awk 'BEGIN { k = \"KERNEL_WRITABLE\"; s = \"SYSRQ_WRITABLE\" } " +
+          '$5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } ' +
+          '$5 == "/proc/sysrq-trigger" { s = ($6 ~ /(^|,)ro(,|$)/) ? "SYSRQ_RO" : "SYSRQ_WRITABLE" } ' +
+          "END { print k; print s }' /proc/self/mountinfo",
       ], { extra: { unmaskSysPaths: true, capAdd: ['NET_ADMIN', 'NET_RAW'], tun: true, env: ['SNM_SECRET=not-in-argv'] } });
       expect(once.output).toContain('NET_OK');
       expect(once.output).toContain('KERNEL_RO');

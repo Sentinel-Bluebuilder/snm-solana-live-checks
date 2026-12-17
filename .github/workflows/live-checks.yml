@@ -32,11 +32,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # better-sqlite3 falls back to a source build when its prebuilt binary is not fetched;
+      # node-gyp fails on the runner's newer Python, so pin one it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; }
       - name: SSH from this runner to itself
         run: bash .github/live/ssh-self.sh
       - name: Docker is there (install it when an image ever drops it)
@@ -47,6 +52,16 @@ jobs:
         run: |
           sudo -n docker build -q -t snm-probe:live .github/live/probe
           echo "SNM_LIVE_IMAGE=snm-probe:live" >> "$GITHUB_ENV"
+      - name: The mount-table check sees an open /proc (negative control, nothing written)
+        run: |
+          out=$(sudo -n docker run --rm --security-opt systempaths=unconfined --entrypoint /bin/sh snm-probe:live -c \
+            'awk '"'"'BEGIN { k = "KERNEL_WRITABLE"; s = "SYSRQ_WRITABLE" } $5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } $5 == "/proc/sysrq-trigger" { s = ($6 ~ /(^|,)ro(,|$)/) ? "SYSRQ_RO" : "SYSRQ_WRITABLE" } END { print k; print s }'"'"' /proc/self/mountinfo')
+          echo "$out"
+          echo "$out" | grep -qx KERNEL_WRITABLE && echo "$out" | grep -qx SYSRQ_WRITABLE
+          def=$(sudo -n docker run --rm --entrypoint /bin/sh snm-probe:live -c \
+            'awk '"'"'BEGIN { k = "KERNEL_WRITABLE" } $5 == "/proc/sys" { k = ($6 ~ /(^|,)ro(,|$)/) ? "KERNEL_RO" : "KERNEL_WRITABLE" } END { print k }'"'"' /proc/self/mountinfo')
+          echo "docker default: $def"
+          [ "$def" = KERNEL_RO ]
       - run: npx vitest run tests/unit/container-proc-live.test.ts
 
   probe-timer:
@@ -57,11 +72,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # better-sqlite3 falls back to a source build when its prebuilt binary is not fetched;
+      # node-gyp fails on the runner's newer Python, so pin one it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; }
       - name: SSH from this runner to itself
         run: bash .github/live/ssh-self.sh
       - name: logind ends a login's processes when it logs out (as on Ubuntu desktops and some VPS images)
@@ -86,11 +106,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # better-sqlite3 falls back to a source build when its prebuilt binary is not fetched;
+      # node-gyp fails on the runner's newer Python, so pin one it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; }
       - run: npx --no-install install-electron --no
       - run: npm run build
       - run: npx --no-install electron-builder --linux dir --x64 --publish never
@@ -156,6 +181,12 @@ jobs:
         if: steps.key.outputs.have == 'true'
         with:
           persist-credentials: false
+      # better-sqlite3 falls back to a source build when its prebuilt binary is not fetched;
+      # node-gyp fails on the runner's newer Python, so pin one it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.key.outputs.have == 'true'
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.key.outputs.have == 'true'
         with:
@@ -163,7 +194,7 @@ jobs:
           cache: npm
       - if: steps.key.outputs.have == 'true'
         run: |
-          npm ci
+          npm ci || { sleep 20; npm ci; }
           npx --no-install install-electron --no
           npm run build
       - name: SSH from this runner to itself
