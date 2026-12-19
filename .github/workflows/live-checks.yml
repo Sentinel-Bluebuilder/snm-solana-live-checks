@@ -4,6 +4,7 @@ name: Live checks
 # repo within the monthly Linux minutes: no macOS or Windows runners here.
 #   container-proc  a node container made over SSH keeps /proc/sys read-only except net
 #   probe-timer     the port check's temporary firewall rules go away after the SSH login ends
+#   upload-cuts     SSH cut at every point of a write: all old files or all new ones on the server
 #   packaged-ssh2   ssh2 runs from inside app.asar in the packaged Linux app
 #   paid-session    deploy one node, one paid session, remove it, and get every token back (devnet; needs secrets)
 on:
@@ -94,6 +95,28 @@ jobs:
           if pgrep -f 'sleep 4321' >/dev/null; then echo "::error::KillUserProcesses is not in effect; the test would prove nothing"; exit 1; fi
           echo "a login's leftover process was ended at logout"
       - run: npx vitest run tests/unit/server-reach-live.test.ts
+
+  upload-cuts:
+    name: SSH cut at every point of a write and a container change
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # better-sqlite3 falls back to a source build when its prebuilt binary is not fetched;
+      # node-gyp fails on the runner's newer Python, so pin one it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci || { sleep 20; npm ci; }
+      - name: SSH from this runner to itself
+        run: bash .github/live/ssh-self.sh
+      - run: SNM_HOST=127.0.0.1 SNM_USER="$SNM_LIVE_SSH_USER" SNM_KEY="$SNM_LIVE_SSH_KEY" SNM_CUT_STEPS=40 npx vitest run --config tests/e2e/server-loss/vitest.config.ts byte-cuts
 
   packaged-ssh2:
     name: ssh2 inside the packaged app

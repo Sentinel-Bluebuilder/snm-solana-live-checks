@@ -95,7 +95,9 @@ if [ "$LAYOUT" = "cb33" ]; then
   $D init --owner "$OWNER" --plain-key --force > $H/init.log 2>&1 || { echo "FAIL init"; echo LOG_BEGIN; cat $H/init.log; echo LOG_END; exit 10; }
 else
   dvpnd init --role client --home $H --owner "$OWNER" --plain-key --force > $H/init.log 2>&1 || { echo "FAIL init"; echo LOG_BEGIN; cat $H/init.log; echo LOG_END; exit 10; }
-  sed -i "s#^url = .*#url = '$RPC'#; s#^ws_url = .*#ws_url = '$WS'#" $H/config.toml
+  # & and # mean something to sed, and an RPC address with a key can hold both.
+  RPC_S=$(printf '%s' "$RPC" | sed 's/[\\&#]/\\&/g'); WS_S=$(printf '%s' "$WS" | sed 's/[\\&#]/\\&/g')
+  sed -i "s#^url = .*#url = '$RPC_S'#; s#^ws_url = .*#ws_url = '$WS_S'#" $H/config.toml
 fi
 # Connect with the protocol under test only: a multi-protocol node offers several, and the client
 # picks the first of its own 'services' that the node lists (a single-protocol node is unaffected).

@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "نود {moniker} با ایمیج {prebuilt} دوباره راه‌اندازی شد",
   "Updated to the current node image": "به ایمیج کنونی نود به‌روز شد",
   "Node {moniker} restarted": "نود {moniker} دوباره راه‌اندازی شد",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "در پوشهٔ نود روی {server} به‌جای یک فایل، یک پیوند قرار دارد؛ بنابراین چیزی در آنجا خوانده یا نوشته نشد. ممکن است نود دست‌کاری شده باشد: آن را حذف کنید و نود تازه‌ای راه‌اندازی کنید.",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "فایل تنظیمات نود روی {computer} خالی یا آسیب‌دیده است و نسخهٔ قبلی‌ای نگه داشته نشده است. نود را حذف کنید و دوباره راه‌اندازی کنید: وثیقه‌اش برمی‌گردد.",
   "This node is being removed; its configuration can no longer change.": "این نود در حال حذف است؛ پیکربندی آن دیگر قابل تغییر نیست.",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} تنظیمات جدید از قبل روی سرور ذخیره شده است. نود از راه‌اندازی بعدی از آن استفاده می‌کند.",

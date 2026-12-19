@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "节点 {moniker} 已用节点镜像 {prebuilt} 重启",
   "Updated to the current node image": "已更新到当前节点镜像",
   "Node {moniker} restarted": "节点 {moniker} 已重启",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server} 上的节点文件夹中，本应是文件的位置是一个链接，因此没有在那里读取或写入任何内容。节点可能已被篡改：请移除它并部署一个新节点。",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "{computer} 上节点的设置文件为空或已损坏，且没有保留之前的副本。请移除节点并重新部署：其保证金会退回。",
   "This node is being removed; its configuration can no longer change.": "此节点正在移除，配置无法再更改。",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} 新设置已保存在服务器上，节点下次启动时生效。",

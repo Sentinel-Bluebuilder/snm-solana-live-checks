@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "ノード{moniker}をノードイメージ{prebuilt}で再起動しました",
   "Updated to the current node image": "現在のノードイメージに更新しました",
   "Node {moniker} restarted": "ノード{moniker}を再起動しました",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server} 上のノードのフォルダーで、ファイルがあるべき場所にリンクがあるため、読み書きは行いませんでした。ノードが改ざんされた可能性があります。削除して新しいノードをデプロイしてください。",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "{computer} 上のノードの設定ファイルが空か破損しており、以前のコピーもありません。ノードを削除して再デプロイしてください。ボンドは戻ります。",
   "This node is being removed; its configuration can no longer change.": "このノードは削除中のため、設定を変更できません。",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} 新しい設定はすでにサーバーに保存されています。ノードは次回の起動から使用します。",

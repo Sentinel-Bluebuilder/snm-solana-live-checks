@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "أُعيد تشغيل العقدة {moniker} على صورة العقدة {prebuilt}",
   "Updated to the current node image": "حُدّثت إلى صورة العقدة الحالية",
   "Node {moniker} restarted": "أُعيد تشغيل العقدة {moniker}",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "يحتوي مجلد العقدة على {server} على رابط في مكان ملف، لذلك لم يُقرأ أو يُكتب شيء هناك. ربما جرى العبث بالعقدة: أزلها وانشر عقدة جديدة.",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "ملف إعدادات العقدة على {computer} فارغ أو تالف، ولا توجد نسخة سابقة محفوظة. أزل العقدة وانشرها من جديد: يعود ضمانها.",
   "This node is being removed; its configuration can no longer change.": "تجري إزالة هذه العقدة؛ لم يعد بالإمكان تغيير إعداداتها.",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} الإعدادات الجديدة محفوظة بالفعل على الخادم. تستخدمها العقدة عند تشغيلها التالي.",

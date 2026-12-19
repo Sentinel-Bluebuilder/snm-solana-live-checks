@@ -31,7 +31,7 @@ into() {
     d=\${f%%/*}; f=\${f#*/}
     [ -n "$d" ] && [ "$d" != . ] || continue
     [ ! -L "./$d" ] || linked "$d"
-    [ -d "./$d" ] || { [ -n "\${3:-}" ] && mkdir "./$d"; } || { echo "No such folder: $d" >&2; exit 1; }
+    [ -d "./$d" ] || { [ -n "\${3:-}" ] && ( umask 022; mkdir "./$d" ); } || { echo "No such folder: $d" >&2; exit 1; }
     cd -P "./$d" || exit 1
     at="$at/$d"
     [ "$(pwd -P)" = "$at" ] || linked "$d"
@@ -39,9 +39,15 @@ into() {
 }
 `;
 
+/**
+ * The scripts travel on stdin, and a shell runs what it has read so far: cut in the middle, one would put the first
+ * of several files in place and not the rest. Inside braces nothing runs until the closing one has arrived.
+ */
+const allOrNothing = (script: string): string => `{\n${script}\n}\n`;
+
 /** Prints one file. What is printed is the file that was opened, checked by its real place after opening. */
 export function readScript(home: string, rel: string): string {
-  return `${INTO}
+  return allOrNothing(`${INTO}
 into ${shellQuote([home, rel])}
 [ ! -L "./$f" ] || linked "$f"
 [ -e "./$f" ] || { echo "$f: No such file or directory" >&2; exit 1; }
@@ -49,17 +55,17 @@ into ${shellQuote([home, rel])}
 exec 3<"./$f" || exit 1
 [ "$(readlink /proc/$$/fd/3)" = "$at/$f" ] || linked "$f"
 cat <&3
-`;
+`);
 }
 
 export function removeScript(home: string, rel: string): string {
   // Folder already gone: nothing to remove.
-  return `${INTO}
+  return allOrNothing(`${INTO}
 [ -d ${shellQuote([home])} ] || exit 0
 [ -d ${shellQuote([`${home}/${rel.split('/').slice(0, -1).join('/')}`])} ] || exit 0
 into ${shellQuote([home, rel])}
 rm -f "./$f"
-`;
+`);
 }
 
 export interface StagedFile {
@@ -76,14 +82,14 @@ export interface StagedFile {
 export function writeScript(home: string, files: readonly StagedFile[], mode: number): string {
   const each = (step: (file: StagedFile) => string): string => files.map((file) => `( into ${shellQuote([home, file.rel])} make\n${step(file)}\n) || exit $?`).join('\n');
   // noclobber (set -C) makes the shell create the file itself and refuse one, or a link, that is there already.
-  return `${INTO}
+  return allOrNothing(`${INTO}
 [ -d ${shellQuote([home])} ] || mkdir -p ${shellQuote([home])} || exit 1
 ${files.map((file) => `printf '%s  %s\\n' ${file.sha} ${shellQuote([file.tmp])} | sha256sum -c >/dev/null 2>&1 || exit ${UPLOAD_CUT}`).join('\n')}
 umask ${(0o777 & ~mode).toString(8).padStart(3, '0')}
 ${each((file) => `rm -f "./$f.snm-new" || exit 1\nset -C\ncat ${shellQuote([file.tmp])} > "./$f.snm-new" || { rm -f "./$f.snm-new"; exit 1; }`)}
 ${each(() => `[ ! -L "./$f" ] || linked "$f"\n[ ! -s "./$f" ] || { rm -f "./$f.snm-old" && ln "./$f" "./$f.snm-old"; } || exit 1`)}
 ${each(() => `[ ! -d "./$f" ] || linked "$f"\nmv -f "./$f.snm-new" "./$f" || exit 1`)}
-`;
+`);
 }
 
 // ─── The same folder on this computer ───

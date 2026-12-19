@@ -3086,6 +3086,7 @@
   "A node needs at least one protocol.": "A node needs at least one protocol.",
   "No port available for {type}.": "No port available for {type}.",
   "The node's {size}-port block has no room left for {label}.": "The node's {size}-port block has no room left for {label}.",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.",
   "The wallet was changed during the search.": "The wallet was changed during the search.",

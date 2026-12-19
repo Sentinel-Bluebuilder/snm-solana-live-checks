@@ -44,6 +44,8 @@ describe.skipIf(process.platform !== 'linux')('files in a node folder', () => {
     expect(run(readScript(home, 'config.toml'))).toEqual({ code: 0, out: 'three', err: '' });
     expect(fs.readFileSync(path.join(home, 'config.toml.snm-old'), 'utf8')).toBe('two "Zürich"');
     expect(fs.statSync(path.join(home, 'ctl/keys/owner.json')).mode & 0o777).toBe(0o600);
+    // Not the file's mode: a folder nobody may enter is of no use.
+    expect(fs.statSync(path.join(home, 'ctl/keys')).mode & 0o777).toBe(0o755);
     expect(everything()).not.toContain('snm-new');
     expect(run(removeScript(home, 'ctl/keys/owner.json')).code).toBe(0);
     expect(fs.existsSync(path.join(home, 'ctl/keys/owner.json'))).toBe(false);
@@ -87,6 +89,18 @@ describe.skipIf(process.platform !== 'linux')('files in a node folder', () => {
   it('does not wait forever on a pipe in place of a file', () => {
     spawnSync('mkfifo', [path.join(home, 'config.toml')]);
     expect(run(readScript(home, 'config.toml')).code).toBe(LINK_FOUND);
+  });
+
+  it('does nothing when the script itself arrives cut, wherever that is', () => {
+    for (const f of ['a.toml', 'b.toml']) fs.writeFileSync(path.join(home, f), 'old');
+    const script = writeScript(home, [staged('a.toml', 'new'), staged('b.toml', 'new')], 0o600);
+    const end = script.lastIndexOf('}');
+    for (let cut = 0; cut <= end; cut += cut > end - 60 ? 1 : 37) {
+      run(script.slice(0, cut));
+      expect({ cut, files: fs.readdirSync(home).map((f) => [f, fs.readFileSync(path.join(home, f), 'utf8')]) }).toEqual({ cut, files: [['a.toml', 'old'], ['b.toml', 'old']] });
+    }
+    expect(run(script).code).toBe(0);
+    expect(fs.readFileSync(path.join(home, 'b.toml'), 'utf8')).toBe('new');
   });
 
   it('changes nothing when one upload of several did not arrive whole', () => {

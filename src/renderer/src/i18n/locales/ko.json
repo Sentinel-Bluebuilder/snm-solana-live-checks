@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "노드 {moniker}을(를) 노드 이미지 {prebuilt}(으)로 다시 시작했습니다",
   "Updated to the current node image": "현재 노드 이미지로 업데이트됨",
   "Node {moniker} restarted": "노드 {moniker} 다시 시작됨",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server}의 노드 폴더에서 파일이 있어야 할 자리에 링크가 있어 아무것도 읽거나 쓰지 않았습니다. 노드가 변조되었을 수 있습니다: 제거하고 새 노드를 배포하세요.",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "{computer}의 노드 설정 파일이 비었거나 손상되었고, 이전 사본도 없습니다. 노드를 제거하고 다시 배포하세요: 본드는 돌아옵니다.",
   "This node is being removed; its configuration can no longer change.": "이 노드는 제거 중이라 설정을 더 바꿀 수 없습니다.",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} 새 설정은 이미 서버에 저장되었습니다. 노드는 다음 시작부터 이를 사용합니다.",

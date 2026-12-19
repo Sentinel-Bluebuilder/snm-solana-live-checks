@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "Нода {moniker} перезапущена с образом {prebuilt}",
   "Updated to the current node image": "Обновлено до текущего образа ноды",
   "Node {moniker} restarted": "Нода {moniker} перезапущена",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "В папке ноды на {server} вместо файла находится ссылка, поэтому там ничего не читалось и не записывалось. Возможно, ноду взломали: удалите её и разверните новую.",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "Файл настроек ноды на {computer} пуст или повреждён, а более ранней копии нет. Удалите ноду и разверните её заново: залог вернётся.",
   "This node is being removed; its configuration can no longer change.": "Эта нода удаляется; её настройки больше нельзя менять.",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} Новые настройки уже сохранены на сервере. Нода начнёт использовать их при следующем запуске.",

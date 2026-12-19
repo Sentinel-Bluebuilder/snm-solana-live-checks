@@ -2825,6 +2825,7 @@
   "Node {moniker} restarted on node image {prebuilt}": "Nodo {moniker} reiniciado con la imagen {prebuilt}",
   "Updated to the current node image": "Actualizado a la imagen de nodo actual",
   "Node {moniker} restarted": "Nodo {moniker} reiniciado",
+  "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "La carpeta del nodo en {server} contiene un enlace donde debería haber un archivo, así que no se leyó ni escribió nada allí. Es posible que el nodo haya sido manipulado: elimínalo y despliega uno nuevo.",
   "The node's settings file on {computer} is empty or damaged, and no earlier copy is kept. Remove the node and deploy it again: its bond comes back.": "El archivo de ajustes del nodo en {computer} está vacío o dañado y no hay una copia anterior. Elimina el nodo y despliégalo de nuevo: su fianza vuelve.",
   "This node is being removed; its configuration can no longer change.": "Este nodo se está eliminando; su configuración ya no puede cambiar.",
   "{replace} The new settings are already saved on the server. The node uses them from its next start.": "{replace} La nueva configuración ya está guardada en el servidor. El nodo la usará a partir de su próximo inicio.",
