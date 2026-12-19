@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { USAGE_SLOT_S, fileSession, paidByOf, splitTime, type SessionReading, type SessionRecord, type UsageEntry } from '../../src/shared/usage';
+import { MAX_SESSION_S, USAGE_SLOT_S, fileSession, paidByOf, splitTime, type SessionReading, type SessionRecord, type UsageEntry } from '../../src/shared/usage';
 
 const T0 = 1_797_000_600; // five minutes into a quarter hour
 const MIN = 60;
@@ -110,5 +110,19 @@ describe('fileSession', () => {
     const { record, sum } = run([[old, T0 + 60], [known, T0 + 120], [old, T0 + 180]]);
     expect([record.paidBy, record.protocol]).toEqual(['hour', 'xray']);
     expect(sum.tx).toBe(5);
+  });
+});
+
+// Times come from the node. Without a limit these ran out of memory or never ended (OpenHack 2026-12-19).
+describe('impossible times from a node', () => {
+  it.each([1e12, 1e17, Number.MAX_VALUE])('a closed session of %d seconds is filed up to the limit', (seconds) => {
+    const { sum, record } = run([[reading({ closed: true, seconds }), T0 + MIN]]);
+    expect(sum.seconds).toBe(MAX_SESSION_S);
+    expect(record.timeTo).toBe(T0 + MAX_SESSION_S);
+  });
+
+  it('an open session said to have started in 1970 is filed up to the limit, once', () => {
+    const old = reading({ startedAt: 1 });
+    expect(run([[old, T0], [old, T0 + MIN]]).sum.seconds).toBe(MAX_SESSION_S);
   });
 });

@@ -1,5 +1,6 @@
 import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
 import crypto from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import type { HostCapacity, SSHCredentials, SSHTestResult } from '../../shared/types';
 import { log } from './logger';
 import { rememberHostKey, knownHostKey } from './host-keys';
@@ -231,6 +232,9 @@ export function runRemote(
   return new Promise((resolve, reject) => {
     let stdout = '';
     let stderr = '';
+    // A packet can end in the middle of a letter. A config read here is written back, so the letter must survive.
+    const outText = new StringDecoder('utf8');
+    const errText = new StringDecoder('utf8');
     let channel: ClientChannel | undefined;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -242,6 +246,8 @@ export function runRemote(
     const finish = (code: number, lost = false) => {
       if (settled) return;
       cleanup();
+      stdout += outText.end();
+      stderr += errText.end();
       resolve({ code, stdout, stderr, ...(lost ? { lost } : {}) });
     };
     const tryClose = (stream?: ClientChannel) => {
@@ -279,13 +285,13 @@ export function runRemote(
           .on('close', (code?: number | null, signal?: string) => finish(code ?? 255, code == null && !signal))
           .on('data', (chunk: Buffer) => {
             if (settled) return;
-            const text = chunk.toString('utf8');
+            const text = outText.write(chunk);
             stdout += text;
             onData?.(text);
           })
           .stderr.on('data', (chunk: Buffer) => {
             if (settled) return;
-            const text = chunk.toString('utf8');
+            const text = errText.write(chunk);
             stderr += text;
             onData?.(text);
           });

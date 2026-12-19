@@ -1538,15 +1538,18 @@ export async function forceQuitDockerDesktop(): Promise<{
  * the dvpnx logger emits (colours, bold) so the renderer's <pre> doesn't
  * print raw `[90m`/`[0m` literals.
  */
-function stripDockerFrames(buf: Buffer): string {
+export function stripDockerFrames(buf: Buffer): string {
   let out = '';
   let p = 0;
   while (p < buf.length) {
     // frame = [stream(1), _, _, _, sizeBE(4), payload]
-    const size = buf.readUInt32BE(p + 4);
-    if (Number.isNaN(size) || p + 8 + size > buf.length || size < 0 || size > 10 * 1024 * 1024) {
-      // Not a framed payload — return raw.
-      return stripAnsi(buf.toString('utf8'));
+    // Output comes in pieces cut anywhere: reading a size past the end threw inside a stream event, which ends the app.
+    const size = p + 8 <= buf.length ? buf.readUInt32BE(p + 4) : Infinity;
+    if (p + 8 + size > buf.length || size > 10 * 1024 * 1024) {
+      // Not a framed payload — return raw. After whole frames it is the start of the next one: its text so far.
+      if (p === 0) return stripAnsi(buf.toString('utf8'));
+      out += buf.subarray(p + 8).toString('utf8');
+      break;
     }
     out += buf.slice(p + 8, p + 8 + size).toString('utf8');
     p += 8 + size;

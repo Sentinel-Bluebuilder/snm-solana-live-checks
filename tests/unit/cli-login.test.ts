@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ home: '', on: true, ran: [] as string[], signOut: [] as Array<() => void> }));
+const h = vi.hoisted(() => ({ home: '', on: true, ran: [] as string[], signOut: [] as Array<() => void>, onRun: undefined as undefined | (() => void) }));
 vi.mock('electron', () => ({ app: { getPath: () => h.home }, BrowserWindow: { getAllWindows: () => [] } }));
 vi.mock('node:os', async (load) => {
   const actual = await load<typeof import('node:os')>();
@@ -16,6 +16,7 @@ vi.mock('../../src/main/services/store', () => ({ readStore: async () => ({ wall
 vi.mock('../../src/main/services/cli-registry', () => ({
   runCommand: async (line: string) => {
     h.ran.push(line);
+    h.onRun?.();
     return { ok: true, text: 'sent' };
   },
 }));
@@ -34,8 +35,8 @@ vi.mock('../../src/main/services/logger', () => ({ log: { debug: vi.fn(), info: 
 const { startCliServer, stopCliServer } = await import('../../src/main/services/cli-server');
 const sockets: net.Socket[] = [];
 
-async function open(endpoint: string) {
-  const socket = net.createConnection(endpoint);
+async function open(endpoint: string, allowHalfOpen = false) {
+  const socket = net.createConnection({ path: endpoint, allowHalfOpen });
   sockets.push(socket);
   const messages: Array<{ type: string; error?: string; retry?: boolean; ok?: boolean }> = [];
   let closed = false;
@@ -54,13 +55,14 @@ async function open(endpoint: string) {
   const send = (value: object) => socket.write(JSON.stringify(value) + '\n');
   const count = (type: string) => messages.filter((m) => m.type === type).length;
   const waitFor = (type: string, n = 1) => vi.waitFor(() => expect(count(type)).toBeGreaterThanOrEqual(n));
-  return { messages, send, waitFor, count, isClosed: () => closed };
+  return { socket, messages, send, waitFor, count, isClosed: () => closed };
 }
 
 beforeEach(async () => {
   h.home = await fs.mkdtemp(path.join(os.tmpdir(), 'snm-cli-login-'));
   h.on = true;
   h.ran = [];
+  h.onRun = undefined;
 });
 
 afterEach(async () => {
@@ -126,4 +128,48 @@ it('signs every connection out when the app is locked or its password changes', 
   await vi.waitFor(() => expect(active.isClosed() && watcher.isClosed()).toBe(true));
   expect(active.messages.at(-1)).toMatchObject({ type: 'auth-required', retry: false });
   expect(watcher.messages.at(-1)).toMatchObject({ type: 'auth-required', retry: false });
+});
+
+it('a client that keeps its side open after the sign-out runs nothing more', async () => {
+  // With allowHalfOpen the client ignores the app's goodbye and can still write (audit 2026-12-19).
+  const { endpoint } = await startCliServer();
+  const c = await open(endpoint!, true);
+  c.send({ type: 'hello', client: 'agent', password: 'right one' });
+  await c.waitFor('welcome');
+  c.send({ type: 'run', line: 'wallet.get' });
+  await c.waitFor('result');
+  h.signOut[0]();
+  await c.waitFor('auth-required');
+  c.socket.on('error', () => undefined); // the app may have cut the connection already
+  c.send({ type: 'run', line: 'wallet.send --to x --amount 1' });
+  await new Promise((r) => setTimeout(r, 200));
+  expect(h.ran).toEqual(['wallet.get']);
+});
+
+it('a command line already waiting when the app is locked does not run', async () => {
+  const { endpoint } = await startCliServer();
+  const c = await open(endpoint!);
+  c.send({ type: 'hello', client: 'agent', password: 'right one' });
+  await c.waitFor('welcome');
+  h.onRun = () => h.signOut[0]();
+  c.send({ type: 'run', line: 'first' });
+  c.send({ type: 'run', line: 'second' });
+  await vi.waitFor(() => expect(c.isClosed()).toBe(true));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(h.ran).toEqual(['first']);
+});
+
+it('keeps a letter whose bytes arrive in two pieces', async () => {
+  const { endpoint } = await startCliServer();
+  const c = await open(endpoint!);
+  c.send({ type: 'hello', client: 'shell', password: 'right one' });
+  await c.waitFor('welcome');
+  const bytes = Buffer.from(JSON.stringify({ type: 'run', line: 'deploy --moniker "Zürich"' }) + '\n');
+  const cut = bytes.indexOf(0xc3) + 1; // in the middle of the ü
+  c.socket.setNoDelay(true);
+  c.socket.write(bytes.subarray(0, cut));
+  await new Promise((r) => setTimeout(r, 100));
+  c.socket.write(bytes.subarray(cut));
+  await c.waitFor('result');
+  expect(h.ran).toEqual(['deploy --moniker "Zürich"']);
 });

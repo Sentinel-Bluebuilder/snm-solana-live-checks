@@ -245,6 +245,7 @@ export async function runCommand(host: InspectHost, cmd: string, args: Args = {}
     }
 
     case 'ui.hover': {
+      refuseLiveInput(host, cmd);
       const r = await hook<{ x: number; y: number; width: number; height: number }>(host, `rect(${json(str(args.selector, 'selector'))})`);
       const x = Math.round(r.x + r.width / 2);
       const y = Math.round(r.y + r.height / 2);

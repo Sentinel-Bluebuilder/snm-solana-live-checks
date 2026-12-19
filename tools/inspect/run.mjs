@@ -31,7 +31,7 @@ const DATA = list('data', 'normal');
 const ONLY = opt('pages', '') ? list('pages', '') : null;
 const MASK = argv.includes('--mask');
 const KEEP = argv.includes('--keep');
-const userData = path.resolve(opt('user-data-dir', path.join(os.tmpdir(), 'snm-inspect-' + Date.now())));
+const userData = path.resolve(opt('user-data-dir', '') || await fs.mkdtemp(path.join(os.tmpdir(), 'snm-inspect-')));
 
 // ─── Start the app ───
 const main = path.join(root, 'out/main/index.cjs');

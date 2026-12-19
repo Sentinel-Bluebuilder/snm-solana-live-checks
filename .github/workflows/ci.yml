@@ -12,8 +12,13 @@ permissions:
 
 jobs:
   check:
-    name: typecheck + unit tests
-    runs-on: ubuntu-latest
+    name: typecheck + unit tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Mac and Windows only in the public test copy, where those machines are free.
+        os: ${{ fromJSON(github.event.repository.private && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-15-intel", "windows-latest"]') }}
     steps:
       # Pinned to a commit, as in release.yml: a moved tag cannot change what runs here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

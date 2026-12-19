@@ -347,8 +347,11 @@ async function landedSlot(conn: Connection, signature: string, label: string): P
   let own: 'absent' | 'unknown';
   try {
     const st = await withRetry(() => withRpcTimeout(() => conn.getSignatureStatus(signature, { searchTransactionHistory: true }), RPC_QUERY_TIMEOUT_MS, 'sigStatus'), 'sigStatus');
-    if (st.value && !st.value.err && st.value.confirmationStatus) return st.context.slot;
-    own = 'absent';
+    const seen = st.value?.confirmationStatus;
+    // Only "processed": one server has it in a block the others may still drop. Not a yes, and not a no either.
+    if (st.value && seen !== 'confirmed' && seen !== 'finalized') own = 'unknown';
+    else if (st.value && !st.value.err) return st.context.slot;
+    else own = 'absent';
   } catch (err) {
     log.warn('signature status lookup failed', { label, signature, err: (err as Error).message });
     own = 'unknown';

@@ -25,9 +25,10 @@ Sources: [Electron security checklist](https://github.com/electron/electron/blob
 | Other users of the computer cannot pose as the app | The command-line pipe on Windows has a random name, kept in the user's own folder |
 | A crash cannot lose the wallet | `os-key.ts`: the first secret waits until Windows' key is on disk |
 | Optional app password against other programs of the same user | `app-password.ts`: scrypt (N=2^17, r=8, p=1) opens one random AES-256-GCM key, which encrypts the wallet, node key backups and saved server logins, also in old copies of the app data. Off until set in Settings |
-| The command line needs the app password too | `cli-server.ts`: with a password set, a client sends it in its hello before any command runs. 3 wrong tries close the connection. 5 wrong passwords in a row, anywhere, make each new try wait a minute (`app-password.ts`) |
-| The inspection port cannot drive the wallet | `inspect/commands.ts`: in the live window it may read and capture the screen, never click or type, and refuses to read or capture while a phrase or key is on screen or typed in a field. Clicks work only in the simulation and in a headless run |
+| The command line needs the app password too | `cli-server.ts`: with a password set, a client sends it in its hello before any command runs. Locking the app, or setting or changing the password, cuts off every connected client at once. 3 wrong tries close the connection. 5 wrong passwords in a row, anywhere, make each new try wait a minute (`app-password.ts`) |
+| The inspection port cannot drive the wallet | `inspect/commands.ts`: in the live window it may read and capture the screen, never point, click or type, and refuses to read or capture while a phrase or key is on screen or typed in a field. Clicks work only in the simulation and in a headless run |
 | A node container cannot change the server's kernel | `docker.ts` `nodeProcConfig`: `/proc/sys` stays read-only except `net` (dvpnd writes `ip_forward`), the other `/proc` paths stay read-only and masked, and `systempaths=unconfined` is gone. A remote node is created through the Docker API over SSH (`docker system dial-stdio`), because the `docker` command line cannot set read-only paths |
+| A node cannot lead the app to other files of its server | `node-home-files.ts`: the node container writes to its own folder as root, so it can put a link there. Root steps on a server go into the folder first, check that it is the real one, and refuse a link; a file is checked after it is opened |
 | Router forwards close with their node | `router-ports.ts`: at most 31 ports per request, only forwards to this computer are removed, the ranges opened are written down and closed when the node is removed |
 | Provider keys stay out of logs | `redactUrlKeys`: keys in a URL path (`…/v2/<key>`) are hidden like keys in a query |
 | A wallet is never replaced silently | `wallet.create`, `restore` and `importKey` refuse while another wallet is signed in |
@@ -59,8 +60,11 @@ Sources: [Electron security checklist](https://github.com/electron/electron/blob
    (`nodes\<id>\keys\operator.json`) and delete or replace the encrypted wallet, which it still cannot open.
 8. **Libraries with reports and no simple fix:** `bigint-buffer` (through `@solana/spl-token`), `ws` and `uuid`.
    `cross-spawn` is reported as critical, but is reached only with fixed commands, never with text from a user.
+9. **Links in a node folder on this computer** are refused by a look beforehand. On Linux with rootful Docker and
+   passwordless sudo, a hacked node could still swap a folder at the right moment, or close it to the app's user so
+   the look sees nothing, and the app would follow it as root. Rootless Docker closes this.
 
 ## Tests
 
-`tests/unit/app-password.test.ts` (also an app that dies halfway), `key-security.test.ts`, `os-key.test.ts`, `wallet-lifecycle.test.ts`, `wallet-scope.test.ts`, and live with
+`tests/unit/app-password.test.ts` (also an app that dies halfway), `key-security.test.ts`, `node-home-files.test.ts` (Linux only), `os-key.test.ts`, `wallet-lifecycle.test.ts`, `wallet-scope.test.ts`, and live with
 several wallets: `tests/e2e/wallets/README.md`.

@@ -40,6 +40,7 @@ beforeEach(() => {
 it('never clicks or types in the live wallet window', async () => {
   await expect(runCommand(live, 'ui.switch', { selector: 'button.send' })).rejects.toThrow(/simulation only/);
   await expect(runCommand(live, 'ui.focus', { selector: 'input' })).rejects.toThrow(/simulation only/);
+  await expect(runCommand(live, 'ui.hover', { selector: 'button.send' })).rejects.toThrow(/simulation only/);
   expect(h.input).toEqual([]);
 });
 

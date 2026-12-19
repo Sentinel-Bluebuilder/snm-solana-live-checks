@@ -45,6 +45,7 @@ import { cliLayoutOf } from './cli-probe';
 import { connectClient, noSudoError, runRemote, shellQuote, uploadBuffer, uploadFile } from './ssh';
 import { assertContainerName, dockerApiError, dockerApiRequest, parseDockerApiAnswer, type DockerApiAnswer } from './docker-remote-api';
 import { log } from './logger';
+import { LINK_FOUND, UPLOAD_CUT, linkFoundError, readScript, refuseLocalLinks, removeScript, writeScript } from './node-home-files';
 import { renameOver } from './atomic-file';
 export { renameOver };
 import { removePath, sudoRead, sudoWrite, withRootFallback } from './local-privileged';
@@ -210,6 +211,7 @@ class LocalRuntime implements NodeRuntime {
       const p = path.join(this.homeOnHost, rel);
       return { rel, content, p, next: `${p}.snm-new` };
     });
+    for (const e of entries) await refuseLocalLinks(this.homeOnHost, e.rel);
     const placed = await withRootFallback(
       `write ${entries.map((e) => e.rel).join(', ')}`,
       async () => {
@@ -229,11 +231,13 @@ class LocalRuntime implements NodeRuntime {
   async readFile(rel: string): Promise<string> {
     assertRel(rel);
     const p = path.join(this.homeOnHost, rel);
+    await refuseLocalLinks(this.homeOnHost, rel);
     return withRootFallback(`read ${rel}`, () => fs.readFile(p, 'utf8'), () => sudoRead(p));
   }
 
   async removeFile(rel: string): Promise<void> {
     assertRel(rel);
+    await refuseLocalLinks(this.homeOnHost, rel);
     await removePath(path.join(this.homeOnHost, rel), false);
   }
 
@@ -438,6 +442,16 @@ class RemoteRuntime implements NodeRuntime {
     return { exitCode: r.code, output: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr };
   }
 
+  /** A script as root, on stdin: not in argv, which sudo writes to auth.log. A link in the node's folder stops everything. */
+  private async asRoot(script: string): Promise<ExecResult & { stdout: string; stderr: string }> {
+    const r = await this.sh(`${this.sudo}sh -s`, 30_000, { stdin: script });
+    if (r.exitCode === LINK_FOUND) {
+      log.warn('a link in the node folder was not followed', { host: this.label, node: this.nodeId, output: r.stderr.trim().slice(-200) });
+      throw linkFoundError(this.label);
+    }
+    return r;
+  }
+
   /** A clean-up step that failed must say so: "removed" may not hide a node key that is still on the server. */
   private async remove(what: string, command: string, timeoutMs: number): Promise<void> {
     const r = await this.sh(command, timeoutMs);
@@ -461,7 +475,9 @@ class RemoteRuntime implements NodeRuntime {
     const r = await this.sh(
       // A minimal Ubuntu or Debian comes without curl.
       `{ command -v curl >/dev/null || { ${this.sudo}apt-get update -qq && ${this.sudo}env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl ca-certificates; }; } && ` +
-        `curl -fsSL https://get.docker.com -o /tmp/get-docker.sh && ${this.sudo}sh /tmp/get-docker.sh`,
+        // A folder of its own, only for this login: a fixed name in /tmp could be made first by another user of the
+        // server, who could then change what root runs here (audit 2026-12-19).
+        `d=$(mktemp -d) && { curl -fsSL https://get.docker.com -o "$d/get-docker.sh" && ${this.sudo}sh "$d/get-docker.sh"; rc=$?; rm -rf "$d"; exit $rc; }`,
       900_000,
       { onLog },
     );
@@ -504,9 +520,10 @@ class RemoteRuntime implements NodeRuntime {
     const bx = await this.sh(this.docker(['buildx', 'version']), 30_000);
     if (bx.exitCode !== 0) throw buildxMissingError(this.label, bx.output);
     const tarball = await packBuildContext();
-    const ctx = `/tmp/dvpnd-ctx-${this.nodeId.slice(0, 8)}`;
     onLog(`[remote] uploading build context (${(tarball.length / 1e6).toFixed(1)} MB)`);
-    await this.sh(`rm -rf ${ctx} && mkdir -p ${ctx}`, 30_000);
+    const made = await this.sh('mktemp -d /tmp/dvpnd-ctx-XXXXXXXX', 30_000);
+    const ctx = made.stdout.trim();
+    if (made.exitCode !== 0 || !/^\/tmp\/dvpnd-ctx-[A-Za-z0-9]{8}$/.test(ctx)) throw new Error(`could not create a build folder on ${this.label}: ${made.output.trim().slice(-200)}`);
     await uploadBuffer(this.client, `${ctx}/context.tgz`, tarball);
     const recipe = await buildRecipe();
     await uploadFile(this.client, `${ctx}/dvpnd.Dockerfile`, recipe.dockerfile);
@@ -567,28 +584,19 @@ class RemoteRuntime implements NodeRuntime {
       return {
         content,
         sha: createHash('sha256').update(content, 'utf8').digest('hex'),
-        dest: `${this.homeOnHost}/${rel}`,
+        rel,
         tmp: `/tmp/.snm-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       };
     });
     for (const e of entries) await uploadFile(this.client, e.tmp, e.content, 0o600);
-    // One command puts everything in place, by rename: the connection can go before it or after it, not in between.
+    // One command puts everything in place, by rename: the connection can go before it or after it, not in between
+    // (node-home-files.ts). Each upload is checked whole first: on a full disk the upload (this login, no reserved
+    // space) came out empty without an error, and the move (root) put the empty config in place. The node never
+    // started again (live, round 3, W4).
+    const r = await this.asRoot(writeScript(this.homeOnHost, entries, mode));
     // An upload that was cut earlier left its file (a key, maybe) in /tmp; those are removed here too.
-    const steps = [
-      ...entries.map((e) => `${this.sudo}mkdir -p ${shellQuote([path.posix.dirname(e.dest)])} && ${this.sudo}install -m ${mode.toString(8)} ${shellQuote([e.tmp, `${e.dest}.snm-new`])}`),
-      // The file it replaces is kept once more: a config that went bad anyway can be taken back (W4).
-      ...entries.map((e) => `{ ${this.sudo}test ! -s ${shellQuote([e.dest])} || ${this.sudo}cp -p ${shellQuote([e.dest, `${e.dest}.snm-old`])}; }`),
-      ...entries.map((e) => `${this.sudo}mv -f ${shellQuote([`${e.dest}.snm-new`, e.dest])}`),
-    ];
-    // Each upload is checked whole before anything moves: on a full disk the upload (this login, no reserved space)
-    // came out empty without an error, and the move (root) put the empty config in place. The node never started
-    // again (live, round 3, W4).
-    const whole = entries.map((e) => `printf '%s  %s\\n' ${e.sha} ${shellQuote([e.tmp])} | sha256sum -c --status`).join(' && ');
-    const r = await this.sh(
-      `if ${whole}; then ${steps.join(' && ')}; rc=$?; else rc=86; fi; rm -f ${shellQuote(entries.map((e) => e.tmp))}; find /tmp -maxdepth 1 -name '.snm-*' -user "$(id -un)" -mmin +30 -delete 2>/dev/null; exit $rc`,
-      30_000,
-    );
-    if (r.exitCode === 86) {
+    await this.sh(`rm -f ${shellQuote(entries.map((e) => e.tmp))}; find /tmp -maxdepth 1 -name '.snm-*' -user "$(id -un)" -mmin +30 -delete 2>/dev/null; true`, 30_000);
+    if (r.exitCode === UPLOAD_CUT) {
       log.warn('upload arrived incomplete', { host: this.label, files: Object.keys(files), disk: r.output.trim().slice(-200) });
       throw new Error(`${this.label} did not receive the whole file: its disk is probably full. Nothing was changed on the server. Free some space and try again.`);
     }
@@ -597,7 +605,7 @@ class RemoteRuntime implements NodeRuntime {
 
   async readFile(rel: string): Promise<string> {
     assertRel(rel);
-    const r = await this.sh(`${this.sudo}cat ${shellQuote([`${this.homeOnHost}/${rel}`])}`, 30_000);
+    const r = await this.asRoot(readScript(this.homeOnHost, rel));
     if (r.exitCode !== 0) throw new Error(`reading ${rel} on ${this.label} failed: ${r.output.trim()}`);
     // stdout only: sudo / shell noise on stderr must never be written back into a TOML file.
     return r.stdout;
@@ -605,7 +613,8 @@ class RemoteRuntime implements NodeRuntime {
 
   async removeFile(rel: string): Promise<void> {
     assertRel(rel);
-    await this.remove(rel, `${this.sudo}rm -f ${shellQuote([`${this.homeOnHost}/${rel}`])}`, 30_000);
+    const r = await this.asRoot(removeScript(this.homeOnHost, rel));
+    if (r.exitCode !== 0) throw new Error(`could not remove ${rel} on ${this.label}: ${r.output.trim().slice(-200) || `exit ${r.exitCode}`}`);
   }
 
   async removeHome(): Promise<void> {

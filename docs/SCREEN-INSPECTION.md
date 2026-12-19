@@ -28,7 +28,7 @@ tables and layout, and saves screenshots. Brief: `Desktop/sentinel-design-standa
 | `ui.data` | `set` | `live` = the app's own data; `normal`, `large`, `tiny`, `empty`, `errors`, `long` = simulation inside the app |
 | `ui.inspect` | `where?`, `align?` | measurement report + design notes |
 | `ui.screenshot` | `file?`, `inline?`, `maskAddresses?` | PNG via `capturePage`, into the run folder |
-| `ui.hover` / `ui.focus` | `selector` | real pointer / keyboard input |
+| `ui.hover` / `ui.focus` | `selector` | real pointer / keyboard input (simulation or headless run only, like `ui.switch`) |
 | `ui.switch` | `selector` | clicks once; boxes of cards, bars, tables before and after + `SHIFT` notes |
 | `ui.state` | | route, theme, language, data set, window size, run folder |
 

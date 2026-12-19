@@ -31,6 +31,7 @@ import net from 'node:net';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { StringDecoder } from 'node:string_decoder';
 import path from 'node:path';
 import os from 'node:os';
 import { IPC, type CliClientKind, type CliServerState, type CliStreamEvent, type WalletState } from '../../shared/types';
@@ -51,6 +52,8 @@ let activeHolder: CliClientKind | null = null;
 let activeShellSocket: net.Socket | null = null;
 let lastError: string | null = null;
 let seq = 0;
+/** Goes up at every sign-out: a login that was still being checked then does not count. */
+let signOuts = 0;
 const watcherSockets = new Map<net.Socket, WalletState | null>();
 
 function broadcastState(): void {
@@ -230,11 +233,21 @@ export async function startCliServer(): Promise<CliServerState> {
 
 /** The app was locked or its password set or changed: every command-line connection must log in again. */
 function signOutClients(): void {
+  signOuts += 1;
   const signedOut = [...watcherSockets.keys(), ...(activeShellSocket ? [activeShellSocket] : [])];
+  // The right to run commands goes now, not when the connection closes: on Linux and macOS a client may keep its own
+  // side open after our goodbye and go on sending, also after the next unlock (audit 2026-12-19).
+  watcherSockets.clear();
+  if (activeShellSocket) {
+    activeShellSocket = null;
+    activeHolder = server ? 'app' : null;
+    broadcastState();
+  }
   for (const sock of signedOut) {
     try {
       sock.write(JSON.stringify({ type: 'auth-required', error: 'The app was locked or its password changed. Connect again and enter the password.', retry: false }) + '\n');
       sock.end();
+      setTimeout(() => sock.destroy(), 2_000).unref();
     } catch (err) {
       log.debug('cli sign-out write failed', { err: (err as Error).message });
     }
@@ -284,6 +297,8 @@ interface PendingClient {
   /** Wrong app passwords given on this connection. */
   wrongLogins: number;
   buf: string;
+  /** Keeps the first bytes of a letter until the rest arrives in the next piece. */
+  utf8: StringDecoder;
   /** Lines run strictly in order per socket: results are matched FIFO by the clients. */
   queue: Promise<void>;
 }
@@ -294,10 +309,10 @@ interface PendingClient {
 const CLI_LINE_BUFFER_MAX = 1 * 1024 * 1024;
 
 function handleConnection(socket: net.Socket): void {
-  const meta: PendingClient = { client: null, wrongLogins: 0, buf: '', queue: Promise.resolve() };
+  const meta: PendingClient = { client: null, wrongLogins: 0, buf: '', utf8: new StringDecoder('utf8'), queue: Promise.resolve() };
 
   socket.on('data', (chunk) => {
-    meta.buf += chunk.toString('utf8');
+    meta.buf += meta.utf8.write(chunk);
     if (meta.buf.length > CLI_LINE_BUFFER_MAX) {
       try {
         socket.write(
@@ -363,6 +378,7 @@ async function handleLine(
       socket.write(JSON.stringify({ type: 'result', ok: false, error: 'Already said hello on this connection.' }) + '\n');
       return;
     }
+    const signOutsBefore = signOuts;
     // The OS keeps other users out of the pipe/socket, but not other programs of this user. With an app
     // password the person chose to keep those out too: the command line then asks for it before anything runs
     // (wallet.send, nodes.revealMnemonic, nodes.exportKey … would otherwise be open to any program).
@@ -379,6 +395,11 @@ async function handleLine(
     }
     const wallet = (await readStore()).wallet;
     if (socket.destroyed) return;
+    if (signOuts !== signOutsBefore) {
+      socket.write(JSON.stringify({ type: 'auth-required', error: 'The app was locked or its password changed. Connect again and enter the password.', retry: false }) + '\n');
+      socket.end();
+      return;
+    }
     const kind = msg.client === 'agent' ? 'agent' : 'shell';
     meta.client = kind;
     // Single-active-client lock: shell/agent takes over from the in-app prompt,

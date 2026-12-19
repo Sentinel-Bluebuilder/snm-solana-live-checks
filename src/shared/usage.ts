@@ -59,6 +59,12 @@ export interface UsageEntry {
 
 export const usageSlot = (at: number): number => Math.floor(at / USAGE_SLOT_S) * USAGE_SLOT_S;
 
+/**
+ * Longest connected time one session can add. The times come from the node: a hacked or broken one that reports
+ * a session of 30,000 years would otherwise fill the memory with quarter hours, or never finish (OpenHack 2026-12-19).
+ */
+export const MAX_SESSION_S = 366 * 86_400;
+
 /** Seconds of [from, to) in each quarter hour. */
 export function splitTime(from: number, to: number): Array<{ slot: number; seconds: number }> {
   const parts: Array<{ slot: number; seconds: number }> = [];
@@ -101,7 +107,8 @@ export function fileSession(before: SessionRecord | undefined, reading: SessionR
   if (!before) at(usageSlot(startedAt)).started = 1;
 
   const timeFrom = before?.timeTo ?? startedAt;
-  const end = reading.closed ? startedAt + Math.max(0, reading.seconds) : Math.max(timeFrom, now);
+  const latestEnd = startedAt + MAX_SESSION_S;
+  const end = reading.closed ? Math.min(startedAt + Math.max(0, reading.seconds), latestEnd) : Math.max(timeFrom, Math.min(now, latestEnd));
   for (const p of splitTime(timeFrom, end)) at(p.slot).seconds += p.seconds;
   // Ended before the time on record (the two computers' clocks differ): take the surplus out again.
   for (const p of splitTime(end, timeFrom)) at(p.slot).seconds -= p.seconds;

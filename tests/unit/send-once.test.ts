@@ -17,6 +17,8 @@ const chain = {
   landed: [] as string[],
   onSend: (_n: number, _sig: string): 'ok' | 'never-answers' | 'connection-lost' | 'dropped' => 'ok',
   onConfirm: (_n: number): 'ok' | 'never-answers' => 'ok',
+  /** What the server says about a transaction it has. */
+  level: (): string => 'confirmed',
   /** True while the server cannot say whether a transaction landed. */
   statusDown: (): boolean => false,
   sends: 0,
@@ -56,7 +58,7 @@ vi.mock('@solana/web3.js', async (original) => {
       this.reach();
       if (chain.statusDown()) throw new Error('503 Service Unavailable');
       if (chain.onConfirm(++chain.confirms) === 'never-answers') return new Promise(() => undefined);
-      return { context: { slot: chain.height }, value: chain.landed.includes(sig) ? { err: null, confirmationStatus: 'confirmed' } : null };
+      return { context: { slot: chain.height }, value: chain.landed.includes(sig) ? { err: null, confirmationStatus: chain.level() } : null };
     };
     getTransaction = async () => ({ meta: { fee: 5000 } });
   }
@@ -78,13 +80,20 @@ async function send() {
 }
 
 beforeEach(() => {
-  Object.assign(chain, { urls: ['https://rpc.test'], firstGone: () => false, height: 100, landed: [], sends: 0, confirms: 0, onSend: () => 'ok', onConfirm: () => 'ok', statusDown: () => false });
+  Object.assign(chain, { urls: ['https://rpc.test'], firstGone: () => false, height: 100, landed: [], sends: 0, confirms: 0, level: () => 'confirmed', onSend: () => 'ok', onConfirm: () => 'ok', statusDown: () => false });
   vi.resetModules();
   vi.useFakeTimers();
 });
 afterEach(() => vi.useRealTimers());
 
 describe('one send is one payment', () => {
+  it('when one server saw it in a block that was never confirmed: neither reported as sent nor sent again', async () => {
+    chain.level = () => 'processed';
+    const r = await send();
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('may have been sent') });
+    expect(chain.landed).toHaveLength(1);
+  });
+
   it('when everything answers', async () => {
     const r = await send();
     expect(r).toMatchObject({ ok: true, signature: chain.landed[0] });
