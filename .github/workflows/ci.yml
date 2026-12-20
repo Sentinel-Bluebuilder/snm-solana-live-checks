@@ -29,6 +29,15 @@ jobs:
           node-version: 22
           cache: npm
 
+      # The runner's antivirus scans every file the tests write and makes file work ~12x slower than a normal Windows
+      # PC (CI 12-20: the Usage-copy test took 285 s here, 23 s on a Windows laptop). Keep it off the work and temp folders.
+      - name: Antivirus off the test folders (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
+          Add-MpPreference -ExclusionProcess 'node.exe' -ErrorAction Stop
+
       - run: npm ci
 
       - name: Typecheck (main + renderer)

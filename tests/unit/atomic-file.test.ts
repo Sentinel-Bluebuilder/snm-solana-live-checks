@@ -73,11 +73,22 @@ describe('writeWholeFile', () => {
     await writeWholeFile(file, versions[0]!);
     let stop = false;
     const torn: string[] = [];
+    // Windows: while a rename replaces the file, an open fails for a moment (EPERM, EBUSY, or ENOENT while the old
+    // file is pending delete). A reader there tries again; what it must never see is part of a file. A reader that
+    // opens the file every 2 ms leaves the rename no gap for 10 s on a shared runner (CI 12-20), so it pauses 10 ms.
+    const pause = process.platform === 'win32' ? 10 : 2;
     const reader = (async () => {
       while (!stop) {
-        const got = await fs.readFile(file, 'utf8');
+        let got: string;
+        try {
+          got = await fs.readFile(file, 'utf8');
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code ?? '';
+          if (process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES', 'ENOENT'].includes(code)) continue;
+          throw err;
+        }
         if (!versions.includes(got)) torn.push(got.slice(0, 12));
-        await new Promise((res) => setTimeout(res, 2));
+        await new Promise((res) => setTimeout(res, pause));
       }
     })();
     for (const v of versions.slice(1)) await writeWholeFile(file, v);

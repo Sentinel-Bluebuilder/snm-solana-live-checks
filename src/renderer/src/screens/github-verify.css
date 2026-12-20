@@ -111,7 +111,7 @@
 }
 .gv-link button {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-columns: 28px minmax(0, 1fr);
   grid-template-areas: 'icon title' 'icon state';
   align-content: center;
   align-items: center;
@@ -131,8 +131,8 @@
 .gv-link button[aria-pressed='true'] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--bg-card-solid)); }
 .gv-link button:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
 .gv-dot {
-  grid-area: icon; display: grid; place-items: center; inline-size: 34px; block-size: 34px; border-radius: 8px;
-  background: var(--tone-dim); color: var(--tone-text);
+  /* A bare line icon in the colour of its state: no tinted box behind it. */
+  grid-area: icon; display: grid; place-items: center; inline-size: 28px; block-size: 28px; color: var(--tone-text);
 }
 .gv-link-title { grid-area: title; font-size: 15px; font-weight: 500; line-height: 1.25; }
 .gv-link-state { grid-area: state; font-size: 12px; color: var(--tone-text); line-height: 1.25; }

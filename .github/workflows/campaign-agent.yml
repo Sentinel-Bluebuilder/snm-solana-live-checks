@@ -87,6 +87,9 @@ jobs:
             const fs = require('fs'); const f = 'memory/campaign/api-spend.csv'; let s = 0;
             if (fs.existsSync(f)) for (const l of fs.readFileSync(f, 'utf8').split('\n').slice(1)) { const c = l.split(','); if (c[1] === process.env.AGENT_OS) s += Number(c[3]) || 0; }
             console.log(s.toFixed(2));")
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && ! grep -q '^agents: on' memory/CAMPAIGN.md; then
+            echo "agents are switched off in memory/CAMPAIGN.md: no session"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           echo "spent $spent of $cap USD"
           echo "spent=$spent" >> "$GITHUB_OUTPUT"
           echo "cap=$cap" >> "$GITHUB_OUTPUT"

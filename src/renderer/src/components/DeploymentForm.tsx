@@ -269,7 +269,7 @@ function FundingAmount({ label, required, unit, balance }: {
   return (
     <div>
       <h3>{t(label)}</h3>
-      <p className="dl-funding-figure">{required} <span>{unit}</span></p>
+      <p className="dl-funding-figure"><img alt="" src={unit === 'SOL' ? './brand/solana-mark.svg' : './brand/sentinel-shield.svg'} />{required} <span>{unit}</span></p>
       <p>{balance === undefined ? t('Balance unavailable') : t('{balance} available', { balance: unit === 'SOL' ? fmtSpendable(balance, 9) : fmtSpendable(balance) })}</p>
       {short && <p className="dl-funding-short">{t('Short by {required} {unit}', { required: (required - balance).toLocaleString(intlLocale(), { maximumFractionDigits: unit === 'SOL' ? 9 : 6 }), unit })}</p>}
     </div>

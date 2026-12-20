@@ -69,6 +69,9 @@ function resolveAppIcon(): Electron.NativeImage | undefined {
 // `__dirname` is available in CJS output.
 
 attachGlobalHandlers();
+// Windows groups taskbar buttons by this id. Without it a run from source is filed under electron.exe and
+// shows Electron's icon; with it the button takes the window's own icon. Same id as `appId` in electron-builder.yml.
+if (process.platform === 'win32') app.setAppUserModelId('com.sentinel.nodemanager.solana');
 crashReporter.start({
   productName: 'Sentinel Node Manager',
   submitURL: '',        // no remote submit; we store dumps locally

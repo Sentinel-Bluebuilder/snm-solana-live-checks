@@ -242,7 +242,7 @@ function Chain({ r, openTab }: { r: VerifyReport; openTab: (tab: Tab) => void })
                 if (s !== step) setDetailStep(null);
                 setChosen(s);
               }}>
-                <span className="gv-dot"><MIcon name={loading ? 'more_horiz' : STATE_ICON[state]} size={16} /></span>
+                <span className="gv-dot"><MIcon name={loading ? 'more_horiz' : STATE_ICON[state]} size={24} weight={300} /></span>
                 <span className="gv-link-title row-text">{t(STEP[s].title)}</span>
                 <span className="gv-link-state">{loading ? t('Checking…') : t(STATE[state])}</span>
               </button>

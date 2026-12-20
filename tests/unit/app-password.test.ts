@@ -81,7 +81,9 @@ beforeEach(() => {
   h.sent = [];
 });
 
-describe('the optional app password', () => {
+// Each test runs the real scrypt (128 MB, about 1 s here) several times: 5 s is too short on a shared Windows or macOS
+// runner, and a test cut off mid-way keeps writing while the next one runs (CI 12-20: a decrypt error one test later).
+describe('the optional app password', { timeout: 60_000 }, () => {
   it('is off until it is set, and then no secret is readable by another program', async () => {
     const { app, address } = await filled();
     expect(app.pw.passwordStatus()).toEqual({ on: false, locked: false });

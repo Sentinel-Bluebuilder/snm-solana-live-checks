@@ -218,7 +218,8 @@ describe('rate-limited chain reads', () => {
     expect(isRateLimited('transient rpc error: rpc error 429')).toBe(true);
     expect(isRateLimited('account not found')).toBe(false);
     expect(isRateLimited('slot 4290001 confirmed')).toBe(false);
-  });
+    // The first import of dvpnctl loads its whole module graph: 7 s on a shared macOS runner (CI 12-19).
+  }, 30_000);
 });
 
 describe('multi-protocol needs node image 0.3.8 or later', () => {

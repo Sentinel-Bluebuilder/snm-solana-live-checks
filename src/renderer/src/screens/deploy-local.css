@@ -379,6 +379,8 @@ html[data-theme='light'] .dl-choice-mark {
 .dl-funding p { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .dl-funding .dl-funding-figure { font-size: 25px; color: var(--text); font-weight: 300; line-height: 1.35; }
 .dl-funding-figure span { font-size: 12px; }
+/* The token's own mark, unchanged, beside its amount. */
+.dl-funding-figure img { display: inline-block; block-size: 18px; inline-size: auto; margin-inline-end: 8px; vertical-align: -2px; }
 .dl-funding-split { margin: 0 16px; padding: 0 0 4px; }
 .dl-funding-split > div {
   display: grid;
