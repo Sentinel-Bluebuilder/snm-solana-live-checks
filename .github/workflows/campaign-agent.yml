@@ -38,7 +38,14 @@ jobs:
           IN_OS: ${{ inputs.os }}
           WR_NAME: ${{ github.event.workflow_run.name }}
           WR_CONC: ${{ github.event.workflow_run.conclusion }}
+          BOT: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
         run: |
+          # No token, or agents off: decided here, before an OS runner is taken. A wake-up then ends green with a notice.
+          if [ -z "$BOT" ]; then echo "::notice::CAMPAIGN_BOT_TOKEN is not set: agents cannot reach the private repo, no session"; echo "os=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EV" = workflow_run ]; then
+            gate=$(GH_TOKEN="$BOT" gh api repos/Sentinel-Bluebuilder/sentinel-node-manager-solana/contents/memory/CAMPAIGN.md --jq .content | base64 -d | grep -c '^agents: on' || true)
+            if [ "$gate" != 1 ]; then echo "::notice::agents are switched off in memory/CAMPAIGN.md: no session"; echo "os=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          fi
           os=""
           if [ "$EV" = workflow_dispatch ]; then os="$IN_OS"
           elif [ "$WR_NAME" = "Campaign lanes" ]; then os=linux
