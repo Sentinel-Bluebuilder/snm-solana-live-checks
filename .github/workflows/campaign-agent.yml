@@ -1,0 +1,157 @@
+name: Campaign agent
+
+# The test-campaign agents (owner 2026-12-21): exactly three, one per OS, no subagents, Anthropic API key, $100 total
+# (linux 50, windows 25, mac 25). Each session works in the PRIVATE repo checkout (code, memory/, fixes), pushes there,
+# syncs this public test copy, dispatches tests here and exits: no agent waits while tests run. A session that leaves
+# work behind starts the next one itself. Windows and Mac agents also wake when CI goes red on their OS.
+# Never add CAMPAIGN_KEYFILE or DEVNET_RPC_URL to this file: the agents never see a wallet or RPC key.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Which agent
+        type: choice
+        options: [linux, windows, mac]
+        default: linux
+      note:
+        description: Extra instruction for this session (optional)
+        default: ''
+  workflow_run:
+    workflows: [CI, Campaign lanes]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  pick:
+    name: which agent
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.p.outputs.os }}
+      runner: ${{ steps.p.outputs.runner }}
+    steps:
+      - id: p
+        env:
+          EV: ${{ github.event_name }}
+          IN_OS: ${{ inputs.os }}
+          WR_NAME: ${{ github.event.workflow_run.name }}
+          WR_CONC: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          os=""
+          if [ "$EV" = workflow_dispatch ]; then os="$IN_OS"
+          elif [ "$WR_NAME" = "Campaign lanes" ]; then os=linux
+          elif [ "$WR_NAME" = CI ] && [ "$WR_CONC" = failure ]; then os=linux
+          fi
+          case "$os" in
+            linux) r=ubuntu-24.04 ;; windows) r=windows-2025 ;; mac) r=macos-15-intel ;; *) r="" ;;
+          esac
+          echo "os=$os" >> "$GITHUB_OUTPUT"; echo "runner=$r" >> "$GITHUB_OUTPUT"
+          echo "agent: ${os:-none}"
+
+  agent:
+    name: agent ${{ needs.pick.outputs.os }}
+    needs: pick
+    if: needs.pick.outputs.os != ''
+    runs-on: ${{ needs.pick.outputs.runner }}
+    timeout-minutes: 300
+    concurrency:
+      group: campaign-agent-${{ needs.pick.outputs.os }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      AGENT_OS: ${{ needs.pick.outputs.os }}
+    steps:
+      - name: Private repo checkout (code + memory)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Sentinel-Bluebuilder/sentinel-node-manager-solana
+          token: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
+          fetch-depth: 50
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci || { sleep 20; npm ci; }
+      - name: Budget left for this agent
+        id: budget
+        run: |
+          cap=$(case "$AGENT_OS" in linux) echo 50 ;; *) echo 25 ;; esac)
+          spent=$(node -e "
+            const fs = require('fs'); const f = 'memory/campaign/api-spend.csv'; let s = 0;
+            if (fs.existsSync(f)) for (const l of fs.readFileSync(f, 'utf8').split('\n').slice(1)) { const c = l.split(','); if (c[1] === process.env.AGENT_OS) s += Number(c[3]) || 0; }
+            console.log(s.toFixed(2));")
+          echo "spent $spent of $cap USD"
+          echo "spent=$spent" >> "$GITHUB_OUTPUT"
+          echo "cap=$cap" >> "$GITHUB_OUTPUT"
+          if node -e "process.exit(Number('$spent') >= Number('$cap') * 0.97 ? 0 : 1)"; then
+            echo "::warning::agent $AGENT_OS is out of budget: no session"; echo "go=false" >> "$GITHUB_OUTPUT"
+          else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - name: git identity
+        if: steps.budget.outputs.go == 'true'
+        run: |
+          git config user.name Sentinel-Bluebuilder
+          git config user.email Sentinel-Bluebuilder@users.noreply.github.com
+      - name: Session
+        id: claude
+        if: steps.budget.outputs.go == 'true'
+        uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
+          AGENT_SPENT: ${{ steps.budget.outputs.spent }}
+          AGENT_CAP: ${{ steps.budget.outputs.cap }}
+          TRIGGER: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          github_token: ${{ github.token }}
+          show_full_output: 'false'
+          display_report: 'false'
+          claude_args: >-
+            --model claude-opus-5-5 --max-turns 80
+            --disallowedTools Task
+            --allowedTools Bash,Read,Edit,Write,Grep,Glob
+          prompt: |
+            You are the ${{ needs.pick.outputs.os }} agent of the Node Manager (Solana devnet) test campaign.
+            You are one of exactly three agents (linux, windows, mac). Never start subagents.
+            Read memory/campaign/AGENT-BRIEF.md first, then memory/campaign/state-${{ needs.pick.outputs.os }}.md
+            and memory/CAMPAIGN.md. Do ONE unit of work, as the brief says, then update your state file, commit to main
+            (pull --rebase first, never force) and exit. Budget: ${{ steps.budget.outputs.spent }} of
+            ${{ steps.budget.outputs.cap }} USD spent.
+            This session was started by: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
+            Extra instruction: ${{ inputs.note }}
+      - name: Record spend
+        if: always() && steps.budget.outputs.go == 'true'
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          cost=$(node -e "
+            const fs = require('fs'); let c = 0;
+            try { const j = JSON.parse(fs.readFileSync(process.env.EXEC_FILE, 'utf8')); const r = (Array.isArray(j) ? j : [j]).filter((m) => m.type === 'result').pop(); c = r?.total_cost_usd ?? 0; }
+            catch (e) { console.error('no execution file: ' + e.message); }
+            console.log(Number(c).toFixed(4));")
+          f=memory/campaign/api-spend.csv
+          [ -f "$f" ] || echo "time,os,run_id,usd" > "$f"
+          echo "$(date -u +%FT%TZ),$AGENT_OS,$GITHUB_RUN_ID,$cost" >> "$f"
+          git add "$f"
+          git commit -q -m "campaign: $AGENT_OS session cost $cost USD" || true
+          for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done
+          echo "### agent $AGENT_OS: session cost $cost USD" >> "$GITHUB_STEP_SUMMARY"
+      - name: Continue while work is left
+        if: always() && steps.budget.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git pull -q --rebase origin main || true
+          s="memory/campaign/state-$AGENT_OS.md"
+          if [ -f "$s" ] && grep -qE '^NEXT: (continue|run)' "$s"; then
+            gh workflow run campaign-agent.yml --repo "$GITHUB_REPOSITORY" -f os="$AGENT_OS"
+            echo "next $AGENT_OS session started"
+          else
+            echo "no NEXT: continue in $s: this agent rests until woken"
+          fi
