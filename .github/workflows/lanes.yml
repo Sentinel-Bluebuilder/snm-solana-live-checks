@@ -244,20 +244,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/live
       - name: Scan this run's job logs for key files and the RPC key
         env:
           GH_TOKEN: ${{ github.token }}
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
-        run: |
-          mkdir logs
-          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.status=="completed") | .id'); do
-            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "logs/$id.txt" 2>/dev/null || echo "no log for job $id"
-          done
-          bad=0
-          # a 64-number key file
-          if grep -lE '\[([0-9]{1,3},){63}[0-9]{1,3}\]' logs/*.txt; then echo "::error::a key file appears in a log"; bad=1; fi
-          # the RPC URL's key part (query or path after the host)
-          key=$(node -e "try { const u = new URL(process.env.DEVNET_RPC_URL || ''); console.log((u.search.split('=')[1] || u.pathname.replace(/\//g, '')).slice(0, 24)) } catch (e) { console.log('') }")
-          if [ -n "$key" ] && grep -lF "$key" logs/*.txt; then echo "::error::the RPC key appears in a log"; bad=1; fi
-          echo "scanned $(ls logs | wc -l) job logs"
-          exit $bad
+        run: bash .github/live/leak-scan.sh

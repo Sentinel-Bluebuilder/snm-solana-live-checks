@@ -1,0 +1,46 @@
+name: Leak scan control
+
+# Proves the leak scan of lanes.yml catches what it is for: a job prints a FAKE key file (64 numbers, no wallet) and
+# a fake RPC key, and the scan must fail on that log. If the scan passes here, every clean lanes.yml scan is worthless.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  plant:
+    name: print a fake key
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fake key file and RPC key (not a wallet, not our RPC)
+        run: |
+          node -e "console.log(JSON.stringify(Array.from({ length: 64 }, (_, i) => (i * 37) % 256)))"
+          echo "rpc https://devnet.example.invalid/?api-key=fakefakefake0123456789ab"
+
+  scan:
+    name: the scan must fail on it
+    needs: plant
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/live
+      - name: Run the scan and expect exit 1 with both errors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVNET_RPC_URL: https://devnet.example.invalid/?api-key=fakefakefake0123456789ab
+          LEAK_SKIP_JOB: the scan must fail on it
+        run: |
+          set +e
+          bash .github/live/leak-scan.sh > out.txt 2>&1
+          code=$?
+          sed 's/fakefake[0-9a-z]*/<fake>/g' out.txt
+          if [ "$code" -ne 1 ]; then echo "::error::the scan did not fail on a planted key (exit $code)"; exit 1; fi
+          grep -q "a key file appears" out.txt || { echo "::error::key file not caught"; exit 1; }
+          grep -q "the RPC key appears" out.txt || { echo "::error::RPC key not caught"; exit 1; }
+          echo "control OK: the scan fails on a planted key file and RPC key"
