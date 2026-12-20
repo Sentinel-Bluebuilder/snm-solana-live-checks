@@ -1,0 +1,262 @@
+name: Campaign lanes
+
+# Test campaign (memory/FINAL-TEST-PLAN.md, phase 5): fund lane wallets from the campaign wallet, run chaos lanes in
+# parallel against the app on this runner, then sweep every lane's FREE balance back and run the on-chain money check.
+# Owner rule 2026-12-21: nothing waits for unbonding, refunds or channel grace; locked amounts are left and ledgered.
+# Runs only in the public test copy (free minutes). Secrets: CAMPAIGN_KEYFILE, DEVNET_RPC_URL.
+on:
+  workflow_dispatch:
+    inputs:
+      rc:
+        description: Candidate name (lane keys are derived from it), e.g. rc1
+        required: true
+      lanes:
+        description: Lane numbers as a JSON list
+        default: '[0,1,2,3,4,5,6,7,8,9]'
+      rounds:
+        description: Rounds per lane
+        default: '46'
+      sol:
+        description: SOL per lane
+        default: '0.2'
+      dvpn:
+        description: tDVPN per lane
+        default: '4'
+      max_deploys:
+        description: Node deploys allowed per lane (each leaves ~0.06 SOL locked)
+        default: '6'
+      skip_chaos:
+        description: Only fund and collect (money path check)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: campaign-lanes
+  cancel-in-progress: false
+
+env:
+  SNM_LIVE_SSH_HOST: 127.0.0.1
+  SNM_LIVE_SSH_PORT: '22'
+  CAMPAIGN_ADDRESS: Bd2qeSYPxwUJ6rZoj2XYQVTMt6vc8ydqKZTBVWZXuvWB
+
+jobs:
+  fund:
+    name: fund lanes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      since: ${{ steps.f.outputs.since }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts || { sleep 20; npm ci --ignore-scripts; }
+      - name: Fund each lane, 7 s apart (tops up only what is missing)
+        id: f
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LANES: ${{ inputs.lanes }}
+          LEDGER_CSV: ${{ runner.temp }}/ledger-fund.csv
+        run: |
+          echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          n=$(node -e "console.log(JSON.parse(process.env.LANES).length)")
+          need=$(node -e "console.log((${{ inputs.sol }} * $n + 0.05).toFixed(3))")
+          echo "lanes: $n, SOL needed with fees: $need"
+          for lane in $(node -e "console.log(JSON.parse(process.env.LANES).join(' '))"); do
+            addr=$(node scripts/campaign/derive-lane.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lane "$lane")
+            node scripts/campaign/fund.mjs --from env:CAMPAIGN_KEYFILE --to "$addr" --sol "${{ inputs.sol }}" --dvpn "${{ inputs.dvpn }}" \
+              --memo "snm-campaign ${{ inputs.rc }} lane-$lane" --step "fund lane-$lane" --cap-sol 0.6 --cap-dvpn 5
+            sleep 7
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ledger-fund
+          path: ${{ runner.temp }}/ledger-fund.csv
+
+  chaos:
+    name: lane ${{ matrix.lane }}
+    needs: fund
+    if: ${{ !inputs.skip_chaos }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(inputs.lanes) }}
+    env:
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.live-profile
+      SNM_CI_DEADLINE_MIN: '330'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # better-sqlite3 falls back to a source build without its prebuilt binary; node-gyp needs a Python it supports.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no
+          npm run build
+      - name: SSH from this runner to itself
+        run: bash .github/live/ssh-self.sh
+      - name: Host for WireGuard nodes and their test client
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+          sudo modprobe wireguard
+          test -c /dev/net/tun
+          sudo -n docker version --format 'docker {{.Server.Version}}'
+          IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
+      - name: Lane key (derived in memory, masked, removed at the end)
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+        run: |
+          umask 077
+          node scripts/campaign/derive-lane.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lane "${{ matrix.lane }}" --out "$RUNNER_TEMP/lane.json"
+      - name: Chaos rounds
+        env:
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: |
+          mkdir -p "$XDG_CONFIG_HOME"
+          cat > "$RUNNER_TEMP/app-start.sh" <<'EOF'
+          export SNM_AUTO_START_CLI=1 SNM_AUTO_START_CLI_TOKEN=i-understand-this-opens-a-local-control-channel
+          xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/app.pid"
+          EOF
+          cat > "$RUNNER_TEMP/app-restart.sh" <<'EOF'
+          # kill -9 the whole app (xvfb-run, electron and its helpers), then start it again
+          pid=$(cat "$RUNNER_TEMP/app.pid")
+          pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null
+          pkill -9 -f 'electron \. --no-sandbox' 2>/dev/null
+          sleep 3
+          bash "$RUNNER_TEMP/app-start.sh"
+          EOF
+          cat > "$RUNNER_TEMP/lane.sh" <<'EOF'
+          set -eu
+          eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          bash "$RUNNER_TEMP/app-start.sh"
+          set +e
+          node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
+            --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
+            --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
+            --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
+          RC=$?
+          kill "$(cat "$RUNNER_TEMP/app.pid")" 2>/dev/null
+          exit $RC
+          EOF
+          dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"
+      - name: Remove the lane key; app log tail
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/lane.json"
+          tail -n 200 "$RUNNER_TEMP/app.log" 2>/dev/null || echo "no app log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: chaos-lane-${{ matrix.lane }}
+          path: ${{ runner.temp }}/chaos-lane-${{ matrix.lane }}.json
+          if-no-files-found: warn
+
+  collect:
+    name: sweep free balances back + money check
+    needs: [fund, chaos]
+    if: ${{ always() && needs.fund.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts || { sleep 20; npm ci --ignore-scripts; }
+      - name: Sweep each lane's free balance to the campaign wallet (locked amounts are left and ledgered)
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LANES: ${{ inputs.lanes }}
+          LEDGER_CSV: ${{ runner.temp }}/ledger-collect.csv
+        run: |
+          for lane in $(node -e "console.log(JSON.parse(process.env.LANES).join(' '))"); do
+            node scripts/campaign/sweep.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lanes "$lane" \
+              --to "$CAMPAIGN_ADDRESS" --step "collect lane-$lane" || echo "::error::sweep of lane $lane failed"
+          done
+      - name: Money check on chain (campaign + every lane)
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LANES: ${{ inputs.lanes }}
+        run: |
+          lo=$(node -e "console.log(Math.min(...JSON.parse(process.env.LANES)))")
+          hi=$(node -e "console.log(Math.max(...JSON.parse(process.env.LANES)))")
+          node scripts/campaign/money-check.mjs --since "${{ needs.fund.outputs.since }}" --campaign env:CAMPAIGN_KEYFILE \
+            --rc "${{ inputs.rc }}" --lanes "$lo-$hi" | tee "$RUNNER_TEMP/money.txt"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: chaos-lane-*
+          path: ${{ runner.temp }}/lanes
+          merge-multiple: true
+      - name: Campaign summary
+        if: always()
+        run: |
+          node -e "
+          const fs = require('fs'); const dir = process.argv[1]; let p = 0, f = 0, v = 0, rows = [];
+          for (const file of (fs.existsSync(dir) ? fs.readdirSync(dir) : [])) {
+            const r = JSON.parse(fs.readFileSync(dir + '/' + file, 'utf8')); const s = r.summary || {};
+            p += s.pass || 0; f += s.fail || 0; v += s.void || 0;
+            const rss = r.rssMb || []; rows.push('| ' + r.lane + ' | ' + (s.pass||0) + ' | ' + (s.fail||0) + ' | ' + (s.void||0) + ' | ' + r.deploys + ' | ' + (rss.length ? rss[0] + ' → ' + rss[rss.length-1] : '-') + ' |');
+            for (const x of r.rounds.filter((x) => x.verdict !== 'PASS')) rows.push('|  | ' + x.verdict + ' round ' + x.n + ' ' + x.kind + ': ' + x.detail.replace(/\|/g, '/').slice(0, 160) + ' | | | | |');
+          }
+          const out = ['## Campaign lanes', '', 'pass ' + p + ' · fail ' + f + ' · void ' + v, '', '| lane | pass | fail | void | deploys | app MB first → last |', '|---|---|---|---|---|---|', ...rows].join('\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out + '\n');
+          console.log(out);" "$RUNNER_TEMP/lanes"
+          grep -E '^\[money-check\]' "$RUNNER_TEMP/money.txt" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ledger-collect
+          path: |
+            ${{ runner.temp }}/ledger-collect.csv
+            ${{ runner.temp }}/money.txt
+
+  leak-scan:
+    name: no secret in any log of this run
+    needs: [fund, chaos, collect]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Scan this run's job logs for key files and the RPC key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: |
+          mkdir logs
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.status=="completed") | .id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "logs/$id.txt" 2>/dev/null || echo "no log for job $id"
+          done
+          bad=0
+          # a 64-number key file
+          if grep -lE '\[([0-9]{1,3},){63}[0-9]{1,3}\]' logs/*.txt; then echo "::error::a key file appears in a log"; bad=1; fi
+          # the RPC URL's key part (query or path after the host)
+          key=$(node -e "try { const u = new URL(process.env.DEVNET_RPC_URL || ''); console.log((u.search.split('=')[1] || u.pathname.replace(/\//g, '')).slice(0, 24)) } catch (e) { console.log('') }")
+          if [ -n "$key" ] && grep -lF "$key" logs/*.txt; then echo "::error::the RPC key appears in a log"; bad=1; fi
+          echo "scanned $(ls logs | wc -l) job logs"
+          exit $bad

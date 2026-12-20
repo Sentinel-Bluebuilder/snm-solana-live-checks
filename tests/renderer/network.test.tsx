@@ -22,7 +22,7 @@ beforeEach(() => {
   relay.status.mockResolvedValue({ relay: null, state: 'none', nodeIds: [], otherNodes: 0 });
   (globalThis as unknown as { window: { api: unknown } }).window.api = { platform: 'win32', network: net, relay, nodes: { savedLogins: async () => [{ host: '203.0.113.7', port: 22, username: 'root' }] } };
   useNetwork.setState({ status: null, relay: null });
-  useApp.setState({ ...real, pushToast: vi.fn(), navigate: vi.fn(), nodes: [], wallet: { address: 'w' } as never }, true);
+  useApp.setState({ ...real, pushToast: vi.fn(), navigate: vi.fn(), nodes: [], nodesRead: true, wallet: { address: 'w' } as never }, true);
 });
 afterEach(cleanup);
 
@@ -145,6 +145,17 @@ describe('the Network page', () => {
     expect(net.checkNode).toHaveBeenCalledWith('b');
     expect(row.getByText('Port unreachable')).toBeTruthy();
     expect(row.getByText(/Allow TCP and UDP ports 41000-41004/)).toBeTruthy();
+  });
+
+  it('keeps the node ports and page size visible when network status cannot be read', async () => {
+    net.status.mockRejectedValue(new Error('Public address unavailable'));
+    useApp.setState({ nodesRead: false, nodesReadFailed: true });
+    render(<Network />);
+    await screen.findByText('The network could not be read');
+    const ports = within(screen.getByRole('region', { name: 'Node ports' }));
+    expect(ports.getByText('The node list could not be read')).toBeTruthy();
+    expect(ports.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
+    expect(ports.getByRole('button', { name: 'Next page' })).toHaveProperty('disabled', true);
   });
 
   it('pages through 15 nodes, including port 65535, and keeps each check on its own row', async () => {

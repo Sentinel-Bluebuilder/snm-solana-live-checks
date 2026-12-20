@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { NetworkSnapshot } from '../../../shared/types';
-import { GetStarted } from '../components/GetStarted';
 import { useApp } from '../store/app';
 import { usageBytes } from '../../../shared/usage';
 import { nodeHealth } from '../../../shared/node-health';
@@ -10,11 +9,13 @@ import { Horizon } from './overview/horizon';
 import { connectedToAll } from '../lib/users';
 import { onNodeRead } from '../lib/node-read';
 import { keepAnswer, keptAnswer } from '../lib/kept-answers';
+import { t } from '../i18n';
 
 export function Overview() {
   const {
     nodes,
     nodesRead,
+    nodesReadFailed,
     events,
     wallet,
     navigate,
@@ -162,6 +163,7 @@ export function Overview() {
     networkState,
     ...totals,
     online: counts?.online ?? null,
+    listIn,
     connected: counts ? counts.connected : undefined,
     dayBytes,
     earned: earnedShown,
@@ -182,8 +184,9 @@ export function Overview() {
 
   return (
     <div className="flex flex-col" style={{ gap: 16, minHeight: 'calc(100vh - var(--header-h) - 42px)' }}>
-      <GetStarted />
-
+      {nodesReadFailed && <p className="er-stale" role="status">
+        {t('The node list could not be read')} <button type="button" className="btn btn-ghost btn-sm" onClick={() => void refreshNodes()}>{t('Retry')}</button>
+      </p>}
       <Horizon d={data} />
     </div>
   );

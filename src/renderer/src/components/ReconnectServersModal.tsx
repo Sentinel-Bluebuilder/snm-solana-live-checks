@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CountryFlag } from './CountryFlag';
 import { countryName } from '../lib/country-name';
 import { MIcon } from './MIcon';
+import { TablePager, usePager } from './TablePager';
 import { TrustServerKey } from './TrustServerKey';
 import type { AdoptHostResultView, DiscoveredNodeView, RecoveryServerView } from '../../../shared/types';
 import { type Msg, msg, t } from '../i18n';
-import { endpointKey, type ReconnectNode, type WalletRecoveryTarget } from '../lib/wallet-recovery';
+import { displayEndpoint, endpointKey, type ReconnectNode, type WalletRecoveryTarget } from '../lib/wallet-recovery';
 import './reconnect-servers.css';
 
 /**
@@ -14,10 +15,6 @@ import './reconnect-servers.css';
  * One login, tried on every selected server in turn. Each server shows its own result; servers
  * with a different login can be retried independently. A single-node action opens directly on its endpoint.
  */
-
-function displayEndpoint({ host, port }: { host: string; port: number }) {
-  return port === 22 ? host : `${host.includes(':') ? `[${host}]` : host}:${port}`;
-}
 
 const validHost = (host: string) => /^[A-Za-z0-9.\-:]{1,253}$/.test(host) && !host.includes('..');
 
@@ -44,7 +41,7 @@ function recoveryResultText(result: AdoptHostResultView) {
   return t(OUTCOME_LABEL[result.outcome].label);
 }
 
-function RecoveryNodeNames({ nodes }: { nodes: readonly ReconnectNode[] }) {
+function NodeNameGroups({ nodes, detailed = false }: { nodes: readonly ReconnectNode[]; detailed?: boolean }) {
   const groups = new Map<string, ReconnectNode[]>();
   for (const node of nodes) {
     const code = node.country?.trim().toUpperCase() ?? '';
@@ -53,16 +50,74 @@ function RecoveryNodeNames({ nodes }: { nodes: readonly ReconnectNode[] }) {
     if (members) members.push(node);
     else groups.set(country, [node]);
   }
-  return <div className="reconnect-node-groups">
-    {Array.from(groups, ([country, members]) => <div key={country}>
-      {country && <div className="reconnect-country"><CountryFlag code={country} />{countryName(country)}</div>}
-      <ul className="reconnect-node-names">
-        {members.map(node => <li key={node.operatorAddress}>
-          <bdi className="node-name-label" dir="auto" tabIndex={0} title={node.moniker}>{node.moniker}</bdi>
-        </li>)}
-      </ul>
-    </div>)}
+  return <div className="reconnect-node-list">
+    {Array.from(groups, ([country, members]) => {
+      const label = country ? countryName(country) : detailed ? t('Country not reported') : '';
+      return <div key={country}>
+        {label && <div className="reconnect-country">
+          <CountryFlag code={country} /><span className="row-text" title={label}>{label}</span>
+          {detailed && <small>{members.length === 1 ? t('{count} node', { count: 1 }) : t('{count} nodes', { count: members.length })}</small>}
+        </div>}
+        <ul className="reconnect-node-names">
+          {members.map(node => <li key={node.operatorAddress}>
+            <bdi className="node-name-label" dir="auto" tabIndex={detailed ? undefined : 0} title={node.moniker}>{node.moniker}</bdi>
+          </li>)}
+        </ul>
+      </div>;
+    })}
   </div>;
+}
+
+function RecoveryNodeNames({ nodes, server }: { nodes: readonly ReconnectNode[]; server: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const headingId = useId();
+  const preview = nodes.slice(0, nodes[0]?.country === nodes[1]?.country ? 2 : 1);
+  const hiddenCount = nodes.length - preview.length;
+  useLayoutEffect(() => {
+    if (expanded && dialog.current && !dialog.current.open) dialog.current.showModal();
+  }, [expanded]);
+
+  const close = () => {
+    dialog.current?.close();
+    setExpanded(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+
+  if (!nodes.length) return null;
+  return <div className="reconnect-node-groups">
+    <NodeNameGroups nodes={preview} />
+    {hiddenCount > 0 && (
+      <button ref={trigger} type="button" className="reconnect-node-toggle row-text" aria-haspopup="dialog"
+        onClick={() => setExpanded(true)}>
+        {t('Show {count} more', { count: hiddenCount })}
+      </button>
+    )}
+    {expanded && <dialog ref={dialog} className="reconnect-node-dialog" aria-labelledby={headingId}
+      onCancel={event => { event.preventDefault(); close(); }}
+      onKeyDown={event => {
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
+      }}>
+      <div className="reconnect-node-dialog-header">
+        <div>
+          <h3 id={headingId}>{t('Nodes')}</h3>
+          <div className="reconnect-node-host">
+            <MIcon name="dns" size={14} />
+            <bdi className="mono-inline" dir="ltr">{server}</bdi>
+          </div>
+        </div>
+        <button className="btn btn-ghost" type="button" aria-label={t('Close')} onClick={close}><MIcon name="close" size={18} /></button>
+      </div>
+      <div className="reconnect-node-dialog-body" tabIndex={0}><NodeNameGroups nodes={nodes} detailed /></div>
+    </dialog>}
+  </div>;
+}
+
+function nodeMatches(node: ReconnectNode, query: string) {
+  if (node.moniker.toLocaleLowerCase().includes(query)) return true;
+  const code = node.country?.trim().toUpperCase() ?? '';
+  return /^[A-Z]{2}$/.test(code) && (code.toLowerCase() === query || countryName(code).toLocaleLowerCase().includes(query));
 }
 
 export function ReconnectServersModal({
@@ -109,6 +164,10 @@ export function ReconnectServersModal({
   const [extraHosts, setExtraHosts] = useState<Array<{ host: string; port: number }>>([]);
   const [newHost, setNewHost] = useState('');
   const [newPort, setNewPort] = useState('');
+  const [search, setSearch] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
+  const listElement = useRef<HTMLUListElement>(null);
+  const connectionTable = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [rows, setRows] = useState<Record<string, RowState>>({});
   const [running, setRunning] = useState(false);
@@ -132,6 +191,30 @@ export function ReconnectServersModal({
     return [...scoped.filter(s => recovering || !s.connected || rows[endpointKey(s)]), ...extra];
   }, [servers, recoveryTargets, recovering, extraHosts, rows]);
 
+  const recoveryNodesByEndpoint = useMemo(() => new Map(recoveryTargets?.map(target => [endpointKey(target), target.nodes])), [recoveryTargets]);
+  const query = search.trim().toLocaleLowerCase();
+  const matchingServers = list.flatMap(server => {
+    const key = endpointKey(server);
+    const names = recoveryNodesByEndpoint.get(key) ?? nodesByEndpoint?.get(key);
+    if (!query || `${server.host}:${server.port}`.toLocaleLowerCase().includes(query) ||
+        displayEndpoint(server).toLocaleLowerCase().includes(query)) return [{ server, names }];
+    const matchingNames = names?.filter(node => nodeMatches(node, query));
+    return matchingNames?.length ? [{ server, names: matchingNames }] : [];
+  });
+  const pager = usePager(matchingServers.length, { pageSize: 12 });
+  const goToPage = (page: number) => {
+    pager.setPage(page);
+    const list = listElement.current;
+    if (!list) return;
+    list.scrollTop = 0;
+    const body = list.closest('.reconnect-panel-body');
+    if (body && list.getBoundingClientRect().top < body.getBoundingClientRect().top) body.scrollTop = 0;
+  };
+  const setSearchQuery = (value: string) => {
+    setSearch(value);
+    goToPage(0);
+  };
+
   // What to tick by default: the servers that actually have nodes waiting, not every server this
   // app ever logged in to (those stay in the list, unticked).
   const defaultSelection = (): Set<string> => {
@@ -152,6 +235,8 @@ export function ReconnectServersModal({
       setExtraHosts([]);
       setNewHost('');
       setNewPort('');
+      setSearchQuery('');
+      connectionPager.setPage(0);
       return;
     }
     // Closed: drop the secrets, so they are neither kept in memory nor shown again on reopen.
@@ -187,8 +272,6 @@ export function ReconnectServersModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [open, running, onClose]);
 
-  if (!open) return null;
-
   const toggle = (host: string) => {
     setTouched(true);
     setSelected((prev) => {
@@ -204,7 +287,9 @@ export function ReconnectServersModal({
     return s.connected || (row?.kind === 'done' && row.result.outcome === 'reconnected');
   };
   const selectableServers = recovering ? list.filter(s => !isRestored(s)) : list;
-  const allSelected = selectableServers.length > 0 && selectableServers.every(s => selected.has(endpointKey(s)));
+  const matchingKeys = matchingServers.filter(({ server }) => !recovering || !isRestored(server)).map(({ server }) => endpointKey(server));
+  const selectedMatches = matchingKeys.filter(key => selected.has(key)).length;
+  const allSelected = matchingKeys.length > 0 && selectedMatches === matchingKeys.length;
   const counts = Object.values(rows).reduce(
     (acc, r) => {
       if (r.kind === 'done') acc[r.result.outcome === 'reconnected' ? 'ok' : 'bad'] += 1;
@@ -219,6 +304,12 @@ export function ReconnectServersModal({
   const targets = single
     ? (validHost(address.trim()) ? [{ host: address.trim(), port: portNum || 22 }] : [])
     : selectableServers.filter(s => selected.has(endpointKey(s)));
+  const connectionPager = usePager(sample ? targets.length : 0, { pageSize: 12 });
+  if (!open) return null;
+
+  const selectedCount = targets.length === 1
+    ? t('{targets} server selected', { targets: targets.length })
+    : t('{targets} servers selected', { targets: targets.length });
   const effectivePort = (s: { port: number }) => port ? portNum : s.port;
   const pendingRemoval = targets.some(target => servers.some(server => server.pendingRemoval &&
     server.host.toLowerCase() === target.host.toLowerCase() && server.port === effectivePort(target)));
@@ -231,6 +322,7 @@ export function ReconnectServersModal({
   const recoveryNodes = recovering && single ? recoveryTargets[0]?.nodes ?? [] : [];
   const pendingOperators = new Set(discovered?.map(node => node.operatorAddress));
   const withoutAddress = recoveryTargets?.find(target => !target.host)?.nodes.filter(node => pendingOperators.has(node.operatorAddress)) ?? [];
+  const matchingWithoutAddress = query ? withoutAddress.filter(node => nodeMatches(node, query)) : withoutAddress;
   const tried = Object.values(rows).filter((r) => r.kind === 'done').length;
   // After a run, everything still ticked reconnected (or the user unticked what is left): the main
   // button becomes Done, including after the last failed bulk target is unticked.
@@ -324,6 +416,7 @@ export function ReconnectServersModal({
     setSelected(prev => new Set([...(applyAll ? prev : []), endpointKey(existing ?? entry)]));
     setNewHost('');
     setNewPort('');
+    if (query || matchingServers.length >= pager.pageSize) setSearchQuery(displayEndpoint(existing ?? entry));
   };
 
   const readKeyFile = async (file: File | undefined) => {
@@ -379,17 +472,17 @@ export function ReconnectServersModal({
       {sample && single && portField}
       {sample && fullPanel && <>
         {targets.length > 0 && (
-          <div className="reconnect-connection-scroll" role="region" aria-label={t('SSH connection')} tabIndex={0}>
+          <div className="reconnect-connection-scroll" role="region" aria-label={t('SSH connection')} tabIndex={0} ref={connectionTable}>
             <table className="reconnect-connection-table" aria-label={t('SSH connection')}>
               <thead><tr>
                 <th scope="col">{t('Server address')}</th>
                 <th scope="col">{t('SSH port')}</th>
                 <th scope="col">{t('Nodes')}</th>
               </tr></thead>
-              <tbody>{targets.map(target => {
-                const group = recoveryTargets?.find(item => endpointKey(item) === endpointKey(target));
-                const server = list.find(item => endpointKey(item) === endpointKey(target));
-                const nodeCount = group?.nodes.length ?? (server ? server.discovered + server.listedWaiting : 0);
+              <tbody>{targets.slice(connectionPager.rowStart, connectionPager.rowEnd).map(target => {
+                const key = endpointKey(target);
+                const server = list.find(item => endpointKey(item) === key);
+                const nodeCount = recoveryNodesByEndpoint.get(key)?.length ?? (server ? server.discovered + server.listedWaiting : 0);
                 return <tr key={endpointKey(target)}>
                   <th scope="row"><bdi dir="ltr">{target.host}</bdi></th>
                   <td>{portValid ? effectivePort(target) : '—'}</td>
@@ -399,6 +492,15 @@ export function ReconnectServersModal({
             </table>
           </div>
         )}
+        {connectionPager.pageCount > 1 && <nav aria-label={t('SSH connection')}>
+          <TablePager compact pager={{
+            ...connectionPager,
+            setPage: page => {
+              connectionPager.setPage(page);
+              if (connectionTable.current) connectionTable.current.scrollTop = 0;
+            },
+          }} />
+        </nav>}
         {batch && <div className="reconnect-port-option">
           {portField}
           <p className="reconnect-result">{t('Leave empty to use each server\'s own port, or 22.')}</p>
@@ -475,38 +577,62 @@ export function ReconnectServersModal({
   const serverList = !single && (
     <section className="reconnect-servers">
       <h3 className="reconnect-section-title"><MIcon name="dns" size={17} />{t('Servers and nodes')}</h3>
+      {(list.length > 0 || withoutAddress.length > 0 || search) && (
+        <div className="reconnect-search">
+          <MIcon name="search" size={16} />
+          <input ref={searchInput} type="search" value={search} onChange={(event) => setSearchQuery(event.target.value)}
+            aria-label={t('Search servers, nodes or countries')} placeholder={t('Search servers, nodes or countries')}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && search) { event.preventDefault(); setSearchQuery(''); }
+            }} />
+          {search && <button type="button" className="btn btn-ghost btn-sm" aria-label={t('Clear search')} onClick={() => {
+            setSearchQuery('');
+            searchInput.current?.focus();
+          }}><MIcon name="close" size={15} /></button>}
+        </div>
+      )}
       {selectableServers.length > 0 && <div className="reconnect-selection">
         <label className="flex items-center gap-2 font-medium text-[13px]" style={{ color: 'var(--text)' }}>
           <input
             type="checkbox"
             checked={allSelected}
-            disabled={!applyAll || running}
+            ref={(input) => { if (input) input.indeterminate = selectedMatches > 0 && !allSelected; }}
+            disabled={!applyAll || running || matchingKeys.length === 0}
             onChange={(e) => {
               setTouched(true);
-              setSelected(e.target.checked ? new Set(selectableServers.map(endpointKey)) : new Set());
+              const checked = e.target.checked;
+              setSelected(prev => {
+                const next = new Set(prev);
+                for (const key of matchingKeys) {
+                  if (checked) next.add(key);
+                  else next.delete(key);
+                }
+                return next;
+              });
             }}
           />
-          {targets.length === 1 ? t('{targets} server selected', { targets: targets.length }) : t('{targets} servers selected', { targets: targets.length })}
+          {query ? t('Select matching servers') : selectedCount}
         </label>
+        {query && <span className="reconnect-result">{selectedCount}</span>}
         {!recovering && <span className="text-[12px]" style={{ color: 'var(--text-dim)' }}>
           {(tried > 0 || running) && t('{ok} reconnected, {bad} need attention, {waiting} waiting', { ok: counts.ok, bad: counts.bad, waiting: counts.waiting })}
         </span>}
       </div>}
-      <ul className="reconnect-targets">
-        {list.length === 0 && withoutAddress.length === 0 ? (
-          <li className="px-5 py-6 text-[13px]" style={{ color: 'var(--text-dim)' }}>
-            {t('No servers yet. Add an address below.')}
+      <ul className="reconnect-targets" ref={listElement}>
+        {matchingServers.length === 0 && matchingWithoutAddress.length === 0 ? (
+          <li className="reconnect-list-empty">
+            {query ? t('No matching servers or nodes.') : t('No servers yet. Add an address below.')}
           </li>
         ) : null}
-        {list.map((s) => {
+        {matchingServers.slice(pager.rowStart, pager.rowEnd).map(({ server: s, names }) => {
           const r = rows[endpointKey(s)];
           const done = r?.kind === 'done' ? r.result : null;
           const example = sample ? s.simulationExample : undefined;
           const expected = s.discovered + s.listedWaiting;
           const key = endpointKey(s);
-          const names = recoveryTargets?.find(target => endpointKey(target) === key)?.nodes ?? nodesByEndpoint?.get(key);
           const shownPort = r?.kind === 'done' ? r.port : portValid && selected.has(key) ? effectivePort(s) : s.port;
-          const chip = done ? OUTCOME_LABEL[done.outcome] : r?.kind === 'checking' ? { label: t('Checking…'), chip: 'chip-accent' } : r?.kind === 'waiting' ? { label: t('Waiting'), chip: 'chip-muted' } : recovering && s.connected ? OUTCOME_LABEL.reconnected : downEndpoints.includes(endpointKey(s)) ? { label: t('Server down'), chip: 'chip-danger' } : null;
+          const endpoint = displayEndpoint({ host: s.host, port: shownPort });
+          const chip = done ? OUTCOME_LABEL[done.outcome] : r?.kind === 'checking' ? { label: t('Checking…'), chip: 'chip-accent' } : r?.kind === 'waiting' ? { label: t('Waiting'), chip: 'chip-muted' } : recovering && s.connected ? OUTCOME_LABEL.reconnected : downEndpoints.includes(endpointKey(s)) ? { label: t('Server off'), chip: 'chip-muted' } : null;
           const badge = chip && <span className={`chip ${chip.chip}`}>{t(chip.label)}</span>;
           const trust = r?.kind === 'done' && r.result.outcome === 'host-key-changed' && (
             <TrustServerKey host={s.host} port={r.port} disabled={running}
@@ -519,9 +645,9 @@ export function ReconnectServersModal({
               <label className="reconnect-target-choice">
                 <input type="checkbox" checked={checked} onChange={() => toggle(key)}
                   aria-label={t('Select {host}', { host: displayEndpoint(s) })} disabled={running || restored} />
-                <bdi className="reconnect-endpoint mono-inline" dir="ltr">{displayEndpoint({ host: s.host, port: shownPort })}</bdi>
+                <bdi className="reconnect-endpoint row-text mono-inline" dir="ltr" tabIndex={0} title={endpoint}>{endpoint}</bdi>
               </label>
-              {names?.length ? <RecoveryNodeNames nodes={names} /> : null}
+              {names?.length ? <RecoveryNodeNames key={query} nodes={names} server={endpoint} /> : null}
               {badge}
               <div className="reconnect-target-detail">
                 {done && <div className="reconnect-result">
@@ -539,11 +665,14 @@ export function ReconnectServersModal({
             </li>
           );
         })}
-        {withoutAddress.length > 0 && <li className="reconnect-target reconnect-target-static">
+        {matchingWithoutAddress.length > 0 && <li className="reconnect-target reconnect-target-static">
           <div className="reconnect-target-choice"><MIcon name="help" size={16} />{t('Server address needed')}</div>
-          <div className="reconnect-target-detail"><RecoveryNodeNames nodes={withoutAddress} /></div>
+          <div className="reconnect-target-detail"><RecoveryNodeNames key={query} nodes={matchingWithoutAddress} server={t('Server address needed')} /></div>
         </li>}
       </ul>
+      {pager.pageCount > 1 && <nav aria-label={t('Servers and nodes')}>
+        <TablePager pager={{ ...pager, setPage: goToPage }} compact />
+      </nav>}
       <div className="reconnect-add">
         <label className="field-label reconnect-add-label" htmlFor="reconnect-add-address">{t('Add a server')}</label>
         {recovering && <label className="field-label reconnect-add-port-label" htmlFor="reconnect-add-port">{t('Port')}</label>}
@@ -587,7 +716,7 @@ export function ReconnectServersModal({
         aria-modal={fullPanel || undefined}
         aria-label={panelTitle}
         tabIndex={fullPanel ? -1 : undefined}
-        className={fullPanel ? 'reconnect-panel' : 'flex flex-col w-[420px] max-w-[94vw] max-h-[90vh]'}
+        className={fullPanel ? `reconnect-panel${recovering && !single ? ' reconnect-panel-recovery-list' : ''}` : 'flex flex-col w-[420px] max-w-[94vw] max-h-[90vh]'}
         style={{ background: 'var(--bg-card-solid)', border: '1px solid var(--border-hover)', borderRadius: 'var(--radius-lg)', boxShadow: 'var(--shadow-elev)' }}
       >
         <header className={fullPanel ? 'reconnect-panel-header' : 'flex items-start justify-between gap-4 px-6 pt-5 pb-4'} style={{ borderBottom: '1px solid var(--border)' }}>
@@ -613,7 +742,7 @@ export function ReconnectServersModal({
               </div>
               {singleResult && <span className={`chip ${OUTCOME_LABEL[singleResult.outcome].chip}`}>{t(OUTCOME_LABEL[singleResult.outcome].label)}</span>}
               <div className="reconnect-target-detail">
-                <RecoveryNodeNames nodes={recoveryNodes} />
+                <RecoveryNodeNames nodes={recoveryNodes} server={address.trim() || t('Server address needed')} />
                 {singleFeedback}
               </div>
             </div>

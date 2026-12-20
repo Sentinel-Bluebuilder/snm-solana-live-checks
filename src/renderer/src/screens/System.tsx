@@ -41,9 +41,10 @@ export function System() {
   const stats = useApp((s) => s.systemStats);
   const setLive = useApp((s) => s.setSystemLive);
   // Last answers show at once after a reload or a return here, and are read again underneath (screen audit 2026-12-16).
-  const [report, setReport] = useKeptState<LocalSystemReport | null>('system:report', null);
+  const [report, setReport] = useKeptState<LocalSystemReport | null>('system:report:fresh', null);
   const [docker, setDocker] = useKeptState<DockerOverview | null>('system:docker', null);
   const [refreshing, setRefreshing] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
   const [memoryHistory, setMemoryHistory] = useState<number[]>([]);
 
   const load = async () => {
@@ -55,7 +56,9 @@ export function System() {
       ]);
       setReport(r);
       setDocker(d);
+      setReadFailed(false);
     } catch (e) {
+      setReadFailed(true);
       pushToast({
         title: t('Could not read this computer'),
         body: e instanceof Error ? e.message : String(e),
@@ -85,7 +88,7 @@ export function System() {
   const liveStats = live ? stats : null;
 
   return (
-    <div className="sy-page sy-system">
+    <div className="sy-page sy-system data-page">
       <PageHeader
         title={t('System')}
         subtitle={t('What this computer can give a node.')}
@@ -115,9 +118,15 @@ export function System() {
       />
 
       {!report ? (
-        <LoadingCards />
+        <div className="card data-panel" aria-busy={refreshing || undefined}>
+          {readFailed ? <div className="empty-state data-state" role="alert">
+            <div className="empty-state-title">{t('Could not read this computer')}</div>
+            <button type="button" className="btn btn-secondary" disabled={refreshing} onClick={() => void load()}>{t('Retry')}</button>
+          </div> : <div className="loading-state data-state" role="status">{t('Loading…')}</div>}
+        </div>
       ) : (
         <>
+          {readFailed && <p className="er-stale" role="status">{t('Could not read this computer')}</p>}
           <SummaryStrip report={report} />
           <div className="sy-grid sy-stretch">
             <ProcessorCard report={report} stats={liveStats} />
@@ -131,19 +140,6 @@ export function System() {
         </>
       )}
     </div>
-  );
-}
-
-function LoadingCards() {
-  return (
-    <>
-      <div className="card skeleton loading-region" style={{ height: 76 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-      <div className="sy-grid">
-        <div className="card skeleton loading-region" style={{ height: 232 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-        <div className="card skeleton loading-region" style={{ height: 232 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-      </div>
-      <div className="card skeleton loading-region" style={{ height: 180 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-    </>
   );
 }
 
@@ -209,7 +205,7 @@ function HardwareCardHeader({ id, label, detail, mark, status }: {
         {mark}
         <div className="sy-hardware-copy">
           <h2 className="card-title" id={id}>{label}</h2>
-          <div className="sy-hardware-detail" dir="auto" title={detail}>{detail}</div>
+          <div className="sy-hardware-detail row-text" dir="auto" title={detail}>{detail}</div>
         </div>
       </div>
       {status}
@@ -581,7 +577,7 @@ function CapacityCard({
         <div className="sy-head-main">
           <MIcon name="group" size={16} />
           <div className="card-title">{t('Users one node can serve at once')}</div>
-          <div className="sy-caption sy-head-note">
+          <div className="sy-caption row-text">
             {cap.source === 'docker'
               ? t('Estimate from Docker\'s share of this computer')
               : t('Estimate from the whole computer')}
@@ -891,6 +887,7 @@ function WslCard() {
       setTimeout(() => setCopied(false), 1400);
     } catch (err) {
       console.warn('[system] clipboard unavailable', (err as Error).message);
+      useApp.getState().pushToast({ tone: 'error', title: t('Could not copy'), body: t('Select the text to copy it manually.') });
     }
   };
   return (

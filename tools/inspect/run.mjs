@@ -6,6 +6,7 @@
 // Design problems are REPORTED in problems.txt only and never fail the run (owner, 2026-12-16).
 //
 // Options: --pages overview,nodes   --sizes 1024x640,1280x720   --themes dark,light
+//          --fail-on SCROLL-STRAY,SCROLL-BLANK  (exit 1 when one of these rules is found; the run is report-only without it)
 //          --data live,normal        --user-data-dir <path>       --mask   --keep (leave the app running)
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -25,6 +26,7 @@ const opt = (name, fallback) => {
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
 };
 const list = (name, fallback) => opt(name, fallback).split(',').map(s => s.trim()).filter(Boolean);
+const FAIL_ON = new Set(list('fail-on', '')); // rules that make the run fail; none by default (report only)
 const SIZES = list('sizes', '1024x640,1280x720').map(s => s.split('x').map(Number));
 const THEMES = list('themes', 'dark,light');
 const DATA = list('data', 'normal');
@@ -122,6 +124,8 @@ try {
               problems.push(...found.map(p => ({ ...p, data })));
               process.stdout.write(`ok   ${name}  (${found.length} design notes)\n`);
             } catch (e) {
+              // Live data without a node has no node page to show: nothing is wrong with the screen.
+              if (data === 'live' && /^ui\.open: No node in the open data/.test(e.message)) { process.stdout.write(`skip ${name}  no node in this data\n`); continue; }
               failures.push({ where, size: `${width}x${height}`, theme, data, step: 'open/inspect/screenshot', error: e.message });
               process.stdout.write(`FAIL ${name}  ${e.message}\n`);
             }
@@ -139,7 +143,9 @@ try {
   await fs.writeFile(path.join(runDir, 'failures.txt'), failures.map(f => JSON.stringify(f)).join('\n') + (failures.length ? '\n' : ''));
   console.log(`\n${results.length} screens, ${failures.length} failures, ${problems.length} design notes (report only).`);
   console.log(`Run folder: ${runDir}`);
-  code = failures.length ? 1 : 0;
+  const blocking = problems.filter(p => FAIL_ON.has(p.rule));
+  for (const p of blocking) console.log(`BLOCKING ${line(p)}`);
+  code = failures.length || blocking.length ? 1 : 0;
 } catch (e) {
   console.error('Inspection failed:', e.message);
   code = 1;

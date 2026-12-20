@@ -56,7 +56,7 @@ describe('earnings over time', () => {
   it('the totals above are the sums of the bars, and together what was earned', () => {
     const { container } = render(<EarningsChart summary={earnings([[1, 0.5], [0, 0], [2.25, 0.004]], ['p2p', 'subscription'], { firstAt: NOW - 2 * DAY })} />);
     expect(summaryOf(container)).toEqual([
-      ['P2P payments', '3.25'], ['Subscriptions', '0.50'], ['Average per day', '1.88'], ['Best day', expect.stringContaining('2.25') as string],
+      ['P2P payments', '3.25'], ['Subscriptions', '0.50'], ['Average per day', '1.88'], ['Peak day', expect.stringContaining('2.25') as string],
     ]);
   });
   it.each([
@@ -107,7 +107,7 @@ describe('earnings over time', () => {
     expect(container.textContent).toBe('Nothing was earned in this range.');
     rerender(<EarningsChart summary={earnings([[0.000001]], ['all'], { start: NOW - DAY })} />);
     expect(summaryOf(container)).toEqual([
-      ['Total', '< 0.01'], ['Average per day', '< 0.01'], ['Best day', expect.stringContaining('< 0.01')],
+      ['Total', '< 0.01'], ['Average per day', '< 0.01'], ['Peak day', expect.stringContaining('< 0.01')],
     ]);
     expect(tooltip(container, 0, 1)).toMatch(/^< 0.01 tDVPN/);
   });
@@ -117,12 +117,33 @@ describe('data over time', () => {
   it('totals, the axis and the tooltip in one unit each', () => {
     const { container } = render(<UsageChart summary={usage([[6e8, 2e8], [4e7, 0]], ['gb', 'hour'])} nodeName={(x) => x} />);
     expect(summaryOf(container)).toEqual([
-      ['P2P (per GB)', '0.64 GB'], ['P2P (hourly)', '0.20 GB'],
-      ['Best day', expect.stringContaining('0.80 GB')],
+      ['P2P (per GB)', '0.64 GB'], ['P2P (hourly)', '0.20 GB'], ['Average per day', expect.any(String)],
+      ['Peak day', expect.stringContaining('0.80 GB')],
     ]);
     expect(tooltip(container, 0, 2)).toMatch(/^0\.80 GB/);
     expect(tooltip(container, 1, 2)).toMatch(/^0\.04 GB/);
     expect(container.querySelector('.er-chart-caption')!.textContent).toContain('GB per day');
+  });
+  it('uses short direction labels with the user-facing byte totals and units', () => {
+    const summary = usage([[750e6, 200e6, 50e6]], ['tx', 'rx', 'unknown'], { split: 'direction' });
+    const { container } = render(<UsageChart summary={summary} nodeName={id => id} />);
+    expect(summaryOf(container).slice(0, 3)).toEqual([
+      ['Downloaded', '0.75 GB'], ['Uploaded', '0.20 GB'], ['Unknown direction', '0.05 GB'],
+    ]);
+    const detail = tooltip(container, 0, 1);
+    expect(detail).toContain('Downloaded: 0.75 GB');
+    expect(detail).toContain('Uploaded: 0.20 GB');
+    expect(detail).toContain('Unknown direction: 0.05 GB');
+  });
+  it('keeps a long node name in the shared scrolling label and retains the full name', () => {
+    const name = 'Frankfurt, Regional transit 001';
+    const summary = usage([[636.4e9]], ['frankfurt'], { split: 'node' });
+    const { getByText } = render(<UsageChart summary={summary} nodeName={() => name} />);
+    const label = getByText(name);
+    expect(label.classList.contains('node-name-label')).toBe(true);
+    expect(label.closest('dt')?.getAttribute('title')).toBe(name);
+    expect(label.closest('dt')?.nextElementSibling?.textContent).toBe('636.4 GB');
+    expect(getByText('Peak day')).toBeTruthy();
   });
   it('a small bar beside a large one is not 0', () => {
     const { container } = render(<UsageChart summary={usage([[5e9], [1000]], ['gb'])} nodeName={(x) => x} />);
@@ -153,7 +174,8 @@ describe('users over time', () => {
 describe('open sessions over time', () => {
   it('no sample is not 0 sessions; one sample draws', () => {
     const { container, rerender } = render(<PeerHistoryChart samples={[]} windowMs={DAY} endMs={NOW} />);
-    expect(container.querySelector('[role="status"]')?.textContent).toBe('No samples yet');
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('No session readings in this range.');
+    expect(container.querySelector('.recharts-wrapper')).toBeNull();
     rerender(<PeerHistoryChart samples={[{ ts: NOW - 1000, peers: 0 }]} windowMs={DAY} endMs={NOW} />);
     expect(container.querySelector('[role="status"]')?.textContent).toBe('0 open sessions');
     rerender(<PeerHistoryChart samples={[{ ts: NOW - 1000, peers: 3 }]} windowMs={DAY} endMs={NOW} />);

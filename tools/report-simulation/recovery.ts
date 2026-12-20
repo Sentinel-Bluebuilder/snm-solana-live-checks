@@ -92,6 +92,23 @@ export function sampleRecovery(variant: SeedVariant, end: number, address: (labe
     }
   }
 
+  if (variant === 'normal' || variant === 'large') {
+    // Give the default Node actions dialog real examples from the managed fleet as well as wallet history.
+    const managed = nodes.flatMap(node => {
+      const live = statuses.get(node.id);
+      if (node.target !== 'remote' || !node.host || node.status !== 'online' || !live?.answers || overrides.has(node.id)) return [];
+      return [{ node, live, host: node.host.toLowerCase() }];
+    });
+    // Keep at least one remote host online, and give every sampled node on a host the same warning.
+    const hosts = [...new Set(managed.map(item => item.host))].slice(0, -1);
+    const loginHosts = new Set(hosts.slice(0, 2));
+    const offlineHosts = new Set(hosts.slice(2, 6));
+    for (const { node, live, host } of managed) {
+      const state = loginHosts.has(host) ? 'sshLogin' : offlineHosts.has(host) ? 'serverDown' : undefined;
+      if (state) overrides.set(node.id, sampleNodeState(node, live, state, end));
+    }
+  }
+
   const attempted = new Set<ServerSpec>();
   const trusted = new Set<ServerSpec>();
   const specAt = (key: string) => specs.find(server => endpoint(server.host, server.port) === key);

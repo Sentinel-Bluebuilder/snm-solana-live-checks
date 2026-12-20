@@ -6,6 +6,9 @@
 .node-history-range button[aria-pressed="true"] { background: var(--bg-card-hover); color: var(--text); }
 .node-history-tooltip {
   display: grid;
+  max-inline-size: min(260px, 40vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
   gap: 2px;
   padding: 7px 10px;
   border: 1px solid var(--border-hover);
@@ -13,7 +16,7 @@
   background: var(--bg-card-solid);
   font-variant-numeric: tabular-nums;
 }
-.node-history-tooltip strong { font-size: 13px; font-weight: 600; }
+.node-history-tooltip strong { font-size: 13px; font-weight: 500; }
 .node-history-tooltip span { color: var(--text-dim); font-size: 11px; }
 .node-usage { --usage-in: var(--series-1); --usage-out: var(--series-2); }
 .node-usage-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
@@ -74,7 +77,7 @@ summary.node-log-summary:focus-visible { outline-offset: -2px; }
 .node-log-summary .material-symbols-outlined { color: var(--text-muted); flex: none; }
 .node-log-entry[open] .material-symbols-outlined { transform: rotate(180deg); }
 .node-log-time, .node-log-duration { color: var(--text-dim); font-size: 11px; white-space: nowrap; }
-.node-log-duration { min-width: 48px; max-width: 22%; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+.node-log-duration { min-width: 48px; max-width: 22%; text-align: right; }
 .node-log-level {
   min-inline-size: 44px;
   justify-self: center;
@@ -88,8 +91,8 @@ summary.node-log-summary:focus-visible { outline-offset: -2px; }
 }
 .node-log-content { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .node-log-message { flex: 1; min-width: 0; white-space: pre-wrap; }
-summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; font-weight: 500; }
-.node-log-code { color: var(--yellow); font-size: 11px; max-width: 26%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+summary .node-log-message { white-space: nowrap; font-weight: 500; }
+.node-log-code { color: var(--yellow); font-size: 11px; max-width: 26%; }
 .node-log-code[data-ok="true"] { color: var(--green); }
 .node-log-details { padding: 0 14px 10px; overflow-wrap: anywhere; }
 .node-log-details p { margin: 0 0 6px; white-space: pre-wrap; }
@@ -101,8 +104,6 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
   .node-log-duration { display: none; }
 }
 .node-records { grid-column: 1 / -1; }
-:is(.node-records, .workspace-logs) .pager-jump { width: 5.5ch; padding: 2px 3px; text-align: center; appearance: textfield; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-input); color: var(--text); }
-:is(.node-records, .workspace-logs) .pager-jump::-webkit-inner-spin-button { appearance: none; }
 .node-records > :last-child > .flex { flex-wrap: wrap; }
 .node-record-switch { display: flex; gap: 6px; }
 .node-record-switch button { display: flex; align-items: baseline; gap: 7px; padding: 4px 10px; font-size: 13px; color: var(--text-dim); border-radius: var(--radius-sm); }
@@ -110,18 +111,26 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-record-switch span { color: var(--text-dim); font-size: 11px; font-variant-numeric: tabular-nums; }
 .node-record-total { display: inline-flex; align-items: baseline; gap: 6px; color: var(--text-dim); font-size: 11px; }
 .node-record-total strong { color: var(--text); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.node-record-list { max-height: min(36vh, 320px); overflow: auto; }
+.node-record-list { max-height: 400px; overflow: auto; }
 .peer-history-frame { position: relative; width: 100%; }
-.peer-history-message {
+.peer-history-frame > .peer-history-plot { position: absolute; inset: 0; }
+.peer-history-empty {
+  min-block-size: 88px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+.peer-history-empty > .material-symbols-outlined { color: var(--text-dim); }
+.peer-history-empty > div { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px; }
+.peer-history-zero {
   position: absolute; inset: 8px 14px 26px 28px;
   display: grid; place-items: center; pointer-events: none;
+  color: var(--text-muted); font-size: 12px;
 }
-.peer-history-message > div {
-  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px;
-  padding: 4px 10px; background: var(--bg-card-solid); border-radius: var(--radius-sm);
-  color: var(--text-muted); font-size: 12px; text-align: center;
-}
-.peer-history-message button { pointer-events: auto; }
 .node-record-list td.node-record-empty { padding: 0; white-space: normal; }
 .node-record-empty > div {
   display: flex; justify-content: center; align-items: center; gap: 8px;
@@ -138,7 +147,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-record-state:is([data-state="active"], [data-state="open"]) { color: var(--green); }
 .node-lease-table th small { display: block; font-size: 10px; font-weight: 400; }
 .node-lease-table td { height: 34px; }
-.node-lease-table .lease-balance { color: var(--text); font-weight: 600; background: var(--bg-input); }
+.node-lease-table .lease-balance { color: var(--text); font-weight: 500; background: var(--bg-input); }
 @container (max-width: 820px) {
   .node-lease-table .lease-opened { display: none; }
 }
@@ -154,7 +163,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
   padding: 16px 18px;
 }
 .node-profile-main:has(> :last-child:nth-child(2)) { grid-template-columns: max-content minmax(0, 1fr); }
-.node-profile h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.node-profile h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--text); }
 .node-profile-operator { display: grid; justify-items: center; align-content: start; gap: 7px; }
 .node-profile-operator > .btn { margin-top: 3px; }
 .node-profile-qr { background: white; border-radius: 8px; padding: 6px; line-height: 0; }
@@ -204,11 +213,11 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-hardware-report .cap-sheet thead th { height: 28px; }
 .node-hardware-report .cap-sheet tbody tr + tr > * { border-block-start: 1px solid var(--border); }
 .node-hardware-report .cap-sheet th:first-child { text-align: start; padding-inline-start: 0; }
-.node-hardware-report .cap-sheet td .cap-value { font-size: 16px; font-weight: 550; }
+.node-hardware-report .cap-sheet td .cap-value { font-size: 16px; font-weight: 500; }
 .node-hardware-report time { font-variant-numeric: tabular-nums; }
 .node-hardware-tx { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .node-hardware-status { font-size: 12px; color: var(--text-dim); }
-.node-hardware-status strong { font-weight: 550; color: var(--yellow); }
+.node-hardware-status strong { font-weight: 500; color: var(--yellow); }
 .node-profile-section > header { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
 .node-profile-section > button { justify-self: start; }
 .node-connection { container: connection / inline-size; align-self: start; gap: 10px; }
@@ -240,7 +249,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
   margin: 0;
   color: var(--text);
   font-size: 21px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.2;
 }
 .node-profile-location dd > span { min-inline-size: 0; }
@@ -254,7 +263,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-endpoint-copy, .node-endpoint-empty { min-block-size: 36px; }
 .node-endpoint-copy { display: inline-flex; gap: 7px; align-items: center; max-width: 100%; min-width: 0; text-align: start; }
 .node-endpoint-empty { display: grid; align-items: center; }
-.node-endpoint-copy bdi { min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 550; }
+.node-endpoint-copy bdi { min-width: 0; overflow-wrap: anywhere; font-size: 15px; font-weight: 500; }
 .node-endpoint-copy .material-symbols-outlined { flex: none; color: var(--accent); }
 .node-endpoint-copy:hover bdi { color: var(--accent); }
 .node-connection-facts {
@@ -281,7 +290,6 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-profile-fact { display: grid; grid-template-columns: 88px minmax(0, 1fr); align-items: baseline; gap: 8px; font-size: 12px; }
 .node-profile-fact > span, .node-profile-pricing dt, .node-profile-pricing small { color: var(--text-dim); }
 .node-profile-fact > div { min-width: 0; overflow-wrap: anywhere; }
-.node-profile-fact .truncate { display: block; }
 .node-profile-pricing {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr) max-content;
@@ -331,28 +339,6 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-reading button { margin: 0; }
 .node-reading .stat-value { margin: -3px 0; } /* cancels the 3px glyph room of .stat-value (index.css) */
 .node-reading .stat-value { max-width: 100%; }
-.workspace-notices {
-  display: grid;
-  gap: 6px;
-  padding-inline: 16px;
-}
-.node-readings > .workspace-notices {
-  grid-column: 1 / -1;
-  margin-block-start: 8px;
-  padding-block: 8px 1px;
-  border-block-start: 1px solid var(--border);
-}
-.workspace-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--text-dim);
-  overflow-wrap: anywhere;
-}
-.workspace-notice > .material-symbols-outlined { flex: none; margin-block-start: 2px; color: var(--yellow); }
-.workspace-notice[role='alert'] > .material-symbols-outlined { color: var(--red); }
 .node-withdraw-line {
   display: flex;
   align-items: center;
@@ -369,9 +355,6 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
   color: var(--accent);
 }
 .node-withdraw-amount > bdi {
-  min-inline-size: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
   letter-spacing: -0.01em;
   /* Glyph room inside overflow: hidden (screen audit TEXT_GLYPH_CLIPPED); the margins cancel it. */
   padding-block: 3px;
@@ -414,7 +397,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 .node-chain-listing { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .node-chain-listing time, .node-chain-balances small { color: var(--text-dim); font-size: 12px; font-weight: 400; }
 .node-chain-panel > .card-body { padding: 12px 16px; }
-.node-chain-balances dd { font-size: 15px; font-weight: 550; }
+.node-chain-balances dd { font-size: 15px; font-weight: 500; }
 .node-chain-identifiers {
   display: grid;
   grid-template-columns: fit-content(18%) minmax(0, 0.65fr) fit-content(18%) minmax(0, 1.35fr);
@@ -454,11 +437,7 @@ summary .node-log-message { white-space: nowrap; text-overflow: ellipsis; overfl
 @container (max-width: 550px) {
   .node-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
   .node-reading:nth-child(3) { border-inline-start: 0; }
-  .node-readings > .workspace-notices { margin-block-start: 0; }
 }
-.node-users-line { display: flex; align-items: baseline; gap: 6px; margin: 0 0 4px; font-size: 12px; color: var(--text-dim); }
-.node-users-line strong { font-size: 16px; font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
-.node-users-line span { margin-inline-start: auto; }
 
 .node-record-list td details { max-width: 21rem; white-space: normal; }
 .node-record-list td summary { cursor: pointer; }

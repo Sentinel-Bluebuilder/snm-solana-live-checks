@@ -33,6 +33,6 @@ describe('earnings loading state', () => {
     expect(one).toContain('role="status" aria-busy="true"');
     const report = renderToStaticMarkup(<PaymentReportSkeleton />);
     expect(report).toContain('role="status" aria-busy="true"');
-    expect(report.match(/data-skeleton/g)).toHaveLength(2);
+    expect(report.match(/data-skeleton/g)).toHaveLength(1);
   });
 });

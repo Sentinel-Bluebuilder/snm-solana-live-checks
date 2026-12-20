@@ -175,8 +175,8 @@ const isMetricsWindow = (s: string): s is MetricsWindow =>
 
 // ─── helpers needed for main-side execution ──────────────────────────────────
 
-async function reportLocalSystem(): Promise<LocalSystemReport> {
-  return buildLocalSystemReport();
+async function reportLocalSystem(includeMemoryHardware = false): Promise<LocalSystemReport> {
+  return buildLocalSystemReport(includeMemoryHardware);
 }
 
 /**
@@ -310,9 +310,9 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'system.report',
     group: 'system',
     summary: 'Local system + Docker reachability snapshot.',
-    usage: 'system.report',
-    args: [],
-    exec: () => reportLocalSystem(),
+    usage: 'system.report [--memory-hardware]',
+    args: [{ name: 'memory-hardware', kind: 'bool', describe: 'Also read the memory modules (slower).' }],
+    exec: (p) => reportLocalSystem(boolFlag(p, 'memory-hardware')),
   },
   {
     name: 'system.exportDiagnostics',
@@ -367,9 +367,12 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'network.node',
     group: 'network',
     summary: 'The network a node runs on: address, provider, adapter, DNS, IPv6, UDP and firewall. A server is read over SSH.',
-    usage: 'network.node <id>',
-    args: [{ name: 'id', kind: 'positional', required: true, describe: 'Node id.' }],
-    exec: async (p) => nodeNetwork(await requireWalletNode(requirePositional(p, 0, 'id'))),
+    usage: 'network.node <id> [--fresh]',
+    args: [
+      { name: 'id', kind: 'positional', required: true, describe: 'Node id.' },
+      { name: 'fresh', kind: 'bool', describe: 'Read again instead of the reading kept for ten minutes.' },
+    ],
+    exec: async (p) => nodeNetwork(await requireWalletNode(requirePositional(p, 0, 'id')), boolFlag(p, 'fresh')),
   },
   {
     name: 'network.openPorts',
@@ -422,9 +425,9 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'relay.recheck',
     group: 'relay',
     summary: 'Check the tunnel and the ports of the relay again, after a firewall change.',
-    usage: 'relay.recheck',
-    args: [],
-    exec: () => recheckRelay(),
+    usage: 'relay.recheck [--ssh-host 203.0.113.7 [--ssh-user root] [--ssh-port 22] (--ssh-key-file <path> | --ssh-password <pw>)]',
+    args: RELAY_LOGIN_ARGS.map((a) => ({ ...a, required: false })),
+    exec: async (p) => recheckRelay(await optionalRelayLogin(p)),
   },
   {
     name: 'relay.repair',
@@ -693,9 +696,12 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'wallet.restore',
     group: 'wallet',
     summary: 'Restore a wallet from a BIP-39 mnemonic.',
-    usage: 'wallet.restore --mnemonic "word1 word2 ... word24"',
-    args: [{ name: 'mnemonic', kind: 'flag', required: true, describe: 'BIP-39 mnemonic.' }],
-    exec: (p) => restoreWallet(requireFlag(p, 'mnemonic'), p.walletAddress, { replace: false }),
+    usage: 'wallet.restore --mnemonic "word1 word2 ... word24" [--path "m/44\'/501\'/0\'"]',
+    args: [
+      { name: 'mnemonic', kind: 'flag', required: true, describe: 'BIP-39 mnemonic.' },
+      { name: 'path', kind: 'flag', describe: 'Another address of the phrase (other wallets make other addresses).' },
+    ],
+    exec: (p) => restoreWallet(requireFlag(p, 'mnemonic'), p.walletAddress, { replace: false, path: optionalFlag(p, 'path') }),
   },
   {
     name: 'wallet.refreshBalance',
@@ -800,17 +806,17 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'earnings.nodes',
     group: 'earnings',
     summary: 'Earnings per node in a range, removed nodes included.',
-    usage: 'earnings.nodes [--range 24h|7d|30d|90d|all]',
-    args: [{ name: 'range', kind: 'flag', describe: '24h | 7d | 30d | 90d | all (default 30d).' }],
-    exec: (p) => readEarningsNodes(earningsRange(optionalFlag(p, 'range') ?? '30d')),
+    usage: 'earnings.nodes [--range 24h|7d|30d|90d|all] [--nodeId <id>]',
+    args: [{ name: 'range', kind: 'flag', describe: '24h | 7d | 30d | 90d | all (default 30d).' }, { name: 'nodeId', kind: 'flag', describe: 'Only this node, removed nodes included.' }],
+    exec: (p) => readEarningsNodes(earningsRange(optionalFlag(p, 'range') ?? '30d'), Date.now(), earningsQuery({ range: 'all', nodeId: optionalFlag(p, 'nodeId') }).nodeId),
   },
   {
     name: 'earnings.payouts',
     group: 'earnings',
     summary: 'Earnings paid out of the nodes (withdrawals and removal sweeps), newest first.',
-    usage: 'earnings.payouts [--range 24h|7d|30d|90d|all]',
-    args: [{ name: 'range', kind: 'flag', describe: '24h | 7d | 30d | 90d | all (default all).' }],
-    exec: (p) => readPayouts(earningsRange(optionalFlag(p, 'range') ?? 'all')),
+    usage: 'earnings.payouts [--range 24h|7d|30d|90d|all] [--nodeId <id>]',
+    args: [{ name: 'range', kind: 'flag', describe: '24h | 7d | 30d | 90d | all (default all).' }, { name: 'nodeId', kind: 'flag', describe: 'Only this node, removed nodes included.' }],
+    exec: (p) => readPayouts(earningsRange(optionalFlag(p, 'range') ?? 'all'), earningsQuery({ range: 'all', nodeId: optionalFlag(p, 'nodeId') }).nodeId),
   },
   {
     name: 'earnings.payments',
@@ -863,23 +869,24 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     name: 'earnings.months',
     group: 'earnings',
     summary: 'The whole earnings record by calendar month: earned, data sold, withdrawn, nodes that earned.',
-    usage: 'earnings.months',
-    args: [],
-    exec: () => readEarningsMonths(),
+    usage: 'earnings.months [--nodeId <id>]',
+    args: [{ name: 'nodeId', kind: 'flag', describe: 'Only this node, removed nodes included.' }],
+    exec: (p) => readEarningsMonths(earningsQuery({ range: 'all', nodeId: optionalFlag(p, 'nodeId') }).nodeId),
   },
   {
     name: 'earnings.export',
     group: 'earnings',
     summary: 'Write earnings per node per day, the payouts or the monthly statement to a CSV file and return its path.',
-    usage: 'earnings.export [--range 24h|7d|30d|90d|all] [--what earnings|payouts|months|p2p|subscription|leases]',
+    usage: 'earnings.export [--range 24h|7d|30d|90d|all] [--what earnings|payouts|months|p2p|subscription|leases] [--nodeId <id>]',
     args: [
       { name: 'range', kind: 'flag', describe: '24h | 7d | 30d | 90d | all (default all).' },
       { name: 'what', kind: 'flag', describe: 'earnings | payouts | months | p2p | subscription | leases (default earnings).' },
+      { name: 'nodeId', kind: 'flag', describe: 'Only this node, removed nodes included.' },
     ],
     exec: async (p) => {
       const range = earningsRange(optionalFlag(p, 'range') ?? 'all');
       const what = earningsExport(optionalFlag(p, 'what') ?? 'earnings');
-      const csv = await exportEarningsTable(what, range);
+      const csv = await exportEarningsTable(what, range, earningsQuery({ range: 'all', nodeId: optionalFlag(p, 'nodeId') }).nodeId);
       await assertWalletScope();
       const target = path.join(await exportDir('sentinel-dvpn-earnings'), `sentinel-${what}-${range}-${new Date().toISOString().replace(/[:.]/g, '-')}.csv`);
       await fs.writeFile(target, csv, EXPORT_FILE);
@@ -1299,7 +1306,7 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
   {
     name: 'nodes.status',
     group: 'nodes',
-    summary: 'Live status for a node. `health` is what the app shows (Online, Server down, ...).',
+    summary: 'Live status for a node. `health` is what the app shows (Online, Server off, ...).',
     usage: 'nodes.status <nodeId>',
     args: [{ name: 'nodeId', kind: 'positional', required: true, describe: 'Node id.' }],
     exec: async (p) => {

@@ -15,7 +15,7 @@ import { stopNodesForQuit } from './services/quit';
 import { autoDiscover, nameEarlierNodes } from './services/adopt';
 import { readStore } from './services/store';
 import { replayPendingSpecs } from './services/node-specs';
-import { getWallet } from './services/wallet';
+import { discardWalletDraft, getWallet } from './services/wallet';
 import { initAppPassword, isLocked, whenUnlocked } from './services/app-password';
 import { closeMetrics } from './services/metrics';
 import { primeDeploySettings } from './services/deploy';
@@ -186,6 +186,7 @@ function createWindow(startSample = false): BrowserWindow {
   // Defence-in-depth: the window only ever loads the app's own page (the built
   // index.html, or the dev server's origin). Any other page would run with the preload bridge attached.
   const ownPage = { file: path.join(__dirname, '../renderer/index.html'), devUrl: process.env['ELECTRON_RENDERER_URL'] };
+  win.webContents.on('did-navigate', discardWalletDraft); // a reload takes an unchecked new phrase off the screen
   win.webContents.on('will-navigate', (e, url) => {
     if (inWindowNavigationAllowed(url, ownPage)) return;
     e.preventDefault();
@@ -308,7 +309,8 @@ app.whenReady().then(async () => {
   if (headless) {
     // One run of screen inspection: window, port, nothing else (no tray, chain work or discovery).
     // Its own profile: the first-run welcome would cover every screen.
-    await updateSettings({ seenOnboarding: true }).catch((err: unknown) => log.warn('inspect: onboarding not marked', { err: String(err) }));
+    // SNM_INSPECT_WELCOME=1 keeps it, to look at the welcome steps themselves.
+    if (process.env.SNM_INSPECT_WELCOME !== '1') await updateSettings({ seenOnboarding: true }).catch((err: unknown) => log.warn('inspect: onboarding not marked', { err: String(err) }));
     // The updater here only answers "disabled" (no network): register it so pages asking for its status get an answer.
     startUpdater();
     const win = createWindow();

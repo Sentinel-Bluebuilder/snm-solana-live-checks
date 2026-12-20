@@ -19,4 +19,4 @@
   padding: 8px 10px; border-radius: calc(var(--radius-md) - 4px); color: var(--text-dim); font-size: 13px; text-align: start;
 }
 .lang-menu button:hover, .lang-menu button:focus-visible { background: var(--accent-dim); color: var(--text); outline: none; }
-.lang-menu button[aria-checked='true'] { color: var(--text); font-weight: 600; }
+.lang-menu button[aria-checked='true'] { color: var(--text); font-weight: 500; }

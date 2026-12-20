@@ -16,10 +16,19 @@ const LABEL: Record<RemovalStage, Msg> = {
 
 export const removalLabel = (stage: RemovalStage): string => t(LABEL[stage]);
 
-const WORKING: readonly RemovalStage[][] = [['redeem'], ['stop'], ['delist', 'close']];
+const WORKING: readonly { label: Msg; stages: readonly RemovalStage[] }[] = [
+  { label: msg('Payments'), stages: ['redeem'] },
+  { label: msg('Runtime'), stages: ['stop'] },
+  { label: msg('Node account'), stages: ['delist', 'close'] },
+];
 
 /** "Step 2 of 3" until the node is closed; nothing while the bond waits. */
-export function removalStep(stage: RemovalStage): string | undefined {
-  const at = WORKING.findIndex((stages) => stages.includes(stage));
-  return at < 0 ? undefined : t('Step {step} of {steps}', { step: at + 1, steps: WORKING.length });
+export function removalProgress(stage: RemovalStage) {
+  const at = WORKING.findIndex(phase => phase.stages.includes(stage));
+  if (at < 0) return undefined;
+  const step = at + 1;
+  const steps = WORKING.length;
+  return { step, phases: WORKING, label: t('Step {step} of {steps}', { step, steps }) };
 }
+
+export const removalStep = (stage: RemovalStage): string | undefined => removalProgress(stage)?.label;

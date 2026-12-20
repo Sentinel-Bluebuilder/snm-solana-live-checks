@@ -1,35 +1,27 @@
-import { useEffect, useState } from 'react';
+import { DataViewport } from '../components/DataViewport';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useKeptState } from '../lib/kept-answers';
 import { MIcon } from '../components/MIcon';
+import { TablePager, usePager } from '../components/TablePager';
 import { fmtDVPN, fmtSol, shortAddr, figure } from '../lib/format';
 import type { AppEvent } from '../../../shared/types';
 import './nodes.css';
-import { dateFormat, numberFormat, t } from '../i18n';
+import { dateFormat, t } from '../i18n';
 
 const WALLET_EVENTS = new Set(['withdraw-sent', 'withdraw-failed', 'withdraw-unsure', 'wallet-created', 'wallet-restored', 'funds-swept', 'bond-withdrawn']);
 const nodeAmount = figure;
-const PAGE_SIZES = [10, 25, 50, 100];
 const PAGE_SIZE_KEY = 'wallet.activity.pageSize';
 const dayFormat = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 const timeFormat = dateFormat({ hour: '2-digit', minute: '2-digit' });
 
-function savedPageSize() {
-  try {
-    const value = Number(localStorage.getItem(PAGE_SIZE_KEY));
-    return PAGE_SIZES.includes(value) ? value : PAGE_SIZES[0];
-  } catch (err) {
-    console.warn('[wallet] saved page size unavailable', (err as Error)?.message ?? String(err));
-    return PAGE_SIZES[0];
-  }
-}
-
-export function WalletHistory({ nodeId }: { nodeId?: string }) {
+export function WalletHistory({ nodeId, unavailable = false }: { nodeId?: string; unavailable?: boolean }) {
   // The last list shows at once after a reload or a return here, and is read again underneath (screen audit 2026-12-16).
   const [history, setHistory] = useKeptState<AppEvent[] | null>('wallet:history', null);
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
 
   useEffect(() => {
+    if (unavailable) return;
     let active = true;
     let latest = 0;
     async function load() {
@@ -47,52 +39,43 @@ export function WalletHistory({ nodeId }: { nodeId?: string }) {
     const unsubscribe = window.api.events.onChanged(() => void load());
     void load();
     return () => { active = false; unsubscribe(); };
-  }, [retry]);
+  }, [retry, unavailable]);
 
-  const events = nodeId ? history?.filter((event) => event.relatedNodeId === nodeId) : history;
+  const events = unavailable ? undefined : nodeId ? history?.filter((event) => event.relatedNodeId === nodeId) : history;
+  const problem = !unavailable && error && <div className="wl-history-error" role="status">
+    {t('Couldn’t refresh wallet activity.')}
+    <button className="btn btn-secondary btn-sm" onClick={() => setRetry((n) => n + 1)}>{t('Retry')}</button>
+  </div>;
   return (
-    <section className="card wl-activity" aria-labelledby="wl-history-title">
+    <section className="card wl-activity data-panel" aria-labelledby="wl-history-title">
       <header className="wl-panel-head">
         <h2 id="wl-history-title">{t('Wallet activity')}</h2>
         {events && <span>{events.length} {events.length === 1 ? t('event') : t('events')}</span>}
       </header>
-      {error && <div className="wl-history-error" role="status">
-        {t('Couldn’t refresh wallet activity.')}
-        <button className="btn btn-secondary btn-sm" onClick={() => setRetry((n) => n + 1)}>{t('Retry')}</button>
-      </div>}
+      {!!events?.length && problem}
       <HistoryTable
         key={nodeId ?? 'app'}
         events={events ?? []}
         nodeView={!!nodeId}
-        emptyMessage={error ? null : events ? t('No wallet activity recorded yet.') : t('Loading activity…')}
+        emptyMessage={unavailable ? t('No wallet yet') : error ? problem : events ? t('No wallet activity recorded yet.') : t('Loading activity…')}
+        status={events?.length ? undefined : unavailable || error ? 'unavailable' : !events ? 'loading' : undefined}
       />
     </section>
   );
 }
 
-function HistoryTable({ events, nodeView, emptyMessage }: {
+function HistoryTable({ events, nodeView, emptyMessage, status }: {
   events: AppEvent[];
   nodeView: boolean;
-  emptyMessage: string | null;
+  emptyMessage: ReactNode;
+  status?: 'unavailable' | 'loading';
 }) {
   const showAmount = !nodeView || events.length === 0 || events.some(event => event.amountDVPN !== undefined || event.nodeOutflowDVPN !== undefined);
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(savedPageSize);
-  const pages = Math.max(1, Math.ceil(events.length / size));
-  const current = Math.min(page, pages);
-  const start = (current - 1) * size;
-  const end = Math.min(start + size, events.length);
-  useEffect(() => { if (page > pages) setPage(pages); }, [page, pages]);
-
-  function changeSize(next: number) {
-    setSize(next);
-    setPage(1);
-    try { localStorage.setItem(PAGE_SIZE_KEY, String(next)); }
-    catch (err) { console.warn('Wallet activity page size could not be saved', err); }
-  }
+  const pager = usePager(events.length, PAGE_SIZE_KEY);
 
   return (
     <>
+      <DataViewport className="overflow-auto" empty={events.length === 0} fullPage={pager.fullPage} key={pager.page + ":" + pager.pageSize}>
       <table className="tbl tbl-tall wl-ledger" aria-labelledby="wl-history-title">
         <colgroup>
           <col />
@@ -108,10 +91,10 @@ function HistoryTable({ events, nodeView, emptyMessage }: {
         <tbody>
           {events.length === 0 && emptyMessage && (
             <tr className="wl-history-status">
-              <td colSpan={showAmount ? 4 : 3}><p role="status">{emptyMessage}</p></td>
+              <td colSpan={showAmount ? 4 : 3}><div role={typeof emptyMessage === 'string' ? 'status' : undefined}>{emptyMessage}</div></td>
             </tr>
           )}
-          {events.slice(start, end).map((event) => {
+          {events.slice(pager.rowStart, pager.rowEnd).map((event) => {
             const failed = event.kind === 'withdraw-failed';
             const amount = nodeView ? event.nodeOutflowDVPN ?? event.amountDVPN : event.amountDVPN;
             const sol = showAmount && !failed ? event.amountSOL : undefined;
@@ -145,24 +128,8 @@ function HistoryTable({ events, nodeView, emptyMessage }: {
           })}
         </tbody>
       </table>
-      {events.length > 0 && <footer className="wl-pager">
-        <span aria-live="polite">{pages > 1 ? t('Showing {start} to {end} of {events}', { start: start + 1, end, events: events.length }) : null}</span>
-        <div className="wl-page-size">
-          <span id="wl-size-label">{t('Rows per page')}</span>
-          <div className="nd-hosting" role="group" aria-labelledby="wl-size-label">
-            {PAGE_SIZES.map((n) => <button type="button" key={n} aria-pressed={size === n} onClick={() => changeSize(n)}>{n}</button>)}
-          </div>
-        </div>
-        <nav aria-label={t('Wallet activity pages')}>
-          <button className="btn btn-secondary btn-sm" disabled={current === 1} onClick={() => setPage(current - 1)} aria-label={t('Previous page')} title={t('Previous page')}>
-            <MIcon name="chevron_left" size={16} />
-          </button>
-          <span>{t('Page {current} of {pages}', { current, pages })}</span>
-          <button className="btn btn-secondary btn-sm" disabled={current === pages} onClick={() => setPage(current + 1)} aria-label={t('Next page')} title={t('Next page')}>
-            <MIcon name="chevron_right" size={16} />
-          </button>
-        </nav>
-      </footer>}
+      </DataViewport>
+      <nav aria-label={t('Wallet activity pages')}><TablePager pager={pager} status={status} /></nav>
     </>
   );
 }

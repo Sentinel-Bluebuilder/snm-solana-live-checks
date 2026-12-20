@@ -33,14 +33,16 @@ import {
   keypairFromMnemonic,
   newMnemonic,
   nodeKeysFromMnemonic,
+  phraseAddresses,
+  SOLANA_HD_PATH,
   normalizeMnemonic,
 } from './keys';
 import { readStore, writeStore } from './store';
 import { addEvent } from './events';
 import { log } from './logger';
 import { osKeySaved } from './os-key';
-import { AppLockedError, isLocked, openText, resealed, sealText, underPassword } from './app-password';
-import { IPC, type SendTxRequest, type SendTxResult, type WalletState } from '../../shared/types';
+import { AppLockedError, checkPassword, isLocked, passwordOn, openText, resealed, sealText, underPassword } from './app-password';
+import { IPC, type SendTxRequest, type PhraseWallets, type SendTxResult, type WalletDraft, WalletState } from '../../shared/types';
 
 function broadcastWallet(w: WalletState | null): void {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.WALLET_CHANGED, w);
@@ -60,7 +62,8 @@ function broadcastWallet(w: WalletState | null): void {
 
 const SECRET_FILE = 'wallet.secret';
 
-type StoredSecret = { kind: 'mnemonic'; mnemonic: string } | { kind: 'keyfile'; secretKey: number[] };
+/** `path`: only for an address that is not the standard one of the phrase (keys.ts WALLET_PATHS). */
+type StoredSecret = { kind: 'mnemonic'; mnemonic: string; path?: string } | { kind: 'keyfile'; secretKey: number[] };
 
 let vaultQueue: Promise<unknown> = Promise.resolve();
 let balanceRequest = 0;
@@ -88,6 +91,17 @@ async function requireEncryption(): Promise<void> {
   }
 }
 
+function canOpenAgain(sealed: Buffer, secret: StoredSecret): boolean {
+  try {
+    const again = keypairFromSecret(JSON.parse(openText(sealed)) as StoredSecret);
+    return again.publicKey.equals(keypairFromSecret(secret).publicKey);
+  } catch (err) {
+    // Only the error class: the message can quote the secret.
+    log.warn('wallet.secret: the new file does not open', { kind: err instanceof Error ? err.name : typeof err });
+    return false;
+  }
+}
+
 async function saveSecret(secret: StoredSecret): Promise<void> {
   await requireEncryption();
   await osKeySaved();
@@ -103,6 +117,8 @@ async function saveSecret(secret: StoredSecret): Promise<void> {
     } finally {
       await file.close();
     }
+    // The wallet that is there now is only replaced by a file that is proven to open again.
+    if (!canOpenAgain(await fs.readFile(stage), secret)) throw new Error('The wallet could not be saved safely. Nothing was changed. Try again.');
     await fs.rename(stage, target);
   } finally {
     await fs.rm(stage, { force: true }).catch((err: unknown) => log.warn('wallet: could not remove temporary vault file', { err: (err as Error).message }));
@@ -141,7 +157,7 @@ async function hasSecretFile(): Promise<boolean> {
 }
 
 function keypairFromSecret(secret: StoredSecret): Keypair {
-  if (secret?.kind === 'mnemonic') return keypairFromMnemonic(secret.mnemonic);
+  if (secret?.kind === 'mnemonic') return keypairFromMnemonic(secret.mnemonic, secret.path);
   if (secret?.kind === 'keyfile') return keypairFromJson(JSON.stringify(secret.secretKey));
   throw new Error('The wallet key file could not be read.');
 }
@@ -243,7 +259,7 @@ export function getWallet(): Promise<WalletState> {
     const current = (await readStore()).wallet;
     if (!secret || !address) {
       if (current?.address) await publishWallet(null);
-      return disconnected();
+      return { ...disconnected(), ...((await hasSecretFile()) ? { vaultUnreadable: true } : {}) };
     }
     if (current?.address === address && current.secretKind === secret.kind && current.hasMnemonic === (secret.kind === 'mnemonic')) return { ...current };
     const wallet = walletMetadata(secret, address, current?.address === address ? current : undefined);
@@ -263,18 +279,120 @@ export interface OpenWalletOptions { replace?: boolean }
 export async function createWallet(expected?: string | null, opts: OpenWalletOptions = {}): Promise<CreateWalletResult> {
   await requireEncryption();
   const mnemonic = newMnemonic();
-  const wallet = await persist({ kind: 'mnemonic', mnemonic }, 'wallet-created', expected, opts);
+  const wallet = await persist({ kind: 'mnemonic', mnemonic }, 'wallet-created', expected, opts, false);
   return { wallet, mnemonic };
 }
 
-export async function restoreWallet(phrase: string, expected?: string | null, opts: OpenWalletOptions = {}): Promise<WalletState> {
+// ─── A wallet whose phrase is not checked yet ───
+// The window shows a new phrase and asks for some of its words back. Until those are right the wallet is only here,
+// in memory: nothing on disk changes, the wallet that is signed in stays, and closing the app leaves no trace.
+let draft: { address: string; mnemonic: string } | null = null;
+
+/** Every reason to refuse the save is told here, before anybody writes down 24 words. */
+export async function draftWallet(expected?: string | null): Promise<WalletDraft> {
+  await requireEncryption();
+  if (isLocked()) throw new AppLockedError();
+  await osKeySaved();
+  await useVault(() => mayReplace(expected));
+  const mnemonic = newMnemonic();
+  draft = { address: keypairFromMnemonic(mnemonic).publicKey.toBase58(), mnemonic };
+  return { ...draft };
+}
+
+export function discardWalletDraft(): void {
+  draft = null;
+}
+
+/** The phrase was checked: the wallet is saved and signed in. Refused for any wallet but the one last shown. */
+export async function saveDraftedWallet(address: string, expected?: string | null): Promise<WalletState> {
+  const checked = draft;
+  if (!checked || checked.address !== address) throw new Error('The connected wallet changed. Check the wallet and try again.');
+  const wallet = await persist({ kind: 'mnemonic', mnemonic: checked.mnemonic }, 'wallet-created', expected, {}, true);
+  if (draft === checked) draft = null;
+  return wallet;
+}
+
+/** The phrase of the wallet that is signed in, for the window. Under an app password only against that password. */
+export async function revealWalletPhrase(password?: unknown): Promise<string> {
+  if (passwordOn()) await checkPassword(password);
+  return useVault(async () => {
+    const secret = await loadSecret();
+    if (secret.kind !== 'mnemonic') throw new Error('This wallet has no recovery phrase. Its key file is the only backup.');
+    return secret.mnemonic;
+  });
+}
+
+/** The person typed words of their own copy back and they were right. */
+export function markPhraseChecked(address: string): Promise<WalletState> {
+  return useVault(async () => {
+    const current = (await readStore()).wallet;
+    if (!current?.address || current.address !== address) throw new Error('The connected wallet changed. Check the wallet and try again.');
+    const next = { ...current, phraseChecked: true };
+    await publishWallet(next);
+    return { ...next };
+  });
+}
+
+/**
+ * A wallet file that does not open blocks every new wallet. It is renamed, never deleted. If it opens after all
+ * (a keychain that was not ready), it is not touched and the wallet is signed in again.
+ */
+export async function setAsideUnreadable(): Promise<{ path?: string; wallet: WalletState }> {
+  const aside = await useVault(async () => {
+    await requireEncryption(); // without a keychain no file opens: that says nothing about this one
+    if (isLocked()) throw new AppLockedError();
+    if (!(await hasSecretFile())) return undefined;
+    try {
+      keypairFromSecret(await loadSecret());
+      return undefined;
+    } catch (err) {
+      const target = `${secretPath()}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      await fs.rename(secretPath(), target);
+      log.warn('a wallet file that does not open was set aside', { target, err: (err as Error).message });
+      return target;
+    }
+  });
+  return { path: aside, wallet: await getWallet() };
+}
+
+/** The addresses a phrase can open, with what is on them. `read` is false when Solana did not answer. */
+export async function findPhraseWallets(phrase: string): Promise<PhraseWallets> {
+  const list = phraseAddresses(checkedPhrase(phrase))
+    .map((w) => ({ ...w, standard: w.path === SOLANA_HD_PATH, balanceSOL: 0, balanceDVPN: 0 }));
+  try {
+    const atas = list.map((w) => tokenAccount(w.address));
+    const read = await readAccounts([...list.map((w) => w.address), ...atas.map((a) => a.toBase58())], {});
+    return {
+      read: true,
+      wallets: list.map((w, i) => {
+        const token = read[list.length + i].info;
+        return {
+          ...w,
+          balanceSOL: lamportsToSol(read[i].info?.lamports ?? 0),
+          balanceDVPN: token ? baseToDisplay(unpackAccount(atas[i], token, TOKEN_2022_PROGRAM_ID).amount) : 0,
+        };
+      }),
+    };
+  } catch (err) {
+    log.warn('the addresses of a phrase could not be read', { err: (err as Error).message });
+    return { read: false, wallets: list };
+  }
+}
+
+function checkedPhrase(phrase: string): string {
   const normalized = normalizeMnemonic(phrase);
   if (!isValidMnemonic(normalized)) {
     throw new Error(
       "That recovery phrase doesn't look right. Please enter the 12, 15, 18, 21, or 24 English words from your wallet backup, separated by single spaces.",
     );
   }
-  return persist({ kind: 'mnemonic', mnemonic: normalized }, 'wallet-restored', expected, opts);
+  return normalized;
+}
+
+export async function restoreWallet(phrase: string, expected?: string | null, opts: OpenWalletOptions & { path?: string } = {}): Promise<WalletState> {
+  const normalized = checkedPhrase(phrase);
+  const path = opts.path && opts.path !== SOLANA_HD_PATH ? { path: opts.path } : {};
+  return persist({ kind: 'mnemonic', mnemonic: normalized, ...path }, 'wallet-restored', expected, opts, true);
 }
 
 /**
@@ -294,20 +412,26 @@ function walletMetadata(secret: StoredSecret, address: string, previous?: Wallet
   };
 }
 
-async function persist(secret: StoredSecret, kind: 'wallet-created' | 'wallet-restored', expected?: string | null, { replace = true }: OpenWalletOptions = {}): Promise<WalletState> {
+/** The wallet that is signed in now; throws when it is not the one the person saw, or a wallet file nobody could open is there. */
+async function mayReplace(expected?: string | null): Promise<WalletState | null> {
+  const current = (await readStore()).wallet;
+  if (expected !== undefined && (current?.address ?? null) !== expected) throw new Error('The connected wallet changed. Check the wallet and try again.');
+  if (!current?.address && (await hasSecretFile())) {
+    throw new Error('An encrypted wallet still exists on this device. Open it or explicitly log out before replacing it.');
+  }
+  return current;
+}
+
+async function persist(secret: StoredSecret, kind: 'wallet-created' | 'wallet-restored', expected?: string | null, { replace = true }: OpenWalletOptions = {}, phraseChecked?: boolean): Promise<WalletState> {
   const wallet = await useVault(async () => {
-    const current = (await readStore()).wallet;
-    if (expected !== undefined && (current?.address ?? null) !== expected) throw new Error('The connected wallet changed. Check the wallet and try again.');
-    if (!current?.address && (await hasSecretFile())) {
-      throw new Error('An encrypted wallet still exists on this device. Open it or explicitly log out before replacing it.');
-    }
+    const current = await mayReplace(expected);
     const address = keypairFromSecret(secret).publicKey.toBase58();
     // Opening the same wallet again is fine, but not its key file over its phrase: the phrase makes the node keys.
     if (!replace && current?.address && (current.address !== address || (current.hasMnemonic && secret.kind === 'keyfile'))) {
       throw new Error('A wallet is already signed in. Save its recovery phrase or key file, run wallet.logout, then try again.');
     }
     await saveSecret(secret);
-    const next = walletMetadata(secret, address, current?.address === address ? current : undefined);
+    const next = { ...walletMetadata(secret, address, current?.address === address ? current : undefined), ...(phraseChecked === undefined ? {} : { phraseChecked }) };
     await publishWallet(next);
     await addEvent({
       kind,

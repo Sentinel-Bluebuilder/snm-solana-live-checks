@@ -1,9 +1,11 @@
+import { DataViewport } from '../../components/DataViewport';
 import { filterProviders, subscriptionsForNode } from '../../../../shared/payments';
 import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EarningsExport, EarningsRange, EarningsSplit, PaymentsAnswer } from '../../../../shared/types';
 import type { LeaseRow, LeaseState, PlanRow, ProviderRow, SubscriptionsView } from '../../../../shared/payments';
+import { nodeHealth } from '../../../../shared/node-health';
 import { CountryFlag } from '../../components/CountryFlag';
-import { TablePager, usePager } from '../../components/TablePager';
+import { TablePager, TablePagerPlaceholder, usePager } from '../../components/TablePager';
 import { MIcon } from '../../components/MIcon';
 import { useApp, type SubscriptionTableView } from '../../store/app';
 import { fmtDVPNExact, fmtTokenDetail, relativeTime, shortAddr, count as countFormat } from '../../lib/format';
@@ -12,7 +14,7 @@ import { seriesColor } from '../../components/EarningsChart';
 import { ReportShareRow } from '../../components/ReportShareBar';
 import { fmtShare } from '../../lib/format';
 import { PaymentsCard, paymentsTitle } from './PaymentsCard';
-import { Address, ChartCard, Figure, ReadFailed, Segmented, Skeleton, StaleLine, useRead, useTypeSummary } from './parts';
+import { Address, ChartCard, Figure, hoursComplete, ReadFailed, reportGrid, Segmented, Skeleton, StaleLine, useRead, useTypeSummary } from './parts';
 
 /**
  * Subscriptions: which plans have which nodes, and what the providers behind them pay.
@@ -25,7 +27,9 @@ const STATE: Record<LeaseState, { label: Msg; tone: string; why: Msg }> = {
   paying: { label: msg('Paying'), tone: 'chip-ok', why: msg('The provider pays this node by the hour.') },
   closing: { label: msg('Closing'), tone: 'chip-warn', why: msg('The provider is ending the lease, for example because the node was removed from its plans or its lease price went up. No more income is expected.') },
   unfunded: { label: msg('Out of funds'), tone: 'chip-warn', why: msg('The money in the lease is used up. It pays again when the provider adds more.') },
-  'node-down': { label: msg('Node is down'), tone: 'chip-danger', why: msg('A node that is down is not counted as income. Start it again.') },
+  'node-stopped': { label: msg('Node stopped'), tone: 'chip-muted', why: msg('You stopped this node, so it earns nothing. Start it to earn again.') },
+  'node-removing': { label: msg('Removing'), tone: 'chip-muted', why: msg('This node is being removed, so no more income is expected.') },
+  'node-down': { label: msg('Node not online'), tone: 'chip-danger', why: msg('No income is expected while this node is not online. Open the node to see why.') },
   ended: { label: msg('Ended'), tone: 'chip-muted', why: msg('The lease is closed. What it paid stays in your record.') },
 };
 
@@ -39,8 +43,13 @@ const inHours = numberFormat({ style: 'unit', unit: 'hour', unitDisplay: 'long',
 /** "30 days", or hours for a plan shorter than a day. */
 const period = (seconds: number): string => (seconds >= 86_400 ? inDays.format(seconds / 86_400) : inHours.format(seconds / 3600));
 
-function StateChip({ state }: { state: LeaseState }) {
-  return <span className={`chip ${STATE[state].tone}`} title={t(STATE[state].why)}>{t(STATE[state].label)}</span>;
+function StateChip({ state, nodeId }: { state: LeaseState; nodeId: string }) {
+  const node = useApp((s) => s.nodes.find((n) => n.id === nodeId));
+  const live = useApp((s) => s.liveStatuses[nodeId]);
+  // A node that is only off (its server, Docker) says so in the words of My Nodes, and is no failure.
+  const health = state === 'node-down' && node ? nodeHealth(node, live) : undefined;
+  const look = health?.tone === 'neutral' ? { label: health.label, tone: 'chip-muted', why: health.detail } : STATE[state];
+  return <span className={`chip ${look.tone}`} title={t(look.why)}>{t(look.label)}</span>;
 }
 
 type OpenNodeReport = (id: string, moniker: string) => void;
@@ -99,7 +108,7 @@ function PlansTable({ plans, leases, names, onNodeReport }: { plans: readonly Pl
           </tr>
         ))}
       </tbody>
-    </table>{pager.pageCount>1&&<TablePager pager={pager} compact allowJump/>}</>
+    </table><TablePager pager={pager} compact /></>
   );
 }
 
@@ -122,7 +131,7 @@ function LeasesTable({ leases, onNodeReport }: { leases: readonly LeaseRow[]; on
         {leases.slice(pager.rowStart,pager.rowEnd).map((l) => (
           <tr key={l.address}>
             <td className="er-l er-subscription-node"><SubscriptionNode id={l.nodeId} name={l.moniker} country={l.country} onNodeReport={onNodeReport} /></td>
-            <td className="er-l"><details className="report-session"><summary><StateChip state={l.state}/></summary>
+            <td className="er-l"><details className="report-session"><summary><StateChip state={l.state} nodeId={l.nodeId}/></summary>
               <dl><div><dt>{t('Lease')}</dt><dd><Address address={l.address}/></dd></div>
               <div><dt>{t('Opened')}</dt><dd>{when.format(l.openedAt)}</dd></div>
               <div><dt>{t('Rate source')}</dt><dd>{l.rateSource === 'unknown' ? t('Unknown') : l.rateSource === 'contract' ? t('Lease contract') : l.measured ? t('Payment receipts') : t('First observed node price')}
@@ -144,18 +153,21 @@ function LeasesTable({ leases, onNodeReport }: { leases: readonly LeaseRow[]; on
         ))}
       </tbody>
     </table>{leases.length === 0 && <p className="er-none er-none-pad">{t('No provider leases')}</p>}
-    {pager.pageCount>1&&<TablePager pager={pager} compact allowJump/>}</>
+    <TablePager pager={pager} compact /></>
   );
 }
 
-function ProviderList({ providers, names, onIsolate, onNodeReport }: {
+function ProviderList({ providers, fullPage, names, emptyLabel, onIsolate, onNodeReport }: {
   providers: ProviderRow[];
+  fullPage: boolean;
+  emptyLabel: string;
   names: ReadonlyMap<string, string>;
   onIsolate?: (address: string) => void;
   onNodeReport?: OpenNodeReport;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  return <div className="report-scroll"><table className="er-provider-list">
+  const hasDetail = providers.some(provider => provider.address === expanded || provider.answered === false && provider.leases.some(lease => lease.state !== 'ended'));
+  return <DataViewport className="report-scroll" empty={providers.length === 0} fullPage={fullPage && !hasDetail}><table className="er-provider-list">
     <colgroup><col className="er-provider-date-col"/><col className="er-provider-account-col"/><col/><col className="er-provider-amount-col"/>
       <col className="er-provider-amount-col"/><col className="er-provider-action-col"/></colgroup>
     <thead><tr>
@@ -166,7 +178,9 @@ function ProviderList({ providers, names, onIsolate, onNodeReport }: {
       <th scope="col" className="er-provider-amount">{t('Expected in 30 days')}&nbsp;<small>tDVPN</small></th>
       <th scope="col"><span className="sr-only">{t('Details')}</span></th>
     </tr></thead>
-    <tbody>{providers.map(provider => {
+    <tbody>
+      {providers.length === 0 && <tr><td colSpan={6} className="er-none"><span role="status">{emptyLabel}</span></td></tr>}
+      {providers.map(provider => {
       const open = expanded === provider.address;
       const memberIds = new Set([...provider.leases.map(lease => lease.nodeId), ...provider.plans.flatMap(plan => plan.nodeIds)]);
       const members = Array.from(memberIds, id => names.get(id) ?? id.slice(0, 8));
@@ -192,7 +206,7 @@ function ProviderList({ providers, names, onIsolate, onNodeReport }: {
                 <span className="node-name-label" dir="auto">{members[0] ?? '—'}</span>
                 {members.length > 1 && <span className="er-provider-member-count">+{count.format(members.length - 1)}</span>}
               </div>
-              {provider.leases.length === 1 ? <StateChip state={provider.leases[0].state} /> :
+              {provider.leases.length === 1 ? <StateChip state={provider.leases[0].state} nodeId={provider.leases[0].nodeId} /> :
                 <small className="tbl-sub">{t('Leases')}: {count.format(provider.leases.length)}</small>}
             </div>
           </td>
@@ -213,12 +227,15 @@ function ProviderList({ providers, names, onIsolate, onNodeReport }: {
         </td></tr>}
       </Fragment>;
     })}</tbody>
-  </table></div>;
+  </table></DataViewport>;
 }
 
 // ─── By node ───
 
-function ByNode({ providers, names, nodeId, onNodeReport }: { nodeId?:string; providers: ProviderRow[]; names: ReadonlyMap<string, string>; onNodeReport?: OpenNodeReport }) {
+function ByNode({ providers, names, nodeId, emptyLabel, status, onNodeReport }: {
+  nodeId?: string; providers: ProviderRow[]; names: ReadonlyMap<string, string>; emptyLabel: string;
+  status?: 'loading' | 'unavailable'; onNodeReport?: OpenNodeReport;
+}) {
   const rows = useMemo(() => {
     const out = new Map<string, { id: string; leases: LeaseRow[]; plans: PlanRow[] }>();
     for (const p of providers) {
@@ -239,7 +256,7 @@ function ByNode({ providers, names, nodeId, onNodeReport }: { nodeId?:string; pr
   const sum = (leases: readonly LeaseRow[], key: 'earned' | 'next30Days') => leases.reduce((s, l) => s + l[key], 0);
   const pager=usePager(rows.length,'earnings.leasedNodes.pageSize');
   return (
-    <><table className="tbl tbl-tall er-table">
+    <><DataViewport className="report-scroll" empty={rows.length === 0} fullPage={pager.fullPage}><table className="tbl tbl-tall er-table">
       <thead>
         <tr>
           <th scope="col" className="er-l er-subscription-node node-flag-head">{t('Node')}</th>
@@ -250,6 +267,7 @@ function ByNode({ providers, names, nodeId, onNodeReport }: { nodeId?:string; pr
         </tr>
       </thead>
       <tbody>
+        {rows.length === 0 && <tr><td colSpan={5} className="er-none"><span role="status">{emptyLabel}</span></td></tr>}
         {rows.slice(pager.rowStart,pager.rowEnd).map((r) => (
           <tr key={r.id}>
             <td className="er-l er-subscription-node">
@@ -260,7 +278,7 @@ function ByNode({ providers, names, nodeId, onNodeReport }: { nodeId?:string; pr
             </td>
             <td className="er-l er-nodes">
               <ul className="er-stack">
-                {r.leases.map((l) => <li key={l.address}><Address address={l.provider} copy={false} /> <StateChip state={l.state} /></li>)}
+                {r.leases.map((l) => <li key={l.address}><Address address={l.provider} copy={false} /> <StateChip state={l.state} nodeId={l.nodeId} /></li>)}
               </ul>
             </td>
             <td className="er-r er-strong">{fmtDVPNExact(sum(r.leases, 'earned'))}</td>
@@ -268,18 +286,19 @@ function ByNode({ providers, names, nodeId, onNodeReport }: { nodeId?:string; pr
           </tr>
         ))}
       </tbody>
-    </table>{pager.pageCount>1&&<TablePager pager={pager} compact allowJump/>}</>
+    </table></DataViewport><TablePager pager={pager} compact status={rows.length ? undefined : status} /></>
   );
 }
 
 /** Nodes nobody leases: what a provider needs to add them, and what that would bring. */
 function Unleased({ view, keep, title, onNodeReport }: { view: SubscriptionsView; keep?: number; title: string; onNodeReport?: OpenNodeReport }) {
   const pager=usePager(view.unleased.length,'earnings.unleased.pageSize');
+  const status = !view.unleased.length && !view.readAt ? view.stale ? 'unavailable' : view.reading ? 'loading' : undefined : undefined;
   return (
     <>
       <header className="card-header er-card-h"><h2 className="card-title">{title}</h2></header>
       {view.unleased.length > 0 && <p className="er-attention">{t('To earn from subscriptions, give a provider the address of your node. The provider adds it to a plan and pays your lease price every hour.')}</p>}
-      <table className="tbl tbl-tall er-table er-unleased-table">
+      <DataViewport className="report-scroll" empty={view.unleased.length === 0} fullPage={pager.fullPage}><table className="tbl tbl-tall er-table er-unleased-table">
         <thead>
           <tr>
             <th scope="col" className="er-l er-subscription-node node-flag-head">{t('Node')}</th>
@@ -289,6 +308,7 @@ function Unleased({ view, keep, title, onNodeReport }: { view: SubscriptionsView
           </tr>
         </thead>
         <tbody>
+          {view.unleased.length === 0 && <tr><td colSpan={4} className="er-none" role="status">{status === 'unavailable' ? t('Not available') : status === 'loading' ? t('Reading the plans from Solana…') : t('No nodes match.')}</td></tr>}
           {view.unleased.slice(pager.rowStart,pager.rowEnd).map((n) => (
             <tr key={n.nodeId}>
               <td className="er-l er-subscription-node"><SubscriptionNode id={n.nodeId} name={n.moniker} country={n.country} onNodeReport={onNodeReport} /></td>
@@ -298,9 +318,8 @@ function Unleased({ view, keep, title, onNodeReport }: { view: SubscriptionsView
             </tr>
           ))}
         </tbody>
-      </table>
-      {view.unleased.length === 0 && <p className="er-none er-none-pad">{t('No nodes match.')}</p>}
-      {pager.pageCount>1&&<TablePager pager={pager} compact allowJump/>}
+      </table></DataViewport>
+      <TablePager pager={pager} compact status={status} />
     </>
   );
 }
@@ -341,15 +360,17 @@ function PlanReceipts({ answer, view }: { answer: PaymentsAnswer; view: Subscrip
   return <section className="er-card subscription-plan-card" aria-labelledby="er-plan-receipts">
     <header className="card-header er-card-h"><h2 id="er-plan-receipts" className="card-title">{t('Subscription receipts by plan membership')}</h2></header>
     <div className="er-card-b">
-      {groups?.length ?
-        <table className="er-shares" aria-labelledby="er-plan-receipts"><thead><tr>
+      <table className="er-shares" aria-labelledby="er-plan-receipts"><thead><tr>
           <th scope="col">{t('Plan')}</th><th scope="col">{t('Received')} <small>(tDVPN)</small></th><th scope="col">{t('Share')}</th>
-        </tr></thead><tbody>{groups.slice(pager.rowStart, pager.rowEnd).map(group => <ReportShareRow key={group.key} amount={group.amount} total={total} color={group.color}>
+        </tr></thead><tbody>
+          {!groups?.length && <tr><td colSpan={3} className="er-none">
+            {groups ? t('No subscription receipts in this range.') : t('Plan breakdown unavailable.')}
+          </td></tr>}
+          {groups?.slice(pager.rowStart, pager.rowEnd).map(group => <ReportShareRow key={group.key} amount={group.amount} total={total} color={group.color}>
           <th scope="row"><span className="er-share-name" title={group.key === 'shared' || group.key === 'unknown' ? group.label : group.key}>
             {group.label}</span></th>
           <td>{fmtDVPNExact(group.amount)}</td><td>{fmtShare(group.amount, total)}</td>
         </ReportShareRow>)}</tbody></table>
-        : <p className="er-none">{groups ? t('No subscription receipts in this range.') : t('Plan breakdown unavailable.')}</p>}
     </div>
     {pager.pageCount > 1 && <TablePager pager={pager} compact />}
   </section>;
@@ -440,23 +461,34 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
     payments.reload();
     view.reload();
   };
+  const pageSizeKey = { provider: 'earnings.providers.pageSize', node: 'earnings.leasedNodes.pageSize', unleased: 'earnings.unleased.pageSize', payments: 'earnings.subscription.pageSize' }[detail];
   const paymentsTable = payments.data
     ? <PaymentsCard range={range} scopeId={nodeId} type="subscription" answer={payments.data} embedded={!!(summary.data && view.data)}
         onExport={(node, search, endAt) => onExport('subscription', node, search, endAt)} />
     : !payments.failed && <Skeleton height={180} />;
   if (!summary.data || !view.data) {
-    if (summary.failed || view.failed) return <><ReadFailed onRetry={retry} error={summary.error ?? view.error}/>{paymentsTable}</>;
-    return <><Skeleton height={104} /><Skeleton height={320} /><Skeleton height={240} /></>;
+    const failed = summary.failed || view.failed;
+    return <>
+      <div className="card data-panel">
+        {failed ? <ReadFailed onRetry={retry} error={summary.error ?? view.error} embedded /> : <Skeleton height={320} />}
+        {(detail !== 'payments' || !payments.data) && <TablePagerPlaceholder key={pageSizeKey} storageKey={pageSizeKey} status={failed ? 'unavailable' : 'loading'} />}
+      </div>
+      {failed && payments.data && paymentsTable}
+    </>;
   }
   const s = summary.data;
   const v = view.data;
   const title = detail === 'unleased' ? t('Nodes without a provider lease')
     : detail === 'payments' ? paymentsTitle('subscription') : t('Provider leases');
   const feeBasis = v.feeBps === undefined ? t('Before fees') : t('Estimated after fee');
+  const providerStatus = v.readAt ? undefined : v.stale ? 'unavailable' : v.reading ? 'loading' : undefined;
   const forecast = v.paying === 0 ? t('No provider is paying now')
     : v.paying === 1 ? t('If {count} lease keeps paying', { count: v.paying })
     : t('If {count} leases keep paying', { count: v.paying });
   const readWhen = v.readAt ? relativeTime(new Date(v.readAt).toISOString()) : undefined;
+  const emptyProviders = v.providers.length > 0 ? t('No matching providers')
+    : v.stale && !v.readAt ? t('Not available')
+      : v.reading && !v.readAt ? t('Reading the plans from Solana…') : t('Your nodes are in no subscription plan');
   return (
     <>
       {v.stale ? (
@@ -469,8 +501,8 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
         <Figure label={t('Remaining lease funding')} value={fmtDVPNExact(v.funded)} hint={feeBasis} />
       </section>
 
-      <div className="er-grid report-direct-grid">
-        <ChartCard title={t('Subscription earnings over time')} summary={s} controls={!nodeId &&
+      <div className={reportGrid(nodeId, 'er-grid report-direct-grid')}>
+        <ChartCard title={t('Subscription earnings over time')} summary={s} showHours={!!nodeId && hoursComplete(s)} controls={
           <Segmented label={t('Split the chart by')} value={split} onChange={setSplit}
             options={[['payment', t('Total')], ['hosting', t('Hosting')], ['country', t('Country')]]} />
         } />
@@ -480,7 +512,7 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
           {leaders}
         </div>
       </div>
-      <section className="card er-card er-report-details" aria-label={title}>
+      <section className="card er-card er-report-details data-panel" aria-label={title}>
         <div className="er-report-view-menu">
           <Segmented<SubscriptionTableView> label={t('Subscriptions')} value={detail} onChange={onTableViewChange} options={[
             ['provider', t('Provider')],
@@ -494,13 +526,13 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
             <header className="card-header er-card-h">
               <h2 className="card-title">{title}</h2>
               <div className="er-tools">
-                {v.providers.length > 0 && <div className="act-search er-provider-search">
+                <div className="act-search er-provider-search">
                   <span className="act-search-ic" aria-hidden="true"><MIcon name="search" size={16} /></span>
-                  <input ref={searchInput} className="field-input" value={search} spellCheck={false}
+                  <input ref={searchInput} className="field-input" value={search} spellCheck={false} disabled={!v.providers.length}
                     placeholder={t('Search provider, plan or node')} aria-label={t('Search provider, plan or node')}
                     onChange={event => changeSearch(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') clearSearch(); }} />
                   {search && <button type="button" className="act-clear" aria-label={t('Clear search')} onClick={clearSearch}><MIcon name="close" size={14} /></button>}
-                </div>}
+                </div>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onExport('leases', nodeId, search.trim() || undefined)} disabled={providers.length === 0}>
                   <MIcon name="download" size={14} />{t('Export this table')}
                 </button>
@@ -510,19 +542,12 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
               <MIcon name="info" size={15} />
               <span>{t('Providers pay your node per hour, once, however many of their plans have it. Subscribers pay the provider.')}</span>
             </p>
-            {v.providers.length === 0 ? (
-              <div className="empty-state">
-                <span className="er-empty-icon"><MIcon name="group" size={24} /></span>
-                <div className="empty-state-title">{v.reading && !v.readAt ? t('Reading the plans from Solana…') : t('Your nodes are in no subscription plan')}</div>
-                <div className="empty-state-body">{t('A provider sells plans to subscribers and pays the nodes in them. Once a provider adds your node, the plan and its income show up here.')}</div>
-              </div>
-            ) : providers.length === 0 ? <p className="er-none er-none-pad" role="status">{t('No matching providers')}</p>
-              : detail === 'node' ? <ByNode key={search.trim()} providers={providers} names={names} nodeId={nodeId} onNodeReport={onNodeReport} />
-              : <><ProviderList providers={providers.slice(providerPager.rowStart, providerPager.rowEnd)} names={names} onNodeReport={onNodeReport}
+            {detail === 'node' ? <ByNode key={search.trim()} providers={providers} names={names} nodeId={nodeId} emptyLabel={emptyProviders} status={providerStatus} onNodeReport={onNodeReport} />
+              : <><ProviderList providers={providers.slice(providerPager.rowStart, providerPager.rowEnd)} fullPage={providerPager.fullPage} names={names} emptyLabel={emptyProviders} onNodeReport={onNodeReport}
                 onIsolate={providers.length > 1 ? address => {
                   changeSearch(address);
                   searchInput.current?.focus();
-                } : undefined} />{providerPager.pageCount > 1 && <TablePager pager={providerPager} compact allowJump />}</>}
+                } : undefined} /><TablePager pager={providerPager} compact status={providers.length ? undefined : providerStatus} /></>}
           </>
         )}
         {detail === 'unleased' && <Unleased view={v} title={title} keep={s.feeBps === undefined ? undefined : 1 - s.feeBps / 10_000} onNodeReport={onNodeReport} />}
@@ -533,6 +558,7 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
               ? <StaleLine text={t('The earnings could not be read again. These figures may be old.')} onRetry={payments.reload} error={payments.error} />
               : <ReadFailed onRetry={payments.reload} error={payments.error} embedded />)}
             {paymentsTable}
+            {!payments.data && <TablePagerPlaceholder storageKey="earnings.subscription.pageSize" status={payments.failed ? 'unavailable' : 'loading'} />}
           </>
         )}
       </section>

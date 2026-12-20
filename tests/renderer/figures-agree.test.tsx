@@ -109,6 +109,8 @@ function api(): unknown {
     'usage.nodes': (q: Partial<UsageQuery>) => usageNodes(q),
     'usage.users': () => ({ total: 0, rows: [], unnamed: { rx: 0, tx: 0, seconds: 0, sessions: 0 } }),
     'earnings.summary': (q: { range: EarningsRange }) => earningsSummary(q.range),
+    'earnings.payments': () => ({ total: 0, rows: [], end: NOW }),
+    'earnings.subscriptions': () => ({ providers: [], unleased: [], paying: 0, funded: 0, next30Days: 0 }),
     'nodes.status': (id: string) => status(id) as unknown,
     'nodes.list': () => facts.map(nodeOf),
     'network.node': () => Promise.reject(new Error('not read')),
@@ -226,6 +228,22 @@ describe('O1 and O2: users and open sessions now', () => {
 // ─── Amounts ───
 
 describe('O4: amounts', () => {
+  it('uses the shared Earnings header and overview in the node workspace', async () => {
+    given([{ id: 'a', open: [], earned: 20 }]);
+    const readReport = () => {
+      const report = document.querySelector('.er-earnings-page')!;
+      expect(report.classList.contains('report-overview-page')).toBe(true);
+      expect(report.querySelector('.report-pair')).toBeTruthy();
+      expect(report.querySelector('.page-header [aria-label="' + t('Time range') + '"]')).toBeTruthy();
+      return screen.getByRole('region', { name: t('Earnings summary') }).textContent;
+    };
+    await show(<Earnings report={{ name: 'earnings', nodeId: 'a', range: '24h' }} />);
+    const scopedSummary = readReport();
+    await show(<NodeDetails id="a" section="Earnings" />);
+    expect(readReport()).toBe(scopedSummary);
+    expect(screen.getByRole('heading', { name: t('Earnings'), level: 2 })).toBeTruthy();
+  });
+
   it('a total to withdraw is the same on My Nodes, Earnings and Wallet, whatever state the nodes are in', async () => {
     given([
       { id: 'a', open: [], key: 0.25, revenue: 1 },
@@ -302,7 +320,7 @@ describe('O7: the wallet balance', () => {
   it.each([['never read', {}, '—'], ['read and empty', { balanceReadAt: NOW }, '0.00'], ['read', { balanceReadAt: NOW, balanceDVPN: 12.5, balanceSOL: 2 }, '12.50']] as const)('%s', async (_what, wallet, says) => {
     given([{ id: 'a', open: [] }], wallet);
     await show(topbar);
-    expect(document.body.textContent?.replace(/\u200e/g, ''), 'top bar').toContain(says === '—' ? '—' : `${num(says)} tDVPN`);
+    expect(document.body.textContent?.replace(/\u200e/g, ''), 'top bar').toContain(says === '—' ? t('Refresh balance') : `${num(says)} tDVPN`);
     await show(<Wallet />);
     expect(block(t('Wallet balance'), 'Wallet'), 'Wallet').toContain(`${num(says)} tDVPN`);
     await show(<Overview />);
@@ -338,6 +356,25 @@ describe('O7: the wallet balance', () => {
 // ─── Data ───
 
 describe('O3: data served', () => {
+  it('uses the current scoped Usage layout and figures inside the node workspace', async () => {
+    given([{ id: 'a', open: ['ann'], day: 3.21e9 }, { id: 'b', open: [], day: 4.5e9 }]);
+    const layout = () => document.querySelector('.report-pair');
+    const summary = () => screen.getByRole('region', { name: t('Usage summary') }).textContent;
+    const view: UsageQuery = { range: '24h', measure: 'data', split: 'payment', filter: { nodeId: ['a'] } };
+
+    await show(<Usage report={{ name: 'usage', nodeId: 'a', view }} />);
+    expect(layout()?.classList.contains('report-pair')).toBe(true);
+    const scopedSummary = summary();
+    expect(scopedSummary).toContain(num('3.21'));
+
+    await show(<NodeDetails id="a" section="Usage" />);
+    expect(layout()?.classList.contains('report-pair')).toBe(true);
+    expect(layout()?.closest('.us-page')?.classList.contains('report-overview-page')).toBe(true);
+    expect(screen.getByRole('heading', { name: t('Usage'), level: 2 }).closest('.page-header')).toBeTruthy();
+    expect(summary()).toBe(scopedSummary);
+    expect(screen.getByRole('navigation', { name: t('Node pages') })).toBeTruthy();
+  });
+
   it('one node: the node page and the node list of Usage', async () => {
     given([{ id: 'a', open: ['ann'], day: 3.21e9 }, { id: 'b', open: [], day: 4.5e9 }]);
     const usage = await show(<Usage />);

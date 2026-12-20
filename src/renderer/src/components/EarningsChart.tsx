@@ -42,6 +42,10 @@ export function barLabel(bar: Pick<EarningsBar, 'start' | 'end'>, bucket: Earnin
   return `${dayShort.format(bar.start)} – ${dayShort.format(bar.end - 1)}`;
 }
 
+export function peakPeriodLabel(bucket: EarningsSummary['bucket']): string {
+  return bucket === 'hour' ? t('Peak hour') : bucket === 'day' ? t('Peak day') : t('Peak week');
+}
+
 const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
 
 interface Props {
@@ -75,7 +79,7 @@ export function EarningsChart({ summary, height = 220, note }: Props) {
         }))}
         average={{ id: 'average', label: t('Average per day'), value: days === undefined ? '—' : fmtChartValue(summary.earned / days) }}
         peak={best && {
-          id: 'peak', label: bucket === 'hour' ? t('Best hour') : bucket === 'day' ? t('Best day') : t('Best week'),
+          id: 'peak', label: peakPeriodLabel(bucket),
           value: fmtChartValue(sum(best.values)), detail: barLabel(best, bucket),
         }}
       />

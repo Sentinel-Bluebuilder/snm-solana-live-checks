@@ -30,14 +30,15 @@ export function Progress({ jobId, moniker, origin }: Props) {
     useApp();
   const logRef = useRef<HTMLPreElement | null>(null);
 
-  const rawLines = deployLogs[jobId] ?? [];
+  const signedIn = !!wallet?.address;
+  const rawLines = (signedIn ? deployLogs[jobId] : undefined) ?? [];
   const lines = useMemo(() => rawLines, [rawLines]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [lines.length]);
 
-  const isOurJob = progress?.jobId === jobId;
+  const isOurJob = signedIn && progress?.jobId === jobId;
   const observed = useRef<DeployProgress | null>(null);
   if (isOurJob) observed.current = progress;
   const [loaded, setLoaded] = useState<{ jobId: string; frame: DeployProgress | null }>();
@@ -53,7 +54,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
   }, [lines]);
   const observedFrame = observed.current?.jobId === jobId ? observed.current : undefined;
   const hasObservedFrame = !!observedFrame;
-  const frame = observedFrame ?? (loaded?.jobId === jobId ? loaded.frame : undefined);
+  const frame = signedIn ? observedFrame ?? (loaded?.jobId === jobId ? loaded.frame : undefined) : undefined;
   useEffect(() => {
     if (!wallet?.address || observedFrame || loggedOutcome) return;
     let live = true;
@@ -69,9 +70,9 @@ export function Progress({ jobId, moniker, origin }: Props) {
   }, [jobId, wallet?.address, hasObservedFrame, loggedOutcome, retry]);
   const phase = frame && ['done', 'error', 'cancelled'].includes(frame.phase) ? frame.phase : loggedOutcome ?? frame?.phase;
   const active = !!phase && !['done', 'error', 'cancelled'].includes(phase);
-  const loading = !phase && loaded?.jobId !== jobId;
+  const loading = signedIn && !phase && loaded?.jobId !== jobId;
   const percent = phase === 'done' ? 100 : frame ? Math.min(99, frame.percent) : undefined;
-  const message = phase === 'error'
+  const message = !signedIn ? t('No wallet yet') : phase === 'error'
     ? t('See deployment log')
     : frame?.phase === phase && frame
       ? frame.message
@@ -90,18 +91,6 @@ export function Progress({ jobId, moniker, origin }: Props) {
   const currentIdx = phase === 'done' ? DEPLOY_PHASE_ORDER.length - 1 : maxIdxRef.current.idx;
   // Only this page's own deploy counts: with a second deploy running, `progress` is the other one's.
   const seedPending = phase === 'done' && !!frame?.mnemonicForBackup && !seedAck[jobId];
-
-  if (!wallet?.address) {
-    return (
-      <div className="flex flex-col gap-3">
-        <PageHeader title={t('Deployment log')} />
-        <div className="empty-state card">
-          <div className="empty-state-title">{t('No wallet yet')}</div>
-          <button className="btn btn-secondary" onClick={() => navigate({ name: 'wallet-setup' })}>{t('Create or restore a wallet')}</button>
-        </div>
-      </div>
-    );
-  }
 
   const { clearDeployLog } = useApp.getState();
 
@@ -168,13 +157,13 @@ export function Progress({ jobId, moniker, origin }: Props) {
   return (
     <div className="flex flex-col gap-3">
       <PageHeader
-        breadcrumb={
+        breadcrumb={signedIn &&
           <>
             {rich('Deploy <0/>', undefined, [<span className="mono-inline">{jobId.slice(0, 13)}</span>])}
           </>
         }
-        title={moniker}
-        right={
+        title={signedIn ? moniker : t('Deployment log')}
+        right={signedIn ? (
           <>
             <span
               className={`chip ${statusTone}`}
@@ -246,7 +235,11 @@ export function Progress({ jobId, moniker, origin }: Props) {
               </button>
             )}
           </>
-        }
+        ) : (
+          <button className="btn btn-primary" onClick={() => navigate({ name: 'wallet-setup' })}>
+            {t('Create or restore a wallet')}
+          </button>
+        )}
       />
 
       {seedPending && (
@@ -295,7 +288,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
         </div>
       )}
 
-      {!onServer && <section className="card"><ConnectLine host={node?.remoteUrl} ports={node && `${node.port}-${node.port + (node.portCount ?? 5) - 1}`} /></section>}
+      {signedIn && !onServer && <section className="card"><ConnectLine host={node?.remoteUrl} ports={node && `${node.port}-${node.port + (node.portCount ?? 5) - 1}`} /></section>}
 
       <div className="grid grid-cols-12 gap-4">
         <div className="card col-span-12 lg:col-span-4 flex flex-col">
@@ -320,10 +313,11 @@ export function Progress({ jobId, moniker, origin }: Props) {
             <ol className="flex flex-col gap-2">
               {DEPLOY_PHASE_ORDER.slice(0, -1).map((p, idx) => {
                 // This computer is not reached over SSH; the step was ticked although it never ran.
-                if (p === 'connecting' && origin === 'local') return null;
-                if (p === 'docker-check' && origin === 'ssh') return null;
+                if (signedIn && p === 'connecting' && origin === 'local') return null;
+                if (signedIn && p === 'docker-check' && origin === 'ssh') return null;
                 const state =
-                  phase === 'error' && idx === currentIdx
+                  !signedIn ? 'pending'
+                    : phase === 'error' && idx === currentIdx
                     ? 'error'
                     : idx < currentIdx || phase === 'done'
                       ? 'done'
@@ -379,7 +373,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
                 padding: '14px 16px',
               }}
             >
-              {lines.length ? lines.join('\n') : t('[waiting for output…]')}
+              {!signedIn ? '—' : lines.length ? lines.join('\n') : t('[waiting for output…]')}
             </pre>
           </div>
         </div>

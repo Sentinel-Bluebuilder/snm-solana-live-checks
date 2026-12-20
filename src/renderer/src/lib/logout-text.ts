@@ -12,5 +12,5 @@ export function logoutText(wallet: WalletState | null, nodes: DeployedNode[]): s
   const fromPhrase = nodes.filter((n) => n.keySource && n.keySource.wallet === wallet?.address).length;
   if (fromPhrase === 1) parts.push(t('1 node was made from this phrase. On another computer, this phrase brings it back.'));
   if (fromPhrase > 1) parts.push(t('{fromPhrase} nodes were made from this phrase. On another computer, this phrase brings them back.', { fromPhrase }));
-  return parts.join(' ');
+  return parts.join('\n\n');
 }

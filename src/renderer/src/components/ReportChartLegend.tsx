@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import './report-chart-legend.css';
 
-interface LegendEntry {
+export interface LegendEntry {
   id: string;
   label: string;
   shortLabel?: string;
@@ -11,41 +11,44 @@ interface LegendEntry {
   detail?: string;
 }
 
-export function ReportChartLegend({ entries, average, peak, fullLabels = false }: {
+/**
+ * Chart series and statistics share the label, value and detail rows.
+ * Series labels scroll within their own tracks.
+ */
+export function ReportChartLegend({ entries, average, peak }: {
   entries: LegendEntry[];
   average?: LegendEntry;
   peak?: LegendEntry;
-  fullLabels?: boolean;
 }) {
-  function item({ id, label, shortLabel, value, color, unit, detail }: LegendEntry) {
+  function item({ id, label, shortLabel, value, color, unit, detail }: LegendEntry, series = false) {
     return (
       <div key={id} data-swatch={color ? true : undefined}
         style={color ? { '--legend-color': color } as CSSProperties : undefined}>
         <dt title={label} aria-label={shortLabel ? label : undefined}>
           {color && <i aria-hidden="true" />}
-          <span className="row-text" dir="auto">{shortLabel ?? label}</span>
+          <span className={series ? 'node-name-label' : undefined} dir="auto">{shortLabel ?? label}</span>
         </dt>
         <dd>
           <span className="report-legend-value">
             <bdi dir="ltr">{value}</bdi>
             {unit && <> <small>{unit}</small></>}
           </span>
-          {detail && <> <small className="report-legend-detail row-text" title={detail}>{detail}</small></>}
+          {detail && <> <small className="report-legend-detail" title={detail}>{detail}</small></>}
         </dd>
       </div>
     );
   }
   return (
     <div className="report-chart-legend">
-      <dl className="er-chart-summary report-legend-series" data-full-labels={fullLabels || undefined}>
-        {entries.map(entry => item(entry))}
-      </dl>
-      {average ? (
-        <dl className="er-chart-summary report-legend-statistics">
-          {item(average)}
-          {peak && item(peak)}
-        </dl>
-      ) : peak && <dl className="er-chart-summary report-legend-peak">{item(peak)}</dl>}
+      <div className="report-legend-rows">
+        <dl className="er-chart-summary report-legend-series">{entries.map(entry => item(entry, true))}</dl>
+        {(average || peak) && (
+          <dl className="er-chart-summary report-legend-statistics">
+            {average && item(average)}
+            {peak && item(peak)}
+          </dl>
+        )}
+      </div>
     </div>
   );
 }

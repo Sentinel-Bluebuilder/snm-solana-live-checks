@@ -172,7 +172,7 @@ describe('a removal whose server is gone', () => {
   });
 
   it('says the bond is already home instead of "not unbonding"', () => {
-    expect(withdrawBondBlocker('sweep', true)).toMatch(/already back in your wallet.*Server is gone/);
+    expect(withdrawBondBlocker('sweep', true)).toMatch(/back in your wallet.*Skip server cleanup/);
     expect(withdrawBondBlocker('sweep', false)).toMatch(/already back in your wallet/);
     expect(withdrawBondBlocker('unbonding', false)).toBeNull();
     // The poller may have moved on to withdraw-bond and failed there; the manual retry must still run.

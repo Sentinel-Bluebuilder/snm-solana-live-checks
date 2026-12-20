@@ -18,6 +18,8 @@ export interface HomeData {
   connected: Connected | undefined;
   /** Null until every node answered once (or 15 s), with no earlier complete count kept. */
   online: number | null;
+  /** The node list has been read (or holds nodes): before it, sums over nodes are unknown, not 0. */
+  listIn: boolean;
   total: number;
   /** tDVPN held by the node keys. */
   earnings: number;

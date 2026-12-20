@@ -1,0 +1,130 @@
+// ─── Test campaign: money check from on-chain history ───
+// For each wallet, reads every transaction since --since from the chain (not from our logs) and checks:
+//  1. completeness: start balance + sum of per-transaction changes = balance now (no transaction missed);
+//  2. every change is explained: a fee, a transfer with a known campaign wallet, or a dvpn program call
+//     (bonds, rent, sessions, earnings). A transfer with any other address is UNEXPLAINED.
+// Exits 1 when anything is unexplained or incomplete: a money bug, stop-ship.
+//
+// node scripts/campaign/money-check.mjs --since 2026-12-21T00:00:00Z --known addr,addr <wallet> [<wallet> ...]
+// node scripts/campaign/money-check.mjs --since ... --campaign <key> --rc rc1 --lanes 0-11 [--known ...]
+
+import { PublicKey } from '@solana/web3.js';
+import {
+  FUNDER, MINT, PROGRAM, balances, baseToDvpn, deriveLane, devnetConnection, fail, lamportsToSol, loadKey,
+  parseArgs, sleep,
+} from './lib.mjs';
+
+const SYSTEM = '11111111111111111111111111111111';
+
+async function history(conn, addr, sinceSec) {
+  const out = [];
+  let before;
+  for (;;) {
+    const page = await conn.getSignaturesForAddress(addr, { limit: 1000, before }, 'confirmed');
+    if (!page.length) break;
+    for (const s of page) {
+      if (s.blockTime && s.blockTime < sinceSec) return out;
+      out.push(s);
+    }
+    before = page[page.length - 1].signature;
+  }
+  return out;
+}
+
+/** The wallet's tDVPN in a transaction's token balance list; null when the transaction did not touch it. */
+function tokenOf(list, owner) {
+  let v = null;
+  for (const t of list || []) {
+    if (t.owner === owner && t.mint === MINT.toBase58()) v = (v ?? 0n) + BigInt(t.uiTokenAmount.amount);
+  }
+  return v;
+}
+
+export function classify({ keys, wallet, solDelta, dvpnDelta, fee, feePayer, known }) {
+  if (keys.includes(PROGRAM.toBase58())) return 'program';
+  const others = keys.filter((k) => k !== wallet && k !== SYSTEM && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute'));
+  if (others.some((k) => known.has(k))) return 'known';
+  const feeOnly = feePayer === wallet ? -fee : 0;
+  if (dvpnDelta === 0n && solDelta === feeOnly) return 'fee';
+  return 'UNEXPLAINED';
+}
+
+export async function checkWallet(conn, addr, sinceSec, known) {
+  const wallet = addr.toBase58();
+  const sigs = await history(conn, addr, sinceSec);
+  const now = await balances(conn, addr);
+  const rows = [];
+  let startSol = null;
+  let startDvpn = null;
+  for (const s of sigs.slice().reverse()) {
+    if (s.err) continue;
+    const tx = await conn.getParsedTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+    await sleep(120);
+    if (!tx?.meta) throw new Error(`transaction ${s.signature} not readable`);
+    const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey.toBase58());
+    const i = keys.indexOf(wallet);
+    const solDelta = i >= 0 ? tx.meta.postBalances[i] - tx.meta.preBalances[i] : 0;
+    const preRaw = tokenOf(tx.meta.preTokenBalances, wallet);
+    const postRaw = tokenOf(tx.meta.postTokenBalances, wallet);
+    const touched = preRaw !== null || postRaw !== null;
+    // An account created in this transaction has no "pre" entry (0); one closed has no "post" entry (0).
+    const preTok = touched ? (preRaw ?? 0n) : 0n;
+    const postTok = touched ? (postRaw ?? 0n) : 0n;
+    if (startSol === null) startSol = i >= 0 ? tx.meta.preBalances[i] : 0;
+    if (startDvpn === null && touched) startDvpn = preTok;
+    const kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
+    rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0 });
+  }
+  if (startSol === null) startSol = now.lamports;
+  if (startDvpn === null) startDvpn = now.base; // tDVPN never moved in the window
+  const sumSol = rows.reduce((t, r) => t + r.solDelta, 0);
+  const sumDvpn = rows.reduce((t, r) => t + r.dvpnDelta, 0n);
+  const sum = (kind, field) => rows.filter((r) => r.kind === kind).reduce((t, r) => t + r[field], field === 'dvpnDelta' ? 0n : 0);
+  const report = {
+    wallet,
+    txs: rows.length,
+    start: { sol: lamportsToSol(startSol), tdvpn: baseToDvpn(startDvpn) },
+    end: { sol: lamportsToSol(now.lamports), tdvpn: baseToDvpn(now.base) },
+    fees: lamportsToSol(rows.reduce((t, r) => t + r.fee, 0)),
+    program: { sol: lamportsToSol(sum('program', 'solDelta')), tdvpn: baseToDvpn(sum('program', 'dvpnDelta')) },
+    known: { sol: lamportsToSol(sum('known', 'solDelta')), tdvpn: baseToDvpn(sum('known', 'dvpnDelta')) },
+    unexplained: rows.filter((r) => r.kind === 'UNEXPLAINED').map((r) => r.sig),
+    complete: startSol + sumSol === now.lamports && startDvpn + sumDvpn === now.base,
+  };
+  return report;
+}
+
+async function main() {
+  const a = parseArgs(process.argv.slice(2));
+  if (!a.since) throw new Error('usage: money-check.mjs --since <ISO time> [--known a,b] (<wallet> ... | --campaign <key> --rc rcN --lanes A-B)');
+  const sinceSec = Math.floor(new Date(a.since).getTime() / 1000);
+  if (!Number.isFinite(sinceSec)) throw new Error(`bad --since: ${a.since}`);
+  const conn = await devnetConnection();
+  const wallets = a._.map((w) => new PublicKey(w));
+  const known = new Set([FUNDER, ...String(a.known || '').split(',').filter(Boolean)]);
+  if (a.campaign) {
+    const campaign = loadKey(a.campaign);
+    known.add(campaign.publicKey.toBase58());
+    wallets.push(campaign.publicKey);
+    const [lo, hi] = String(a.lanes ?? '0-11').split('-').map(Number);
+    for (let n = lo; n <= (hi ?? lo); n++) {
+      const lane = deriveLane(campaign, a.rc, n).publicKey;
+      known.add(lane.toBase58());
+      wallets.push(lane);
+    }
+  }
+  for (const w of wallets) known.add(w.toBase58());
+  let bad = 0;
+  for (const w of wallets) {
+    const r = await checkWallet(conn, w, sinceSec, known);
+    const ok = r.complete && !r.unexplained.length;
+    if (!ok) bad += 1;
+    console.log(`MONEY ${ok ? 'OK ' : 'BAD'} ${JSON.stringify(r)}`);
+  }
+  console.log(`[money-check] ${wallets.length} wallet(s), ${bad} with a problem`);
+  if (bad) process.exit(1);
+}
+
+if (process.argv[1]?.endsWith('money-check.mjs')) {
+  main().catch((err) => fail('money-check', err));
+}

@@ -3,8 +3,9 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import type { EarningsBar } from '../../../shared/types';
 import type { UsageSummary } from '../../../shared/usage';
 import { fmtChartTick } from '../lib/format';
+import { averageDays } from '../lib/on-record';
 import { inUnit, seriesColor, seriesName, unitFor, withUnit } from '../lib/usage-view';
-import { barLabel } from './EarningsChart';
+import { barLabel, peakPeriodLabel } from './EarningsChart';
 import { ReportChartLegend } from './ReportChartLegend';
 import { dateFormat, t } from '../i18n';
 
@@ -30,6 +31,7 @@ export function UsageChart({ summary, nodeName, height = 220, note }: Props) {
   const totals = useMemo(() => keys.map((_, i) => sum(bars.map((b) => b.values[i]))), [bars, keys]);
   const total = sum(totals);
   const best = useMemo(() => bars.reduce<EarningsBar | undefined>((top, b) => (sum(b.values) > (top ? sum(top.values) : 0) ? b : top), undefined), [bars]);
+  const days = averageDays(summary);
   const unit = unitFor(measure, total);
   const plot = unitFor(measure, best ? sum(best.values) : 0);
   const data = useMemo(() => bars.map((b) => ({ ...b, ...Object.fromEntries(keys.map((_, i) => [`v${i}`, b.values[i] / plot.size])) })), [bars, keys, plot.size]);
@@ -50,12 +52,12 @@ export function UsageChart({ summary, nodeName, height = 220, note }: Props) {
   return (
     <div className="er-chart">
       <ReportChartLegend
-        fullLabels={split === 'direction' || split === 'payment'}
         entries={keys.map((key, i) => ({
           id: key, label: name(key), color: color(i), value: inUnit(totals[i], unit), unit: unit.name,
         }))}
+        average={{ id: 'average', label: t('Average per day'), value: days === undefined ? '—' : inUnit(total / days, unit), unit: days === undefined ? undefined : unit.name }}
         peak={best && {
-          id: 'peak', label: bucket === 'hour' ? t('Best hour') : bucket === 'day' ? t('Best day') : t('Best week'),
+          id: 'peak', label: peakPeriodLabel(bucket),
           value: inUnit(sum(best.values), unit), unit: unit.name, detail: barLabel(best, bucket),
         }}
       />
@@ -78,7 +80,7 @@ export function UsageChart({ summary, nodeName, height = 220, note }: Props) {
                 <div className="node-history-tooltip">
                   <strong>{withUnit(sum(bar.values), plot)}</strong>
                   <span>{barLabel(bar, bucket)}</span>
-                  {keys.length > 1 && keys.map((k, i) => (bar.values[i] > 0 ? <span key={k}>{name(k)}: {inUnit(bar.values[i], plot)}</span> : null))}
+                  {keys.length > 1 && keys.map((k, i) => (bar.values[i] > 0 ? <span key={k}>{name(k)}: {withUnit(bar.values[i], plot)}</span> : null))}
                 </div>
               );
             }} />

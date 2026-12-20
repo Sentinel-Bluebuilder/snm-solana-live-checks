@@ -20,6 +20,8 @@
 .settings-nav button:hover, .settings-nav button[aria-pressed="true"] { color: var(--text); }
 .settings-nav button[aria-pressed="true"] { border-color: currentColor; font-weight: 500; }
 .settings-panel:not([hidden]) { display: grid; gap: 14px; }
+#settings-runtime:not([hidden]), #settings-servers:not([hidden]) { display: flex; flex: 1; flex-direction: column; }
+.settings-inventory-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .settings-panel .card-header, .settings-panel .sy-set,
 .settings-panel .sy-set-block, .settings-panel .card-body { padding-inline: 20px; }
 .settings-panel .sy-head-main .material-symbols-outlined { color: var(--text-dim); }
@@ -146,6 +148,8 @@
 .settings-chain-footer .btn { min-inline-size: 96px; min-block-size: 32px; }
 
 .saved-logins-card { --table-pager-padding: 10px 20px; }
+.saved-logins-card > .data-viewport[data-empty] { justify-content: center; }
+.saved-logins-card > .data-viewport[data-full-page] > .saved-logins-list { min-block-size: 100%; }
 .card-header.saved-logins-header {
   flex-direction: column;
   justify-content: flex-start;
@@ -153,7 +157,7 @@
   gap: 4px;
   padding-block: 12px;
 }
-.saved-logins-header .card-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.saved-logins-header .card-title { font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
 .saved-logins-header > p { margin: 0; padding-inline-start: 24px; }
 .saved-logins-list {
   display: grid;
@@ -230,7 +234,7 @@
 .rpc-activity-totals > div + div { border-inline-start: 1px solid var(--border); }
 .rpc-activity-totals dt, .rpc-activity-cache dt, .rpc-activity-methods thead { color: var(--text-dim); font-size: 12px; }
 .rpc-activity dd, .rpc-activity-methods td { font-variant-numeric: tabular-nums; }
-.rpc-activity-totals dd { margin: 3px 0 0; font-size: 22px; line-height: 1.25; font-weight: 550; }
+.rpc-activity-totals dd { margin: 3px 0 0; font-size: 22px; line-height: 1.25; font-weight: 500; }
 .rpc-activity-methods { max-block-size: 255px; overflow: auto; border-block-start: 1px solid var(--border); }
 .rpc-activity-methods table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; text-align: center; }
 .rpc-activity-methods th, .rpc-activity-methods td { padding: 8px; overflow-wrap: anywhere; }
@@ -256,7 +260,7 @@
 }
 .rpc-activity-cache dt { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
 .rpc-activity-cache dt > .material-symbols-outlined { flex: none; }
-.rpc-activity-cache dd { margin: 0; font-size: 14px; font-weight: 550; }
+.rpc-activity-cache dd { margin: 0; font-size: 14px; font-weight: 500; }
 @container rpc-activity (max-width: 550px) {
   .rpc-activity-methods :is(td, th) { padding-inline: 5px; }
   .rpc-activity-methods th:first-child { padding-inline-start: 12px; }
@@ -272,6 +276,10 @@
 .settings-footnote { padding: 12px 20px; margin: 0; }
 .settings-footnote b { color: var(--text); font-weight: 500; }
 .settings-inventory { max-block-size: 245px; overflow: auto; }
+@media (max-height: 760px) {
+  .settings-page { gap: 8px; }
+  .settings-page .card-header { padding-block: 6px; min-block-size: 0; }
+}
 .settings-inventory table { width: 100%; table-layout: fixed; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .settings-inventory :is(td, th) { padding: 9px 20px; text-align: end; border-block-end: 1px solid var(--border); }
 .settings-inventory th { font-weight: 500; }

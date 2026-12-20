@@ -1,3 +1,4 @@
+import { DataViewport } from '../components/DataViewport';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { keepAnswer, keptAnswer, useKeptState } from '../lib/kept-answers';
 import { PageHeader } from '../components/PageHeader';
@@ -5,6 +6,7 @@ import { ClaimButton } from '../components/ClaimButton';
 import { MIcon } from '../components/MIcon';
 import { CountryFlag } from '../components/CountryFlag';
 import { InfoTip } from '../components/InfoTip';
+import { TablePager, usePager } from '../components/TablePager';
 import { useApp } from '../store/app';
 import { canWithdraw, claimFrom, claimableNodes, unreadRevenueText, withdrawable as withdrawableOf, withdrawableText } from '../lib/claim';
 import { removalLabel, removalStep } from '../lib/removal';
@@ -15,7 +17,8 @@ import { usageBytes, type UsageSummary } from '../../../shared/usage';
 import { Figure, Segmented } from './earnings-tabs/parts';
 import { ReconnectServersModal } from '../components/ReconnectServersModal';
 import { RecoverNodesHelp } from '../components/RecoverNodesHelp';
-import { reconnectNodesByEndpoint, walletRecoveryTargets, type ReconnectNode, type WalletRecoveryTarget } from '../lib/wallet-recovery';
+import { useOffServers } from '../lib/off-servers';
+import { displayEndpoint, endpointKey, reconnectNodesByEndpoint, walletRecoveryTargets, type ReconnectNode, type WalletRecoveryTarget } from '../lib/wallet-recovery';
 import { nodeHealth, serverAttention, type NodeHealth, type NodeHealthTone } from '../../../shared/node-health';
 import type { DeployedNode, DiscoveredNodeView, NodeLiveStatus, RecoveryServerView, RemovalStage, VpnServiceType, NodeDeployTarget } from '../../../shared/types';
 import { EARNINGS_RANGES, type EarningsRange } from '../../../shared/types';
@@ -68,17 +71,7 @@ function ProtocolCell({ node }: { node: DeployedNode }) {
 const BULK_CONCURRENCY = 8;
 
 // ─── Pagination ───
-const PAGE_SIZES = [10, 25, 50, 100] as const;
 const PAGE_SIZE_KEY = 'nodes.pageSize';
-function savedPageSize(): number {
-  try {
-    const v = Number(window.localStorage.getItem(PAGE_SIZE_KEY));
-    return (PAGE_SIZES as readonly number[]).includes(v) ? v : PAGE_SIZES[0];
-  } catch (err) {
-    console.warn('nodes: saved page size unavailable', err);
-    return PAGE_SIZES[0];
-  }
-}
 
 async function runWithLimit<T>(
   items: T[],
@@ -116,11 +109,13 @@ function savedFleetRange(): EarningsRange {
 }
 
 function FleetSummary({ range, refresh }: { range: EarningsRange; refresh: number }) {
-  const { nodes, liveStatuses } = useApp();
+  const { nodes, liveStatuses, wallet } = useApp();
+  const available = !!wallet?.address && nodes.length > 0;
   // The last figures of this range show at once after a reload; they said "—" for ~3 s (screen audit 2026-12-16).
   const [usage, setUsage] = useKeptState<UsageSummary | undefined>(`nodes:usage:${range}`, undefined);
   const [earned, setEarned] = useKeptState<number | undefined>(`nodes:earned:${range}`, undefined);
   useEffect(() => {
+    if (!available) return;
     let active = true;
     let timer: number;
     async function read() {
@@ -135,19 +130,19 @@ function FleetSummary({ range, refresh }: { range: EarningsRange; refresh: numbe
     }
     void read();
     return () => { active = false; window.clearTimeout(timer); };
-  }, [range, refresh]);
+  }, [available, range, refresh, setUsage, setEarned]);
 
-  const bytes = usage ? usageBytes(usage) + usage.mixed : undefined;
+  const bytes = available && usage ? usageBytes(usage) + usage.mixed : undefined;
   const unit = unitFor('data', bytes ?? 0);
   const eligible = nodes.filter(canWithdraw);
   const remembered = eligible.some(node => liveStatuses[node.id]?.revenueReadAt);
   return (
     <section className="er-strip report-summary nd-fleet-summary" aria-label={t('My Nodes')}>
-      <Figure label={t('Users')} unit={null} value={usage ? usersText(usage.people.users, usage.people.unnamed) : '—'} hint={t(fleetRangeLabels[range])} />
+      <Figure label={t('Users')} unit={null} value={available && usage ? usersText(usage.people.users, usage.people.unnamed) : '—'} hint={t(fleetRangeLabels[range])} />
       <Figure label={t('Data served')} unit={unit.name} value={bytes === undefined ? '—' : inUnit(bytes, unit)} hint={t(fleetRangeLabels[range])} />
-      <Figure label={t('Earned')} value={earned === undefined ? '—' : fmtDVPNExact(earned)} hint={t(fleetRangeLabels[range])} />
-      <Figure label={t('Ready to withdraw')} value={withdrawableText(eligible, liveStatuses) + (remembered ? ' *' : '')}
-        hint={remembered ? t('Solana could not be read, last known value') : unreadRevenueText(eligible, liveStatuses) ?? t('Current balance')} />
+      <Figure label={t('Earned')} value={!available || earned === undefined ? '—' : fmtDVPNExact(earned)} hint={t(fleetRangeLabels[range])} />
+      <Figure label={t('Ready to withdraw')} value={available ? withdrawableText(eligible, liveStatuses) + (remembered ? ' *' : '') : '—'}
+        hint={available && remembered ? t('Solana could not be read, last known value') : unreadRevenueText(eligible, liveStatuses) ?? t('Current balance')} />
     </section>
   );
 }
@@ -155,6 +150,8 @@ function FleetSummary({ range, refresh }: { range: EarningsRange; refresh: numbe
 export function Nodes() {
   const {
     nodes,
+    nodesRead,
+    nodesReadFailed,
     navigate,
     refreshStatus,
     liveStatuses,
@@ -166,6 +163,7 @@ export function Nodes() {
     wallet,
     walletEpoch,
   } = useApp();
+  const hasWallet = !!wallet?.address;
   const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [summaryRange, setSummaryRange] = useState(savedFleetRange);
@@ -182,33 +180,41 @@ export function Nodes() {
   const [bulkRunning, setBulkRunning] = useState<'start' | 'stop' | 'claim' | null>(null);
 
   // ─── NM032: nodes found from the wallet + servers waiting for a login ───
-  // The last scan shows at once after a reload: the "Restore access" banner appeared ~3 s late and pushed the
-  // page down (screen audit 2026-12-16). The scan runs again underneath as before.
-  const [recovery, setRecovery] = useState<{ epoch: number; discovered: DiscoveredNodeView[]; servers: RecoveryServerView[] }>(() => ({
-    epoch: walletEpoch, discovered: [], servers: [],
-    ...keptAnswer<{ discovered: DiscoveredNodeView[]; servers: RecoveryServerView[] }>('nodes:recovery'),
-  }));
+  // Show the last scan while the current wallet's recovery data refreshes.
+  // `read` is false until a scan answered (or failed): the totals count the found nodes, and said 120 and then 171
+  // while the scan was still running (god mode, 2026-12-19).
+  const [recovery, setRecovery] = useState<{ epoch: number; read: boolean; discovered: DiscoveredNodeView[]; servers: RecoveryServerView[] }>(() => {
+    const kept = keptAnswer<{ discovered: DiscoveredNodeView[]; servers: RecoveryServerView[] }>('nodes:recovery');
+    return { epoch: walletEpoch, discovered: [], servers: [], ...kept, read: kept !== undefined };
+  });
+  const [recoveryFailed, setRecoveryFailed] = useState(false);
   useEffect(() => {
-    if (recovery.epoch === walletEpoch) keepAnswer('nodes:recovery', { discovered: recovery.discovered, servers: recovery.servers });
-  }, [recovery, walletEpoch]);
-  const discovered = recovery.epoch === walletEpoch ? recovery.discovered : [];
-  const servers = recovery.epoch === walletEpoch ? recovery.servers : [];
+    if (hasWallet && recovery.read && recovery.epoch === walletEpoch) keepAnswer('nodes:recovery', { discovered: recovery.discovered, servers: recovery.servers });
+  }, [hasWallet, recovery, walletEpoch]);
+  const discovered = hasWallet && recovery.epoch === walletEpoch ? recovery.discovered : [];
+  const servers = hasWallet && recovery.epoch === walletEpoch ? recovery.servers : [];
+  const recoveryTargets = useMemo(() => walletRecoveryTargets(discovered, servers), [discovered, servers]);
+  const foundKnown = !hasWallet || (recovery.read && recovery.epoch === walletEpoch);
   const [reconnectOpen, setReconnectOpen] = useState(false);
   const [reconnectHost, setReconnectHost] = useState<string | undefined>(undefined);
   const [scanning, setScanning] = useState(false);
   const loadRecovery = async () => {
-    const epoch = useApp.getState().walletEpoch;
+    const app = useApp.getState();
+    if (!app.wallet?.address || app.walletEpoch !== walletEpoch) return;
+    const epoch = app.walletEpoch;
     try {
       const [discovered, servers] = await Promise.all([window.api.nodes.discovered(), window.api.nodes.recoveryServers()]);
       if (useApp.getState().walletEpoch !== epoch) return;
-      setRecovery({ epoch, discovered, servers });
+      setRecovery({ epoch, read: true, discovered, servers });
+      setRecoveryFailed(false);
     } catch (err) {
       console.warn('recovery state unavailable', err);
+      if (useApp.getState().walletEpoch === epoch) setRecoveryFailed(true);
     }
   };
   useEffect(() => {
     void loadRecovery();
-  }, [nodes, walletEpoch]);
+  }, [nodes, hasWallet, walletEpoch]);
   // Only nodes already checked count: a server that does not answer must not be offered a login.
   const attention = useMemo(() => serverAttention(nodes, liveStatuses), [nodes, liveStatuses]);
   const downEndpoints = useMemo(
@@ -217,27 +223,51 @@ export function Nodes() {
   );
   const waitingServers = servers.filter(s => s.discovered + s.listedWaiting > 0 && !downEndpoints.includes(s.host.toLowerCase() + ':' + s.port));
   const hasSampleServers = window.api.simulation?.active === true && servers.some(server => server.simulationExample && !server.connected);
+  const loginEndpoints = attention.login.endpoints;
+  const offServers = useOffServers(attention.down.hosts, nodes, liveStatuses);
+  const showBatchConnect = (waitingServers.length > 1 || hasSampleServers) && attention.login.nodes === 0 && discovered.length === 0;
+  const actionCount = [loginEndpoints.length > 0, Boolean(wallet && discovered.length), offServers.hosts.length > 0, showBatchConnect].filter(Boolean).length;
+  const actionsDialog = useRef<HTMLDialogElement>(null);
+  const actionsTrigger = useRef<HTMLButtonElement>(null);
   const [reconnectPort, setReconnectPort] = useState(22);
   const [reconnectSession, setReconnectSession] = useState<{
     epoch: number;
     recoveryTargets?: WalletRecoveryTarget[];
+    loginServers?: RecoveryServerView[];
     nodesByEndpoint?: ReadonlyMap<string, ReconnectNode[]>;
   }>();
-  const openReconnect = (host?: string, port = 22, targets?: WalletRecoveryTarget[]) => {
+  const openReconnect = (host?: string, port = 22, targets?: WalletRecoveryTarget[], loginServers?: RecoveryServerView[]) => {
+    if (actionsDialog.current?.open) {
+      actionsDialog.current.close();
+      actionsTrigger.current?.focus();
+    }
     setReconnectPort(port);
     setReconnectHost(host);
     setReconnectSession({
       epoch: walletEpoch,
       recoveryTargets: targets,
-      nodesByEndpoint: targets || host !== undefined ? undefined : reconnectNodesByEndpoint(nodes, walletRecoveryTargets(discovered, servers)),
+      loginServers,
+      nodesByEndpoint: targets || host !== undefined ? undefined : reconnectNodesByEndpoint(nodes, loginServers ? [] : recoveryTargets),
     });
     setReconnectOpen(true);
   };
+  const openServerLogin = () => {
+    const loginServers = loginEndpoints.map(({ host, port, nodes: listedWaiting }) => ({
+      ...servers.find(server => endpointKey(server) === endpointKey({ host, port })),
+      host, port, listedWaiting, discovered: 0, connected: false,
+    }));
+    const single = loginServers.length === 1 ? loginServers[0] : undefined;
+    openReconnect(single?.host, single?.port, undefined, loginServers);
+  };
   const findMyNodes = async () => {
+    if (!hasWallet) return;
+    const currentWallet = () => useApp.getState().walletEpoch === walletEpoch;
     setScanning(true);
     try {
       const r = await window.api.nodes.discover();
+      if (!currentWallet()) return;
       await loadRecovery();
+      if (!currentWallet()) return;
       if (r.incomplete) {
         pushToast({ tone: 'warn', title: t('The search did not finish'), body: t('Solana could not be read completely, so nodes may be missing. Try again in a moment.') });
       }
@@ -252,7 +282,7 @@ export function Nodes() {
         body: (r.alreadyManaged ? t('Checked {scannedTxs} wallet transactions, {alreadyManaged} already listed{value}.', { scannedTxs: r.scannedTxs, alreadyManaged: r.alreadyManaged, value: r.fundedOnly ? (r.fundedOnly === 1 ? t(', {fundedOnly} cancelled deploy skipped', { fundedOnly: r.fundedOnly }) : t(', {fundedOnly} cancelled deploys skipped', { fundedOnly: r.fundedOnly })) : '' }) : t('Checked {scannedTxs} wallet transactions{value}.', { scannedTxs: r.scannedTxs, value: r.fundedOnly ? (r.fundedOnly === 1 ? t(', {fundedOnly} cancelled deploy skipped', { fundedOnly: r.fundedOnly }) : t(', {fundedOnly} cancelled deploys skipped', { fundedOnly: r.fundedOnly })) : '' })),
       });
     } catch (err) {
-      pushToast({ tone: 'error', title: t('Could not search for your nodes'), body: (err as Error).message });
+      if (currentWallet()) pushToast({ tone: 'error', title: t('Could not search for your nodes'), body: (err as Error).message });
     } finally {
       setScanning(false);
     }
@@ -381,27 +411,6 @@ export function Nodes() {
     setBulkRunning(null);
   };
 
-  const removeDownNodes = async () => {
-    const targets = attention.down.nodes;
-    if (targets.length === 0) return;
-    const many = targets.length > 1;
-    const ok = await confirm({
-      title: (many ? t('Remove {targets} nodes?', { targets: targets.length }) : t('Remove {targets} node?', { targets: targets.length })),
-      body: (many ? t('{targets}. They are closed on chain and cannot be started again. The 1 tDVPN bond of each node and any earnings return to your wallet after about 1 hour.', { targets: targets.map((n) => n.moniker).join(', ') }) : t('{targets}. It is closed on chain and cannot be started again. The 1 tDVPN bond and any earnings return to your wallet after about 1 hour.', { targets: targets.map((n) => n.moniker).join(', ') })),
-      tone: 'danger',
-      confirmLabel: (many ? t('Remove {targets} nodes', { targets: targets.length }) : t('Remove {targets} node', { targets: targets.length })),
-    });
-    if (!ok) return;
-    const results = await runWithLimit(targets, BULK_CONCURRENCY, (n) => window.api.nodes.remove(n.id));
-    const failed = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
-    pushToast({
-      title: failed.length ? t('Removing {targets}, {failed} failed', { targets: targets.length - failed.length, failed: failed.length }) : (many ? t('Removing {targets} nodes', { targets: targets.length }) : t('Removing {targets} node', { targets: targets.length })),
-      body: failed.length ? String(failed[0].reason?.message ?? failed[0].reason) : t('Each row shows its progress.'),
-      tone: failed.length ? 'warn' : 'info',
-    });
-    await refreshNodes();
-  };
-
   const bulkClaim = async () => {
     setBulkRunning('claim');
     try {
@@ -432,60 +441,60 @@ export function Nodes() {
   // and only show under "all" protocols (they used to show under every filter, e.g. Local).
   const shownDiscovered = targetFilter !== 'local' && protocolFilter === 'all' ? discovered : [];
 
-  // Put wallet matches first so their management action is visible in a paginated fleet.
-  const [pageSize, setPageSize] = useState<number>(savedPageSize);
-  const [page, setPage] = useState(0);
+  // Keep managed workspaces at the top. The recovery banner still leads to wallet matches.
   const totalRows = filtered.length + shownDiscovered.length;
-  const pageCount = Math.max(1, Math.ceil(totalRows / pageSize));
-  const safePage = Math.min(page, pageCount - 1);
+  const { page, pageSize, rowStart, rowEnd, setPage, ...pageSettings } = usePager(totalRows, PAGE_SIZE_KEY);
+  const pager = { page, pageSize, rowStart, rowEnd, setPage, ...pageSettings };
+  const includesFound = targetFilter !== 'local' && protocolFilter === 'all';
+  const totalKnown = hasWallet && (nodesRead || nodes.length > 0) && (!includesFound || foundKnown);
+  const readFailed = nodesReadFailed || (includesFound && recoveryFailed);
+  const inventoryStatus = !hasWallet || readFailed ? 'unavailable' : !totalKnown ? 'loading' : undefined;
   const tableScroll = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (tableScroll.current) tableScroll.current.scrollTop = 0;
-  }, [safePage, pageSize, targetFilter, protocolFilter]);
-  const rowStart = safePage * pageSize;
-  const rowEnd = Math.min(totalRows, rowStart + pageSize);
-  const pageDiscovered = shownDiscovered.slice(rowStart, rowEnd);
-  const pageNodes = filtered.slice(
-    Math.max(0, rowStart - shownDiscovered.length),
-    Math.max(0, rowEnd - shownDiscovered.length),
+  }, [page, pageSize, targetFilter, protocolFilter]);
+  const pageNodes = filtered.slice(rowStart, rowEnd);
+  const pageDiscovered = shownDiscovered.slice(
+    Math.max(0, rowStart - filtered.length),
+    Math.max(0, rowEnd - filtered.length),
   );
   useEffect(() => {
     setPage(0);
-  }, [targetFilter, protocolFilter, pageSize]);
-  const changePageSize = (size: number) => {
-    setPageSize(size);
-    try {
-      window.localStorage.setItem(PAGE_SIZE_KEY, String(size));
-    } catch (err) {
-      console.warn('nodes: could not save page size', err);
-    }
-  };
+  }, [targetFilter, protocolFilter, setPage]);
+  const deployEmpty = totalRows === 0 && inventoryStatus === undefined && nodes.length + discovered.length === 0;
+  const showDeployLinks = !hasWallet || deployEmpty;
 
   return (
-    <div className={`flex flex-col gap-3${totalRows >= 10 ? ' nd-inventory-page' : ''}`}>
+    <div className={`data-page gap-3${totalRows >= 10 ? ' nd-inventory-page' : ' data-page-fit'}`}>
       <PageHeader
         title={t('Nodes')}
         subtitle={
           nodes.length === 0 && discovered.length === 0
-            ? t('No nodes deployed yet')
+            ? undefined
             : (discovered.length ? t('{local} local, {ssh} SSH, {nodes} total, {discovered} view only', { local: counts.local, ssh: counts.ssh, nodes: nodes.length, discovered: discovered.length }) : t('{local} local, {ssh} SSH, {nodes} total', { local: counts.local, ssh: counts.ssh, nodes: nodes.length }))
         }
         right={
           <>
-            {wallet && nodes.length > 0 && <div className="nd-summary-period">
+            <div className="nd-summary-period">
               <Segmented label={t('Time range')} value={summaryRange} onChange={chooseSummaryRange}
                 options={EARNINGS_RANGES.map(range => [range, t(fleetRangeLabels[range])] as const)} />
               <select className="field-input" aria-label={t('Time range')} value={summaryRange}
                 onChange={event => chooseSummaryRange(event.target.value as EarningsRange)}>
                 {EARNINGS_RANGES.map(range => <option key={range} value={range}>{t(fleetRangeLabels[range])}</option>)}
               </select>
-            </div>}
-            {(waitingServers.length > 1 || hasSampleServers) && attention.login.nodes === 0 && discovered.length === 0 && <button className="btn btn-secondary" onClick={() => openReconnect()}>{t('Connect multiple servers')}</button>}
+            </div>
+            <button ref={actionsTrigger} type="button" className="btn btn-ghost nd-actions-trigger"
+              data-pending={actionCount > 0 || undefined}
+              aria-haspopup="dialog" aria-label={`${t('Node actions')} (${actionCount})`} title={t('Node actions')}
+              onClick={() => actionsDialog.current?.showModal()}>
+              <MIcon name={actionCount > 0 ? 'warning' : 'notifications'} size={16} filled={actionCount > 0} />
+              <span>{actionCount}</span>
+            </button>
             <span className="nd-recovery-actions">
               <button
                 className="btn btn-secondary"
                 onClick={() => void findMyNodes()}
-                disabled={scanning || bulkRunning !== null}
+                disabled={!hasWallet || scanning || bulkRunning !== null}
                 title={t('Find nodes your wallet funded that are missing from this list.')}
               >
                 <MIcon name={scanning ? 'hourglass_top' : 'restore'} size={14} />
@@ -513,49 +522,61 @@ export function Nodes() {
           </>
         }
       />
-      {wallet && discovered.length > 0 && (
-        <NodesBanner
-          label={t('Nodes to reconnect')}
-          tone="accent"
-          icon="link"
-          title={t('Restore access to {nodes}', { nodes: discovered.length === 1 ? discovered[0].moniker : nodeCount(discovered.length) })}
-          body={t('Found in your wallet history.')}
-          action={<BannerButton primary icon="arrow_forward" label={t('Review recovery')} onClick={() => {
-            const targets = walletRecoveryTargets(discovered, servers);
-            const single = targets.length === 1 && (targets[0].host || discovered.length === 1) ? targets[0] : undefined;
-            openReconnect(single?.host, single?.port, targets);
-          }} />}
-        />
-      )}
-      {wallet && nodes.length > 0 && <FleetSummary key={`${walletEpoch}:${summaryRange}`} range={summaryRange} refresh={summaryRefresh} />}
+      <FleetSummary key={`${walletEpoch}:${summaryRange}`} range={summaryRange} refresh={summaryRefresh} />
 
-      {attention.login.nodes > 0 ? (
-        <NodesBanner
-          label={t('Servers that need a login')}
-          icon="link"
-          tone="accent"
-          title={(attention.login.hosts.length === 1 ? t('Log in to your server to manage {nodes}', { nodes: nodeCount(attention.login.nodes) }) : t('Log in to {hosts} servers to manage {nodes}', { hosts: attention.login.hosts.length, nodes: nodeCount(attention.login.nodes) }))}
-          body={attention.login.hosts.join(', ')}
-          action={<BannerButton primary icon="link" label={waitingServers.length > 1 ? t('Connect multiple servers') : t('Connect server')} onClick={() => {
-            if (waitingServers.length === 1) openReconnect(waitingServers[0].host, waitingServers[0].port);
-            else openReconnect();
-          }} />}
-        />
-      ) : null}
-      {attention.down.nodes.length > 0 ? (
-        <NodesBanner
-          label={t('Servers that are down')}
-          icon="cloud_off"
-          tone="red"
-          title={(attention.down.nodes.length === 1 ? (attention.down.hosts.length === 1 ? t('{nodes} is down because a server does not answer', { nodes: nodeCount(attention.down.nodes.length) }) : t('{nodes} is down because {hosts} servers do not answer', { nodes: nodeCount(attention.down.nodes.length), hosts: attention.down.hosts.length })) : (attention.down.hosts.length === 1 ? t('{nodes} are down because a server does not answer', { nodes: nodeCount(attention.down.nodes.length) }) : t('{nodes} are down because {hosts} servers do not answer', { nodes: nodeCount(attention.down.nodes.length), hosts: attention.down.hosts.length })))}
-          body={(attention.down.hosts.length === 1 ? (attention.down.nodes.length === 1 ? t('{hosts}. Turn the server back on, or remove the node to get its bond back.', { hosts: attention.down.hosts.join(', ') }) : t('{hosts}. Turn the server back on, or remove the nodes to get their bonds back.', { hosts: attention.down.hosts.join(', ') })) : (attention.down.nodes.length === 1 ? t('{hosts}. Turn the servers back on, or remove the node to get its bond back.', { hosts: attention.down.hosts.join(', ') }) : t('{hosts}. Turn the servers back on, or remove the nodes to get their bonds back.', { hosts: attention.down.hosts.join(', ') })))}
-          action={<BannerButton icon="delete" label={t('Remove {nodes}', { nodes: nodeCount(attention.down.nodes.length) })} onClick={() => void removeDownNodes()} />}
-        />
-      ) : null}
+      <dialog key={walletEpoch} ref={actionsDialog} className="nd-actions-dialog" aria-labelledby="nd-actions-title">
+        <header>
+          <h2 id="nd-actions-title">{t('Node actions')}</h2>
+          <button type="button" className="btn btn-ghost" aria-label={t('Close')} onClick={() => actionsDialog.current?.close()}>
+            <MIcon name="close" size={16} />
+          </button>
+        </header>
+        <div className="nd-recovery">
+          {actionCount === 0 && <p className="nd-actions-empty">{t('None')}</p>}
+          {loginEndpoints.length > 0 && (
+            <NodesBanner
+              label={t('Servers that need a login')}
+              icon="link"
+              title={t('SSH login required')}
+              body={`${nodeCount(attention.login.nodes)}: ${loginEndpoints.map(displayEndpoint).join(', ')}`}
+              action={<button type="button" className="btn btn-secondary btn-sm" onClick={openServerLogin}>
+                {loginEndpoints.length === 1 ? t('Connect server') : t('Connect multiple servers')}<MIcon name="arrow_forward" size={14} />
+              </button>}
+            />
+          )}
+          {wallet && discovered.length > 0 && (
+            <NodesBanner
+              label={t('Nodes to reconnect')}
+              className="nd-wallet-recovery"
+              icon="settings_backup_restore"
+              title={t('Node recovery')}
+              body={discovered.length === 1 ? discovered[0].moniker : t('Found in your wallet history.')}
+              facts={[[t('Nodes'), discovered.length], [t('Servers'), recoveryTargets.every(target => target.host) ? recoveryTargets.length : t('Unknown')]]}
+              action={<button type="button" className="btn btn-secondary btn-sm" onClick={() => {
+                const single = recoveryTargets.length === 1 && (recoveryTargets[0].host || discovered.length === 1) ? recoveryTargets[0] : undefined;
+                openReconnect(single?.host, single?.port, recoveryTargets);
+              }}>
+                {t('Review recovery')}<MIcon name="arrow_forward" size={15} />
+              </button>}
+            />
+          )}
+          {offServers.hosts.length > 0 && (
+            <NodesBanner
+              label={t('Servers that are off')}
+              className="nd-server-off"
+              icon="cloud_off"
+              title={offServers.hosts.length === 1 ? t('1 server is off') : t('{count} servers are off', { count: offServers.hosts.length })}
+              body={offServers.hosts.slice(0, 3).join(', ') + (offServers.hosts.length > 3 ? `, +${offServers.hosts.length - 3}` : '')}
+              action={<button type="button" className="btn btn-ghost btn-sm" onClick={offServers.dismiss}>{t('Dismiss')}</button>}
+            />
+          )}
+          {showBatchConnect && <div className="nd-actions-batch"><button type="button" className="btn btn-secondary" onClick={() => openReconnect()}>{t('Connect multiple servers')}</button></div>}
+        </div>
+      </dialog>
 
       <ReconnectServersModal
         open={reconnectOpen && reconnectSession?.epoch === walletEpoch}
-        servers={servers}
+        servers={reconnectSession?.loginServers ?? servers}
         downEndpoints={downEndpoints}
         initialHost={reconnectHost}
         initialPort={reconnectPort}
@@ -569,16 +590,15 @@ export function Nodes() {
         }}
       />
 
-      <div className="card overflow-hidden nd-inventory">
-        {(nodes.length > 0 || discovered.length > 0) && (
-          <div className="nd-filters nd-toolbar">
-            <span className="sr-only" role="status">{t('{totalRows} of {nodes} nodes shown', { totalRows, nodes: nodes.length + discovered.length })}</span>
+      <div className="card overflow-hidden nd-inventory data-panel" aria-busy={inventoryStatus === 'loading' || undefined}>
+        <div className="nd-filters nd-toolbar">
+            {totalKnown && <span className="sr-only" role="status">{t('{totalRows} of {nodes} nodes shown', { totalRows, nodes: nodes.length + discovered.length })}</span>}
             <div className="nd-filter-controls">
               <div className="nd-hosting" role="group" aria-label={t('Filter by hosting')}>
                 {([
-                  ['all', t('All'), nodes.length + discovered.length],
+                  ['all', t('All'), foundKnown ? nodes.length + discovered.length : '—'],
                   ['local', t('Local'), counts.local],
-                  ['remote', 'SSH', counts.ssh + discovered.length],
+                  ['remote', 'SSH', foundKnown ? counts.ssh + discovered.length : '—'],
                 ] as const).map(([target, label, count]) => (
                   <button type="button" key={target} aria-pressed={targetFilter === target}
                     onClick={() => setTargetFilter(target)}>
@@ -639,9 +659,12 @@ export function Nodes() {
                 </button>
               ) : null}
             </div>
-          </div>
-        )}
-        <div className="overflow-auto nd-inventory-scroll" ref={tableScroll}>
+        </div>
+        {readFailed && totalRows > 0 && <p className="er-stale" role="status">
+          {t('The node list could not be read')} <button type="button" className="er-link"
+            onClick={() => { void refreshNodes(); void loadRecovery(); }}>{t('Retry')}</button>
+        </p>}
+        <DataViewport className="overflow-auto nd-inventory-scroll" empty={totalRows === 0} fullPage={pager.fullPage} viewportRef={tableScroll}>
         <table className="tbl nd-inventory-table">
           <thead>
             <tr>
@@ -656,6 +679,119 @@ export function Nodes() {
             </tr>
           </thead>
           <tbody>
+            {totalRows === 0 && <tr className="nd-inventory-empty"><td colSpan={8}>
+              <div className="empty-state" data-deploy-options={showDeployLinks || undefined} data-no-wallet={!hasWallet || undefined} role={readFailed ? 'alert' : 'status'}>
+                {showDeployLinks && <span className="nd-empty-mark"><MIcon name={hasWallet ? 'dns' : 'account_balance_wallet'} size={28} /></span>}
+                <div className="empty-state-title">{!hasWallet ? t('No wallet yet')
+                  : readFailed ? t('The node list could not be read')
+                    : inventoryStatus === 'loading' ? t('Loading…')
+                      : deployEmpty ? t('No nodes deployed yet') : t('No nodes match.')}</div>
+                {readFailed && <button type="button" className="btn btn-secondary"
+                  onClick={() => { void refreshNodes(); void loadRecovery(); }}>{t('Retry')}</button>}
+                {showDeployLinks && (
+                  <>
+                    {deployEmpty && <p className="empty-state-body">{t('Deploy your first node to start earning tDVPN: on this computer, or on your own server.')}</p>}
+                    <div className="nd-empty-deploy-options">
+                      <button className="btn btn-primary" onClick={() => navigate({ name: 'deploy-local' })}>
+                        <MIcon name="desktop_windows" size={18} />{t('Deploy locally')}
+                      </button>
+                      <button className="btn btn-secondary" onClick={() => navigate({ name: 'deploy-ssh' })}>
+                        <MIcon name="cloud" size={18} />{t('Deploy via SSH')}
+                      </button>
+                      <button className="btn btn-ghost" onClick={() => navigate({ name: 'deploy-ssh-batch' })}>
+                        <MIcon name="grid_view" size={18} />{t('Batch deploy')}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </td></tr>}
+            {pageNodes.map((n) => {
+              const s = liveStatuses[n.id];
+              const openNode = () => navigate({ name: 'node-details', id: n.id });
+              const address = n.target === 'local' ? `:${n.port}` : `${n.host}:${n.port}`;
+              const location = n.country ? countryName(n.country.toUpperCase()) : (n.countryName ?? t('Unknown'));
+              return (
+                <tr
+                  key={n.id}
+                  onClick={openNode}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <td style={{ color: 'var(--text)', fontWeight: 500 }}>
+                    <button
+                      type="button"
+                      className="nd-cell-content nd-node-open"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        openNode();
+                      }}
+                    >
+                      <MIcon name="dns" size={16} />
+                      <span className="node-name-label" dir="auto" title={n.moniker}>
+                        {n.moniker}
+                      </span>
+                    </button>
+                    <small className="nd-compact-meta mono-inline row-text" title={address}>{address}</small>
+                  </td>
+                  <td className="nd-location">
+                    {n.target === 'local' ? (
+                      <span className="nd-cell-content text-[11px]" style={{ color: 'var(--text)' }}>
+                        <MIcon name="desktop_windows" size={14} />
+                        <span className="row-text">{t('This device')}</span>
+                      </span>
+                    ) : (
+                      <span className="nd-cell-content text-[11px]" style={{ color: 'var(--text)' }}>
+                        <CountryFlag code={n.country} />
+                        <span className="row-text" title={location}>{location}</span>
+                      </span>
+                    )}
+                    <small className="nd-compact-meta row-text">{n.target === 'local' ? t('Local') : 'SSH'}</small>
+                  </td>
+                  <td>
+                    <span className={`chip ${n.target === 'local' ? 'chip-accent' : 'chip-success'}`}>
+                      <MIcon name={n.target === 'local' ? 'desktop_windows' : 'cloud'} size={12} />
+                      {n.target === 'local' ? t('Local') : 'SSH'}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className="mono-inline text-[11px] block row-text"
+                      style={{ color: 'var(--text-dim)' }}
+                      title={address}
+                    >
+                      {address}
+                    </span>
+                  </td>
+                  <td className="nd-status">
+                    <StatusChip
+                      health={nodeHealth(n, s)}
+                      removalStage={n.removalStage}
+                      unbondsAt={n.unbondsAt}
+                      pendingHostCleanup={n.pendingHostCleanup}
+                    />
+                  </td>
+                  <td>
+                    <ProtocolCell node={n} />
+                  </td>
+                  <td
+                    className="mono-inline"
+                    style={{ color: 'var(--text-muted)' }}
+                    title={
+                      n.pendingHostCleanup
+                        ? t('The bond and node funds are back in your wallet. Only server cleanup is left.')
+                        : s?.revenueReadAt
+                          ? t('{balanceDVPN} on the node key, {value} revenue on chain, read {revenueReadAt}', { balanceDVPN: fmtFigure(n.balanceDVPN), value: s?.revenueDVPN === undefined ? '—' : fmtFigure(s.revenueDVPN), revenueReadAt: relativeTime(s.revenueReadAt) })
+                          : t('{balanceDVPN} on the node key, {value} revenue on chain', { balanceDVPN: fmtFigure(n.balanceDVPN), value: s?.revenueDVPN === undefined ? '—' : fmtFigure(s.revenueDVPN) })
+                    }
+                  >
+                    {withdrawableText([n], liveStatuses)} tDVPN
+                  </td>
+                  <td style={{ color: 'var(--text-muted)' }}>
+                    {relativeTime(n.createdAt)}
+                  </td>
+                </tr>
+              );
+            })}
             {pageDiscovered.map((d) => (
               <tr key={`found-${d.operatorAddress}`}>
                 <td style={{ color: 'var(--text)', fontWeight: 500 }}>
@@ -667,7 +803,7 @@ export function Nodes() {
                   </div>
                   <small className="nd-compact-meta mono-inline row-text" title={d.host}>{d.host ?? t('server not known yet')}</small>
                 </td>
-                <td className="nd-location text-[11px]" style={{ color: 'var(--text-dim)' }}><span className="nd-location-empty">—</span><small className="nd-compact-meta">SSH</small></td>
+                <td className="nd-location text-[11px]" style={{ color: 'var(--text-dim)' }}><span className="nd-location-empty">—</span><small className="nd-compact-meta row-text">SSH</small></td>
                 <td>
                   <span className="chip chip-success">
                     <MIcon name="cloud" size={12} />
@@ -709,229 +845,10 @@ export function Nodes() {
                 <td style={{ color: 'var(--text-muted)' }}>{relativeTime(d.fundedAt)}</td>
               </tr>
             ))}
-            {pageNodes.map((n) => {
-              const s = liveStatuses[n.id];
-              const address = n.target === 'local' ? `:${n.port}` : `${n.host}:${n.port}`;
-              const location = n.country ? countryName(n.country.toUpperCase()) : (n.countryName ?? t('Unknown'));
-              return (
-                <tr
-                  key={n.id}
-                  onClick={() => navigate({ name: 'node-details', id: n.id })}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <td style={{ color: 'var(--text)', fontWeight: 500 }}>
-                    <div className="nd-cell-content">
-                      <MIcon name="dns" size={16} />
-                      <span className="node-name-label" dir="auto" title={n.moniker}>
-                        {n.moniker}
-                      </span>
-                    </div>
-                    <small className="nd-compact-meta mono-inline row-text" title={address}>{address}</small>
-                  </td>
-                  <td className="nd-location">
-                    {n.target === 'local' ? (
-                      <span className="nd-cell-content text-[11px]" style={{ color: 'var(--text)' }}>
-                        <MIcon name="desktop_windows" size={14} />
-                        <span className="row-text">{t('This device')}</span>
-                      </span>
-                    ) : (
-                      <span className="nd-cell-content text-[11px]" style={{ color: 'var(--text)' }}>
-                        <CountryFlag code={n.country} />
-                        <span className="row-text" title={location}>{location}</span>
-                      </span>
-                    )}
-                    <small className="nd-compact-meta">{n.target === 'local' ? t('Local') : 'SSH'}</small>
-                  </td>
-                  <td>
-                    <span className={`chip ${n.target === 'local' ? 'chip-accent' : 'chip-success'}`}>
-                      <MIcon name={n.target === 'local' ? 'desktop_windows' : 'cloud'} size={12} />
-                      {n.target === 'local' ? t('Local') : 'SSH'}
-                    </span>
-                  </td>
-                  <td>
-                    <span
-                      className="mono-inline text-[11px] block row-text"
-                      style={{ color: 'var(--text-dim)' }}
-                      title={address}
-                    >
-                      {address}
-                    </span>
-                  </td>
-                  <td>
-                    <StatusChip
-                      health={nodeHealth(n, s)}
-                      removalStage={n.removalStage}
-                      unbondsAt={n.unbondsAt}
-                      pendingHostCleanup={n.pendingHostCleanup}
-                    />
-                  </td>
-                  <td>
-                    <ProtocolCell node={n} />
-                  </td>
-                  <td
-                    className="mono-inline"
-                    style={{ color: 'var(--text-muted)' }}
-                    title={
-                      n.pendingHostCleanup
-                        ? t('The bond and node funds are back in your wallet. Only server cleanup is left.')
-                        : n.removalStage
-                          ? t('{balanceDVPN} on the node key, {value} revenue on chain, plus the 1 tDVPN bond', { balanceDVPN: fmtFigure(n.balanceDVPN), value: s?.revenueDVPN === undefined ? '—' : fmtFigure(s.revenueDVPN) })
-                          : (s?.revenueReadAt ? t('{balanceDVPN} on the node key, {value} revenue on chain, read {revenueReadAt}', { balanceDVPN: fmtFigure(n.balanceDVPN), value: s?.revenueDVPN === undefined ? '—' : fmtFigure(s.revenueDVPN), revenueReadAt: relativeTime(s.revenueReadAt) }) : t('{balanceDVPN} on the node key, {value} revenue on chain', { balanceDVPN: fmtFigure(n.balanceDVPN), value: s?.revenueDVPN === undefined ? '—' : fmtFigure(s.revenueDVPN) }))
-                    }
-                  >
-                    {withdrawableText([n], liveStatuses)} tDVPN
-                    {n.removalStage && !n.pendingHostCleanup ? (
-                      <span style={{ color: 'var(--text-dim)' }}>{t('+ 1 bond')}</span>
-                    ) : null}
-                  </td>
-                  <td style={{ color: 'var(--text-muted)' }}>
-                    {relativeTime(n.createdAt)}
-                  </td>
-                </tr>
-              );
-            })}
           </tbody>
         </table>
-        </div>
-        {nodes.length === 0 && discovered.length === 0 ? (
-          <div className="card-body">
-            <div
-              className="flex flex-col items-center text-center"
-              style={{ padding: '28px 24px', gap: 10 }}
-            >
-              <div
-                className="rounded-2xl grid place-items-center"
-                style={{
-                  height: 64,
-                  width: 64,
-                  background:
-                    'color-mix(in srgb, var(--accent) 14%, transparent)',
-                  border:
-                    '1px solid color-mix(in srgb, var(--accent) 35%, transparent)',
-                  color: 'var(--accent)',
-                }}
-              >
-                <MIcon name="dns" size={32} />
-              </div>
-              <div
-                className="font-medium"
-                style={{
-                  color: 'var(--text)',
-                  fontSize: 'clamp(18px, 2vw, 24px)',
-                  lineHeight: 1.2,
-                  letterSpacing: '-0.01em',
-                }}
-              >
-                {t('No nodes deployed yet')}
-              </div>
-              <p
-                className="max-w-lg"
-                style={{
-                  color: 'var(--text-muted)',
-                  fontSize: 13,
-                  lineHeight: 1.5,
-                }}
-              >
-                {t('Deploy your first node to start earning tDVPN: on this computer, or on your own server.')}
-              </p>
-              <div className="flex items-center gap-2 flex-wrap justify-center mt-1">
-                <button
-                  className="btn btn-primary"
-                  onClick={() => navigate({ name: 'deploy-local' })}
-                  style={{ fontSize: 14, padding: '10px 18px', height: 'auto' }}
-                >
-                  <MIcon name="desktop_windows" size={16} />
-                  {t('Deploy locally')}
-                </button>
-                <button
-                  className="btn btn-secondary"
-                  onClick={() => navigate({ name: 'deploy-ssh' })}
-                  style={{ fontSize: 14, padding: '10px 18px', height: 'auto' }}
-                >
-                  <MIcon name="cloud" size={16} />
-                  {t('Deploy via SSH')}
-                </button>
-                <button
-                  className="btn btn-ghost"
-                  onClick={() => navigate({ name: 'deploy-ssh-batch' })}
-                  style={{ fontSize: 14, padding: '10px 18px', height: 'auto' }}
-                >
-                  <MIcon name="grid_view" size={16} />
-                  {t('Batch deploy')}
-                </button>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                  <button
-                    className="btn btn-ghost"
-                    onClick={() => void findMyNodes()}
-                    disabled={scanning}
-                    style={{ fontSize: 14, padding: '10px 18px', height: 'auto' }}
-                    title={t('Had nodes before? Find them from your wallet.')}
-                  >
-                    <MIcon name={scanning ? 'hourglass_top' : 'restore'} size={16} />
-                    {scanning ? t('Searching…') : t('Recover nodes')}
-                  </button>
-                  <RecoverNodesHelp align="center" />
-                </span>
-              </div>
-            </div>
-          </div>
-        ) : totalRows === 0 ? (
-          <div className="card-body">
-            <div className="empty-state">
-              <MIcon name="filter_alt" size={24} />
-              <div className="text-sm" style={{ color: 'var(--text-muted)' }}>
-                {t('No nodes match.')}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div
-            className="nd-inventory-pager flex items-center justify-between gap-4 flex-wrap"
-          >
-            <span className="text-[12px]" style={{ color: 'var(--text-dim)', fontVariantNumeric: 'tabular-nums' }}>
-              {/* One page: the filter above already shows the count. */}
-              {pageCount > 1 ? t('Showing {rowStart} to {rowEnd} of {totalRows}', { rowStart: rowStart + 1, rowEnd, totalRows }) : null}
-            </span>
-            <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2">
-                <span className="text-xs" style={{ color: 'var(--text-dim)' }}>{t('Rows per page')}</span>
-                <div className="nd-hosting" role="group" aria-label={t('Rows per page')}>
-                  {PAGE_SIZES.map((size) => (
-                    <button type="button" key={size} aria-pressed={size === pageSize} onClick={() => changePageSize(size)}>{size}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setPage(safePage - 1)}
-                  disabled={safePage === 0}
-                  aria-label={t('Previous page')}
-                  title={t('Previous page')}
-                >
-                  <MIcon name="chevron_left" size={14} />
-                </button>
-                <span
-                  className="text-[12px]"
-                  style={{ color: 'var(--text)', fontVariantNumeric: 'tabular-nums', minWidth: 76, textAlign: 'center' }}
-                >
-                  {t('Page {safePage} of {pageCount}', { safePage: safePage + 1, pageCount })}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setPage(safePage + 1)}
-                  disabled={safePage >= pageCount - 1}
-                  aria-label={t('Next page')}
-                  title={t('Next page')}
-                >
-                  <MIcon name="chevron_right" size={14} />
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        </DataViewport>
+        <TablePager pager={pager} totalKnown={totalKnown && !readFailed} status={totalRows === 0 ? inventoryStatus : undefined} />
       </div>
     </div>
   );
@@ -941,34 +858,25 @@ function nodeCount(count: number): string {
   return count === 1 ? t('{count} node', { count }) : t('{count} nodes', { count });
 }
 
-function NodesBanner({ label, icon, tone, title, body, action }: { label: string; icon: string; tone: 'accent' | 'red'; title: string; body: string; action: ReactNode }) {
+function NodesBanner({ label, icon, className, title, body, facts, action }: {
+  label: string; icon: string; className?: string; title: string; body: string;
+  /** Short name and value pairs shown between the text and the action. */
+  facts?: ReadonlyArray<readonly [string, ReactNode]>; action: ReactNode;
+}) {
   return (
-    <section
-      aria-label={label}
-      className="flex items-center gap-4 flex-wrap"
-      style={{
-        padding: '16px 18px',
-        borderRadius: 'var(--radius)',
-        border: `1px solid color-mix(in srgb, var(--${tone}) 45%, transparent)`,
-        background: `color-mix(in srgb, var(--${tone}) 10%, transparent)`,
-      }}
-    >
-      <MIcon name={icon} size={32} />
-      <div className="flex flex-col gap-1" style={{ flex: '1 1 320px', minWidth: 0 }}>
-        <h2 className="m-0 font-medium" style={{ color: 'var(--text)', fontSize: 15, overflowWrap: 'anywhere' }}>{title}</h2>
-        <span className="text-[13px]" style={{ color: 'var(--text-dim)', lineHeight: 1.45, overflowWrap: 'anywhere' }}>{body}</span>
+    <section aria-label={label} className={`nd-recovery-row${className ? ` ${className}` : ''}`}>
+      <span className="nd-recovery-icon"><MIcon name={icon} size={18} /></span>
+      <div className="nd-recovery-copy">
+        <h3>{title}</h3>
+        <p className="row-text" title={body} tabIndex={0}>{body}</p>
       </div>
+      {facts && (
+        <dl className="nd-recovery-facts">
+          {facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
+        </dl>
+      )}
       {action}
     </section>
-  );
-}
-
-function BannerButton({ icon, label, primary, disabled, onClick }: { icon: string; label: string; primary?: boolean; disabled?: boolean; onClick: () => void }) {
-  return (
-    <button className={primary ? 'btn btn-primary' : 'btn btn-danger'} disabled={disabled} onClick={onClick} style={{ height: 40, padding: '0 18px' }}>
-      <MIcon name={icon} size={16} />
-      {label}
-    </button>
   );
 }
 
@@ -985,7 +893,7 @@ const REPORT_STATUS: Record<NodeHealth['state'], ReportStatusLook> = {
   unknown: { tone: 'warning', icon: 'help' },
   'deploy-failed': { tone: 'danger', icon: 'error' },
   'node-down': { tone: 'danger', icon: 'error' },
-  'server-down': { tone: 'danger', icon: 'cloud_off' },
+  'server-down': { tone: 'neutral', icon: 'cloud_off' },
 };
 
 function StatusBadge({ text, detail, chip, report }: {
@@ -994,7 +902,7 @@ function StatusBadge({ text, detail, chip, report }: {
   chip?: string;
   report?: ReportStatusLook;
 }) {
-  if (!report) return <span className={`chip ${chip}`} title={detail}>{text}</span>;
+  if (!report) return <span className={`chip ${chip}`} title={detail}><span className="row-text">{text}</span></span>;
   return (
     <span className="report-status" data-tone={report.tone} title={detail}>
       <MIcon name={report.icon} size={14} />
@@ -1005,21 +913,26 @@ function StatusBadge({ text, detail, chip, report }: {
 
 const reportRemovalDate = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 
-const COMPACT_HEALTH_LABELS: Partial<Record<string, Msg>> = {
+const HEALTH_BADGE_LABELS: Partial<Record<string, Msg>> = {
   "Can't check": msg('Unknown'),
   'Not listed': msg('Unlisted'),
-  'Waiting for Docker': msg('Docker off'),
+  'Waiting for Docker': msg('Waiting'),
   'Users cannot connect': msg('Unreachable'),
-  'Relay not connected': msg('Relay down'),
+  'Relay not connected': msg('Disconnected'),
+  'Node down': msg('Down'),
+  'Server off': msg('Offline'),
+  'Deploy failed': msg('Failed'),
 };
 
-const COMPACT_REMOVAL_LABELS: Partial<Record<RemovalStage, Msg>> = {
+const REMOVAL_BADGE_LABELS: Record<RemovalStage, Msg> = {
   redeem: msg('Redeeming'),
   stop: msg('Stopping'),
+  delist: msg('Delisting'),
   close: msg('Closing'),
   unbonding: msg('Unbonding'),
-  'withdraw-bond': msg('Withdrawing bond'),
-  sweep: msg('Returning funds'),
+  'withdraw-bond': msg('Withdrawing'),
+  sweep: msg('Refunding'),
+  done: msg('Removed'),
 };
 
 export function ReportNodeStatus({ node, status, removedAt }: {
@@ -1041,14 +954,12 @@ export function StatusChip({
   unbondsAt,
   pendingHostCleanup,
   report,
-  compact = false,
 }: {
   health: NodeHealth;
   removalStage?: RemovalStage;
   unbondsAt?: string;
   pendingHostCleanup?: DeployedNode['pendingHostCleanup'];
   report?: boolean;
-  compact?: boolean;
 }) {
   if (removalStage) {
     // Everything on chain is already settled here and the funds are back in the wallet;
@@ -1056,42 +967,45 @@ export function StatusChip({
     // needs SSH. Say so, or it reads as a hung removal.
     if (pendingHostCleanup) {
       return (
-        <StatusBadge chip="chip-warn" report={report ? { tone: 'warning', icon: pendingHostCleanup.serverDown ? 'build' : 'link' } : undefined}
+        <StatusBadge chip={pendingHostCleanup.serverDown ? 'chip-muted' : 'chip-warn'}
+          report={report ? (pendingHostCleanup.serverDown ? { tone: 'neutral', icon: 'cloud_off' } : { tone: 'warning', icon: 'link' }) : undefined}
           detail={pendingHostCleanup.serverDown
-            ? t('Server cleanup failed: {reason}. Your funds are already back in your wallet. If the server is gone, finish without it.', { reason: t('Server down') })
+            ? t('The node is closed and its funds are back in your wallet. The server is not responding. Use Skip server cleanup only if the server has been permanently taken out of service.')
             : t('The node is closed and its funds are back in your wallet. Firewall rules and files remain on the server. Reconnect to remove them. Last attempt: {reason}', { reason: t(pendingHostCleanup.reason) })}
-          text={pendingHostCleanup.serverDown ? t('Server down') : compact ? t('Reconnect SSH') : t('Reconnect to finish')} />
+          text={pendingHostCleanup.serverDown ? t('Cleanup') : t('Reconnect')} />
       );
     }
     // The unbonding stage is gated by the program (1 h), not by the app: say until when,
     // so a node waiting for its bond doesn't read as a hung removal.
     const due = removalStage === 'unbonding' && unbondsAt ? Date.parse(unbondsAt) : NaN;
     const left = due - Date.now();
-    const stageLabel = compact && COMPACT_REMOVAL_LABELS[removalStage];
-    const label =
-      Number.isFinite(due)
-        ? left > 0
-          ? compact
-            ? t('Unlocks in {minutes}m', { minutes: Math.max(1, Math.round(left / 60_000)) })
-            : t('Bond unlocks in {Math}m', { Math: Math.max(1, Math.round(left / 60_000)) })
-          : compact ? t('Bond unlocked') : t('Bond unlocked, finishing')
-        : stageLabel ? t(stageLabel) : removalLabel(removalStage);
+    const unlocked = Number.isFinite(due) && left <= 0;
+    const label = unlocked ? t('Unlocked') : t(REMOVAL_BADGE_LABELS[removalStage]);
+    const bondDetail = unlocked ? t('Bond unlocked, finishing') : [
+      Number.isFinite(due) && t('Bond unlocks in {Math}m', { Math: Math.max(1, Math.round(left / 60_000)) }),
+      t('The node is closed. Its 1 tDVPN bond unlocks at {value} and returns to your wallet automatically.', {
+        value: Number.isFinite(due) ? new Date(due).toLocaleTimeString(intlLocale()) : t('the end of the waiting period'),
+      }),
+    ].filter(Boolean).join('. ');
     return (
       <StatusBadge
         chip="chip-warn"
         report={report ? (removalStage === 'done' ? REPORT_STATUS.closed : REPORT_STATUS.removing) : undefined}
         detail={
           removalStage === 'unbonding'
-            ? t('The node is closed. Its 1 tDVPN bond unlocks at {value} and returns to your wallet automatically.', { value: Number.isFinite(due) ? new Date(due).toLocaleTimeString(intlLocale()) : t('the end of the waiting period') })
+            ? bondDetail
             : removalStage === 'done' ? t('Node removed')
-            : [removalStep(removalStage), t('Removing the node. This continues after an app restart.')].filter(Boolean).join(', ')
+            : [removalStep(removalStage), removalLabel(removalStage), t('Removing the node. This continues after an app restart.')].filter(Boolean).join('. ')
         }
         text={label} />
     );
   }
   const look = HEALTH_CHIP[health.tone];
-  const reportLook = health.label === 'Listed' ? { tone: 'neutral', icon: 'fact_check' } as const : REPORT_STATUS[health.state];
-  const label = (compact && COMPACT_HEALTH_LABELS[health.label]) || health.label;
+  const reportLook = health.label === 'Listed' ? { tone: 'neutral', icon: 'fact_check' } as const
+    // Docker switched off on this computer: the node is off, not broken.
+    : health.state === 'node-down' && health.tone === 'neutral' ? { tone: 'neutral', icon: 'cloud_off' } as const
+    : REPORT_STATUS[health.state];
+  const label = HEALTH_BADGE_LABELS[health.label] ?? health.label;
   return <StatusBadge text={t(label)} detail={t(health.detail)} chip={look.chip} report={report ? reportLook : undefined} />;
 }
 

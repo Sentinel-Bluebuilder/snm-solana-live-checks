@@ -233,7 +233,7 @@ export function DeployLocal() {
     : t('Ready to deploy');
 
   return (
-    <div className="dl-workspace">
+    <div className="dl-workspace dl-local-workspace">
       <PageHeader title={t('Deploy locally')} right={
         <HnsDeploySwitch checked={handshakeDns} onChange={setHandshakeDns} />
       } />
@@ -243,7 +243,7 @@ export function DeployLocal() {
           <div className="dl-body">
             <DeploymentProtocolPicker value={service} onChange={setService} {...(multiProtocol ? { values: services, onChangeValues: setServices } : {})} />
             <hr className="dl-form-divider" />
-            <DeploymentCapacity pending={checking} dockerReachable={report?.dockerReachable} capacity={{
+            <DeploymentCapacity pending={checking} dockerReachable={report?.dockerReachable} modelClassName="row-text dl-local-cpu-model" capacity={{
               cpuModel: report?.cpuModel,
               hostCores: report?.cpuCores,
               hostMemoryMb: report?.memoryMb,

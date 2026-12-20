@@ -5,6 +5,7 @@ import { LockGate } from './components/LockGate';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './styles/index.css';
 import './styles/rtl.css';
+import './components/popup.css';
 import { initLocale } from './i18n';
 import { installDialogFocus } from './lib/dialog-focus';
 import { installRowTextScroll } from './lib/row-text-scroll';

@@ -1,0 +1,252 @@
+// ─── Test campaign: one chaos lane (lanes.yml) ───
+//
+//   node tests/e2e/campaign/chaos-lane.mjs --keyfile K --ssh-user U --ssh-key PATH --public-ip IP --lane N
+//        --rounds 46 [--nodes 2] [--cycle-every 7] [--max-deploys 6] [--base-port 47000]
+//        [--restart-app <script>] [--app-pid-file <file>] [--out report.json]
+//
+// The app runs on this runner with its CLI server on. The lane deploys its nodes ONCE over SSH to this runner, then
+// runs rounds against them. Each round does one thing and checks the result through the app AND on chain:
+//   restart · stop/start · pricing change · paid session · earnings withdraw · all reads · docker kill · app kill
+//   (+ every --cycle-every rounds: remove the oldest node and deploy a new one, within --max-deploys)
+// Owner rule 2026-12-21: nothing waits for unbonding, refunds or channel grace. Removed nodes' bonds stay locked.
+// A round is PASS, FAIL (a product bug) or VOID (outside cause proven: RPC 429/5xx, runner network). The report says
+// which, round by round; the job fails on any FAIL or on VOID above 5 %.
+
+import { execFileSync, execSync } from 'node:child_process';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { AppCli, PROGRAM_ID, accountInfo, sleep, waitEndpoint } from '../ci-lib.mjs';
+
+// ─── Args ───
+const argv = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? argv[i + 1] : dflt;
+};
+const KEYFILE = opt('keyfile');
+const SSH_USER = opt('ssh-user');
+const SSH_KEY = opt('ssh-key');
+const PUBLIC_IP = opt('public-ip');
+const LANE = Number(opt('lane', '0'));
+const ROUNDS = Number(opt('rounds', '46'));
+const NODES = Number(opt('nodes', '2'));
+const CYCLE_EVERY = Number(opt('cycle-every', '7'));
+const MAX_DEPLOYS = Number(opt('max-deploys', '6'));
+const BASE_PORT = Number(opt('base-port', '47000'));
+const RESTART_APP = opt('restart-app');
+const APP_PID_FILE = opt('app-pid-file');
+const OUT = opt('out', 'chaos-report.json');
+const DEADLINE = Date.now() + Number(process.env.SNM_CI_DEADLINE_MIN ?? 330) * 60_000;
+if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
+  console.error('usage: chaos-lane.mjs --keyfile K --ssh-user U --ssh-key PATH --public-ip IP --lane N --rounds 46');
+  process.exit(2);
+}
+const TX_GAP_MS = 7_000;
+const VOID_RE = /\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
+
+// ─── Small helpers ───
+let cli;
+const call = (line, ms) => cli.call(line, ms);
+const assert = (cond, msg) => {
+  if (!cond) throw new Error(msg);
+};
+const left = () => Math.round((DEADLINE - Date.now()) / 60_000);
+const rand = (() => {
+  let s = (LANE + 1) * 2654435761 >>> 0; // fixed per lane: a failure replays with the same choices
+  return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+})();
+const pick = (arr) => arr[Math.floor(rand() * arr.length)];
+
+async function connectCli() {
+  cli = new AppCli(await waitEndpoint());
+  await cli.connect();
+}
+
+function appRss() {
+  if (!APP_PID_FILE) return null;
+  try {
+    const pid = readFileSync(APP_PID_FILE, 'utf8').trim();
+    const tree = execSync(`ps -o rss= --ppid ${pid} -p ${pid} 2>/dev/null || true`).toString().trim().split(/\s+/).map(Number).filter(Boolean);
+    return Math.round(tree.reduce((a, b) => a + b, 0) / 1024);
+  } catch (err) {
+    console.log(`        · memory read failed: ${err.message}`);
+    return null;
+  }
+}
+
+async function waitStatus(nodeId, want, ms = 240_000) {
+  let last;
+  for (const until = Date.now() + ms; Date.now() < until; await sleep(5_000)) {
+    const n = await call(`nodes.get ${nodeId}`).catch((err) => ({ status: `error: ${err.message}` }));
+    last = n?.status;
+    if (last === want) return n;
+  }
+  throw new Error(`node ${nodeId.slice(0, 8)} not ${want} after ${ms / 1000} s (last: ${last})`);
+}
+
+// ─── Deploy / remove ───
+let deploys = 0;
+let portSlot = 0;
+const live = []; // node ids this lane runs now
+const removed = [];
+
+async function deployOne() {
+  assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
+  const port = BASE_PORT + 10 * portSlot++;
+  const moniker = `cl${LANE}-${deploys}-${Date.now().toString(36).slice(-4)}`;
+  const started = await call(
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    120_000,
+  );
+  deploys += 1;
+  for (const until = Date.now() + 40 * 60_000; Date.now() < until; await sleep(5_000)) {
+    const st = await call(`deploy.status ${started.jobId}`);
+    if (st?.phase === 'done') break;
+    if (st?.phase === 'error' || st?.phase === 'cancelled') throw new Error(`deploy ${st.phase}: ${(st.log ?? '').slice(-400)}`);
+  }
+  const node = await waitStatus(started.nodeId, 'online', 300_000);
+  const pda = node.nodePda;
+  assert(pda, 'deployed node has no on-chain address');
+  const a = await accountInfo(pda);
+  assert(a && a.owner === PROGRAM_ID, `node account ${pda} missing on chain`);
+  live.push(started.nodeId);
+  return `deployed ${started.nodeId.slice(0, 8)} on port ${port}`;
+}
+
+async function removeOne(nodeId) {
+  await call(`nodes.remove ${nodeId}`, 180_000);
+  for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(5_000)) {
+    const list = await call('nodes.list');
+    const still = (list ?? []).find((n) => n.id === nodeId);
+    if (!still || still.removalStage) break; // removal under way: its later stages are not waited for
+  }
+  live.splice(live.indexOf(nodeId), 1);
+  removed.push(nodeId);
+  return `removed ${nodeId.slice(0, 8)} (bond left locked, not waited for)`;
+}
+
+// ─── Round actions: each returns a detail string or throws ───
+const ACTIONS = {
+  async restart(id) {
+    await call(`nodes.restart ${id}`, 180_000);
+    await waitStatus(id, 'online');
+    return 'restarted, online again';
+  },
+  async stopStart(id) {
+    await call(`nodes.stop ${id}`, 120_000);
+    await waitStatus(id, 'offline', 120_000);
+    await call(`nodes.start ${id}`, 180_000);
+    await waitStatus(id, 'online');
+    return 'stopped, started, online';
+  },
+  async pricing(id) {
+    const gb = (0.001 + Math.floor(rand() * 9) / 1000).toFixed(3);
+    await call(`nodes.updatePricing --nodeId ${id} --gb ${gb} --hr 0.001`, 300_000);
+    for (const until = Date.now() + 4 * 60_000; Date.now() < until; await sleep(10_000)) {
+      const c = await call(`nodes.chain ${id}`);
+      const perGb = Number(c?.prices?.perGb ?? NaN); // base units, 6 decimals
+      if (Number.isFinite(perGb) && Math.abs(perGb / 1e6 - Number(gb)) < 1e-9) return `price ${gb}/GB on chain`;
+    }
+    throw new Error(`price ${gb}/GB not on chain after 4 min`);
+  },
+  async session(id) {
+    const r = await call(`nodes.test ${id}`, 900_000);
+    assert(r?.ok, r?.error ?? r?.unsupported ?? 'session failed');
+    assert(Number(r.downloadedBytes) > 0, 'no bytes through the tunnel');
+    assert(Number(r.revenueAfter) > Number(r.revenueBefore), `revenue did not grow (${r.revenueBefore} → ${r.revenueAfter})`);
+    return `${r.downloadedBytes} B, revenue ${r.revenueBefore} → ${r.revenueAfter}`;
+  },
+  async withdraw(id) {
+    const n = await call(`nodes.get ${id}`);
+    const rev = Number(n?.revenueDVPN ?? 0);
+    if (!(rev > 0)) return 'no revenue yet: nothing to withdraw (checked)';
+    await call(`nodes.withdraw --nodeId ${id}`, 300_000);
+    return `withdrew ${rev}`;
+  },
+  async reads(id) {
+    const cmds = ['nodes.list', 'earnings.summary', 'earnings.nodes', `earnings.payouts --nodeId ${id}`, 'usage.summary',
+      `network.node ${id}`, `nodes.status ${id}`, 'wallet.get', 'program.status', 'settings.rpcUsage'];
+    for (const c of cmds) await call(c, 120_000);
+    const list = await call('nodes.list');
+    for (const l of live) assert((list ?? []).some((n) => n.id === l), `nodes.list lost node ${l.slice(0, 8)}`);
+    return `${cmds.length} reads, all ${live.length} live nodes listed`;
+  },
+  async dockerKill(id) {
+    const name = `sentinel-sol-${id.slice(0, 12)}`;
+    execFileSync('sudo', ['-n', 'docker', 'kill', name], { stdio: 'pipe' });
+    await sleep(15_000);
+    const n = await call(`nodes.get ${id}`);
+    if (n.status !== 'online') await call(`nodes.restart ${id}`, 180_000);
+    await waitStatus(id, 'online');
+    return `container killed; app saw ${n.status}; online again`;
+  },
+  async appKill() {
+    if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+    const before = (await call('nodes.list')).map((n) => n.id).sort().join(',');
+    cli.close();
+    execFileSync('bash', [RESTART_APP], { stdio: 'inherit' }); // kill -9 the app, start it again
+    await connectCli();
+    const after = (await call('nodes.list')).map((n) => n.id).sort().join(',');
+    assert(before === after, `node list changed across kill -9: ${before} → ${after}`);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return 'app kill -9 and restart: same nodes, all online';
+  },
+};
+// Weighted: sessions and app kills are the slow ones.
+const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing'];
+
+// ─── Run ───
+const report = { lane: LANE, started: new Date().toISOString(), rounds: [], deploys: 0, removed: [], left: [], rssMb: [] };
+const save = () => writeFileSync(OUT, JSON.stringify(report, null, 2));
+
+async function round(n, kind, fn) {
+  const t0 = Date.now();
+  let verdict = 'PASS';
+  let detail = '';
+  try {
+    detail = (await fn()) ?? '';
+  } catch (err) {
+    detail = err.message;
+    verdict = VOID_RE.test(detail) ? 'VOID' : 'FAIL';
+  }
+  const rss = appRss();
+  if (rss !== null) report.rssMb.push(rss);
+  report.rounds.push({ n, kind, verdict, detail: detail.slice(0, 400), seconds: Math.round((Date.now() - t0) / 1000), rssMb: rss });
+  console.log(`${verdict.padEnd(4)}  lane ${LANE} round ${n} ${kind}  ${detail.slice(0, 200)}  (${left()} min left)`);
+  save();
+  await sleep(TX_GAP_MS);
+}
+
+await connectCli();
+await call(`settings.set --json '${JSON.stringify({ rpcUrls: [process.env.DEVNET_RPC_URL, 'https://api.devnet.solana.com'].filter(Boolean) })}'`);
+const wallet = await call(`wallet.importKey --file "${KEYFILE}"`);
+console.log(`lane ${LANE} wallet ${wallet?.address}`);
+for (let i = 0; i < NODES; i++) await round(0, 'deploy', deployOne);
+
+for (let n = 1; n <= ROUNDS && left() > 25; n++) {
+  if (!live.length) {
+    await round(n, 'deploy', deployOne);
+    continue;
+  }
+  if (n % CYCLE_EVERY === 0 && deploys < MAX_DEPLOYS) {
+    await round(n, 'cycle', async () => `${await removeOne(live[0])}; ${await deployOne()}`);
+    continue;
+  }
+  const kind = pick(MENU);
+  const id = pick(live);
+  await round(n, kind, () => ACTIONS[kind](id));
+}
+
+// ─── End: remove everything, never wait for unlocks ───
+for (const id of [...live]) await round(ROUNDS + 1, 'final-remove', () => removeOne(id));
+report.deploys = deploys;
+report.removed = removed;
+report.left = live;
+report.finished = new Date().toISOString();
+const count = (v) => report.rounds.filter((r) => r.verdict === v).length;
+report.summary = { pass: count('PASS'), fail: count('FAIL'), void: count('VOID'), total: report.rounds.length };
+save();
+cli.close();
+const voidPct = report.summary.void / Math.max(1, report.summary.total);
+console.log(`LANE ${LANE} ${JSON.stringify(report.summary)} void ${(voidPct * 100).toFixed(1)} %`);
+process.exit(report.summary.fail || voidPct > 0.05 ? 1 : 0);

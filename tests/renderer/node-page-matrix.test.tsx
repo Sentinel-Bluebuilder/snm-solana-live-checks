@@ -13,7 +13,7 @@ const OTHER = '4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T';
 const calls: Record<string, ReturnType<typeof vi.fn>> = {};
 
 /** Every window.api call answers; the ones a test names are recorded. */
-function api(simulation = { active: false, setNodeState: vi.fn<typeof window.api.simulation.setNodeState>() }) {
+function api(simulation = { active: false }) {
   const group = (name: string) =>
     new Proxy({}, {
       get: (_t, method: string) => {
@@ -91,39 +91,49 @@ it.each([
 it('returns to the report if the workspace node disappears while it is open', () => {
   mount();
   const report = { name: 'earnings', nodeId: 'n1', tab: 'fees', range: '30d' } satisfies Route;
-  act(() => useApp.setState({ nodes: [], history: [report] }));
+  act(() => useApp.setState({ nodes: [], nodesRead: true, history: [report] }));
   expect(screen.getByText('Node not found')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
   expect(useApp.getState().route).toEqual(report);
 });
+it('distinguishes a pending node inventory from a failed read', () => {
+  mount();
+  act(() => useApp.setState({ nodes: [], nodesRead: false, nodesReadFailed: false }));
+  expect(screen.getByRole('status').textContent).toContain('Checking the node');
+  act(() => useApp.setState({ nodesReadFailed: true }));
+  expect(screen.getByRole('alert').textContent).toContain('The node list could not be read');
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+});
+
 it('keeps the sample state selector out of the live node header', () => {
   mount();
   expect(screen.queryByRole('group', { name: 'Sample data' })).toBeNull();
 });
 
-it('switches sample states from the node header and returns to the default', async () => {
-  const setNodeState = vi.fn<typeof window.api.simulation.setNodeState>();
-  (globalThis as unknown as { window: { api: unknown } }).window.api = api({ active: true, setNodeState });
+it('shows the simulated node status and actions with no state selector', async () => {
+  (globalThis as unknown as { window: { api: unknown } }).window.api = api({ active: true });
   mount();
   const { nodes: [base], liveStatuses } = useApp.getState();
-  setNodeState.mockImplementation(async (_id, state) => sampleNodeState(base, liveStatuses.n1, state, Date.now()));
 
   const header = screen.getByRole('heading', { name: 'alpha' }).closest('header')!;
-  const picker = within(within(header).getByRole('group', { name: 'Sample data' }));
-  expect(picker.getByRole('button', { name: 'Sample data' }).getAttribute('aria-pressed')).toBe('true');
-  for (const [group, label, state] of [
-    ['Node status', 'Stopped', 'stopped'], ['Removing node', 'Closing the node', 'close'],
-    ['Recovery', 'Retry now', 'retry'], ['Recovery', 'Sample data', 'default'],
+  const statusLine = within(header).getByText('Online', { selector: '.workspace-health' });
+  const actions = within(header).getByRole('group', { name: 'Node actions' });
+  expect(within(header).queryByRole('group', { name: 'Sample data' })).toBeNull();
+  for (const [state, status, hosting] of [
+    ['serverDown', 'Server off', 'SSH server'],
+    ['blocked', 'Users cannot connect', 'Local Docker'],
+    ['close', 'Removing', 'SSH server'],
+    ['retry', 'Removing', 'SSH server'],
+    ['default', 'Online', 'SSH server'],
   ] as const) {
-    fireEvent.click(picker.getByRole('button', { name: group }));
-    const button = picker.getByRole('button', { name: label });
-    fireEvent.click(button);
+    const sample = sampleNodeState(base, liveStatuses.n1, state, Date.now());
+    act(() => useApp.setState({ nodes: [sample.node], liveStatuses: { n1: sample.status } }));
     await waitFor(() => {
-      expect(button.getAttribute('aria-pressed')).toBe('true');
-      expect(useApp.getState().nodes[0].simulationState).toBe(state === 'default' ? undefined : state);
+      expect(statusLine.textContent).toBe(status);
+      expect(within(header).getByText(hosting)).toBeTruthy();
+      expect(within(header).getByRole('group', { name: 'Node actions' })).toBe(actions);
     });
   }
-  expect(setNodeState.mock.calls).toEqual([['n1', 'stopped'], ['n1', 'close'], ['n1', 'retry'], ['n1', 'default']]);
 });
 
 it('keeps report history accessible from the empty Hardware report card', () => {
@@ -143,34 +153,33 @@ it('shows hardware figures without an empty notice when there is no transaction 
   expect(report.queryByText('No hardware report yet.')).toBeNull();
 });
 
-it('switches all ten header layouts and remembers the choice when a node is reopened', () => {
+it('shows the centered node header with Back as the only workspace toolbar action', () => {
   mount();
   openSettings();
   const settings = () => within(screen.getByRole('navigation', { name: 'Node settings' }));
   expect(settings().queryByRole('button', { name: 'Pricing' })).toBeNull();
   fireEvent.click(settings().getByRole('button', { name: 'Protocols' }));
-  const picker = screen.getByRole('group', { name: /Header layout/ });
-  expect((within(picker).getByRole('radio', { checked: true }) as HTMLInputElement).value).toBe('centered');
+  const toolbar = within(document.getElementById('node-workspace-toolbar')!);
+  expect(toolbar.getAllByRole('button')).toEqual([toolbar.getByRole('button', { name: 'Back to nodes' })]);
+  expect(screen.queryByRole('group', { name: /Header layout/ })).toBeNull();
   const header = screen.getByRole('heading', { name: 'alpha' }).closest('header')!;
-  expect(picker.closest('#node-workspace-toolbar')).toBeTruthy();
+  expect(header.dataset.layout).toBe('centered');
   expect(within(header).queryByRole('button', { name: 'Back to nodes' })).toBeNull();
   expect(within(header).queryByRole('group', { name: /Appearance/ })).toBeNull();
   expect(header.querySelectorAll('.workspace-health')).toHaveLength(1);
-  expect(header.querySelector('.workspace-meta')?.nextElementSibling?.className).toBe('workspace-health');
+  expect(header.querySelector('.workspace-meta')?.nextElementSibling?.firstElementChild?.className).toBe('workspace-health');
   expect(within(header).getByRole('button', { name: 'View report history' })).toBeTruthy();
   expect(within(header).getByRole('button', { name: 'Recovery phrase' })).toBeTruthy();
   expect(within(header).getByRole('group', { name: 'Node actions' })).toBeTruthy();
-  const layouts = within(picker).getAllByRole('radio') as HTMLInputElement[];
-  expect(layouts).toHaveLength(10);
-  for (const radio of layouts) {
-    const value = radio.value;
-    fireEvent.click(radio);
-    expect(header.dataset.layout).toBe(value);
-    expect(settings().getByRole('button', { name: 'Protocols' }).getAttribute('aria-current')).toBe('page');
-  }
-  cleanup();
+  expect(settings().getByRole('button', { name: 'Protocols' }).getAttribute('aria-current')).toBe('page');
+});
+
+it('preserves an existing node header layout preference', () => {
+  window.localStorage.setItem('nodeDetails.headerLayout', 'classic');
   mount();
-  expect((within(screen.getByRole('group', { name: /Header layout/ })).getByRole('radio', { checked: true }) as HTMLInputElement).value).toBe('classic');
+  const header = screen.getByRole('heading', { name: 'alpha' }).closest('header')!;
+  expect(header.dataset.layout).toBe('classic');
+  expect(screen.queryByRole('group', { name: /Header layout/ })).toBeNull();
 });
 
 describe('Overview metric layout', () => {
@@ -191,21 +200,51 @@ describe('Overview metric layout', () => {
     expect(readings[0].querySelector('.stat-value')?.nextElementSibling).toBe(withdraw);
   });
 
-  it('keeps node notices below the withdrawal summary and after the header on other tabs', () => {
+  it('shows every notice behind one symbol beside the status, on every tab, and adds none to the node panel', () => {
     mount({ changePending: true, lastError: { what: 'Read node', message: 'Timed out', at: Date.now() } }, { openLeases: 1 });
-    const header = screen.getByRole('heading', { name: 'alpha' }).closest('header')!;
-    const summary = screen.getByText('Ready to withdraw').closest('.node-readings')!;
-    const notices = within(summary).getByRole('note').parentElement!;
-
-    expect(header.nextElementSibling).toBe(summary);
-    expect(summary.lastElementChild).toBe(notices);
-    expect(within(notices).getByRole('alert').textContent).toContain('Timed out');
-    expect(within(notices).getByRole('status').textContent).toContain('The last change to this node was interrupted');
-    expect(within(notices).getByRole('note').textContent).toContain('provider leases pay this node');
-
+    const check = () => {
+      const header = screen.getByRole('heading', { name: 'alpha' }).closest('header')!;
+      const symbols = header.querySelectorAll<HTMLElement>('.workspace-status-notices');
+      expect(symbols).toHaveLength(1);
+      expect(symbols[0]!.dataset.tone).toBe('bad');
+      expect(symbols[0]!.previousElementSibling?.className).toContain('workspace-health');
+      const bubble = [...symbols[0]!.querySelectorAll('[role="tooltip"] > span')].map((line) => line.textContent);
+      expect(bubble).toHaveLength(2);
+      expect(bubble[0]).toMatch(/Read node failed at .*Timed out/);
+      expect(bubble[1]).toContain('Restart the node to apply it.');
+      expect(within(header).getByRole('alert').textContent).toBe('Read node failed: Timed out');
+      expect(document.querySelector('.workspace-notice, .workspace-notices')).toBeNull();
+    };
+    check();
+    const panel = screen.getByRole('region', { name: 'Node status' });
+    expect(panel.children).toHaveLength(1);
     openSettings();
-    expect(header.nextElementSibling).toBe(screen.getByRole('note').parentElement);
+    check();
   });
+
+  it('shows no symbol when there is nothing to say', () => {
+    mount({});
+    expect(document.querySelector('.workspace-status-notices')).toBeNull();
+  });
+
+  it('shows the provider lease warning in the restart confirmation', () => {
+    mount({}, { openLeases: 2 });
+    const toolbar = within(screen.getByRole('group', { name: 'Node actions' }));
+    fireEvent.click(toolbar.getByRole('button', { name: 'Restart' }));
+    expect(useApp.getState().confirmPrompt?.body).toContain('This node has 2 active provider leases.');
+    expect(calls['nodes.restart']).toBeUndefined();
+    act(() => useApp.getState().resolveConfirm(false));
+  });
+});
+
+it('explains an off server from a grey symbol, not an alert', () => {
+  mount({}, { answers: false, serverDown: true });
+  const symbol = document.querySelector<HTMLElement>('.workspace-status-notices')!;
+  expect(symbol.dataset.tone).toBe('calm');
+  const text = symbol.querySelector('[role="tooltip"]')!.textContent;
+  expect(text).toContain('203.0.113.9');
+  expect(text).toContain('1 tDVPN bond');
+  expect(within(symbol).queryByRole('alert')).toBeNull();
 });
 
 describe('F1: the withdraw dialog', () => {
@@ -336,6 +375,20 @@ async function nothingLost(fn: () => Promise<void>) {
 }
 
 describe('F2: the price dialog', () => {
+  it('keeps rates and removal progress consistent across both settings tabs', () => {
+    mount({ removalStage: 'delist' });
+    openSettings();
+    const settings = within(screen.getByRole('navigation', { name: 'Node settings' }));
+    for (const tab of ['General', 'Protocols']) {
+      fireEvent.click(settings.getByRole('button', { name: tab }));
+      const pricing = within(screen.getByRole('region', { name: 'Pricing' }));
+      if (tab === 'General') fireEvent.click(pricing.getByRole('button', { name: 'USD' }));
+      expect(pricing.getByText('Data transfer').nextElementSibling?.textContent).toBe('0.000002USD / GB');
+      expect((pricing.getByRole('button', { name: /Edit pricing/ }) as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText('Delisting')).toBeTruthy();
+      expect(document.querySelector('.node-removal-track [aria-current="step"]')?.textContent).toBe('Node account');
+    }
+  });
   async function openPrices(currency: 'tDVPN' | 'USD' = 'tDVPN') {
     mount();
     openSettings();
@@ -449,7 +502,7 @@ describe('G4: recovery phrase of a node', () => {
   const open = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Recovery phrase' }));
   };
-  const press = async (name: RegExp) => { fireEvent.click(screen.getByRole('button', { name })); await tick(); };
+  const press = async (name: RegExp) => { fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name })); await tick(); };
   it('lies on the document, not in the scrolled page, takes the focus, and Escape closes it (W39)', () => {
     mount();
     open();
@@ -524,8 +577,21 @@ describe('G5: copy buttons and links', () => {
 describe('Node report coverage', () => {
   it('opens full reports inside the node and shares the period without changing fleet preferences', async () => {
     mount();
+    const earnings = within(screen.getByRole('region', { name: 'Earnings over time' }));
+    const usageCard = (name: string) => within(screen.getByRole('region', { name }));
+    let usage = usageCard('Traffic recorded over time');
+    expect(earnings.getByRole('heading').closest('header')?.classList.contains('er-card-h')).toBe(true);
+    expect(usage.getByRole('heading').closest('header')?.classList.contains('er-card-h')).toBe(true);
+    fireEvent.click(within(earnings.getByRole('group', { name: 'Earnings range' })).getByRole('button', { name: '7d' }));
+    expect(within(usage.getByRole('group', { name: 'History range' })).getByRole('button', { name: '7d', pressed: true })).toBeTruthy();
+    fireEvent.click(usage.getByRole('button', { name: 'Open sessions over time' }));
+    usage = usageCard('Open sessions over time');
+    expect(within(usage.getByRole('group', { name: 'History range' })).getByRole('button', { name: '1h' })).toBeTruthy();
+    fireEvent.click(usage.getByRole('button', { name: 'Data served' }));
+    usage = usageCard('Traffic recorded over time');
+    expect(within(usage.getByRole('group', { name: 'History range' })).getByRole('button', { name: '7d', pressed: true })).toBeTruthy();
     const nodeTabs = within(screen.getByRole('navigation', { name: 'Node pages' }));
-    fireEvent.click(nodeTabs.getByRole('button', { name: 'Earnings' }));
+    fireEvent.click(earnings.getByRole('button', { name: /View earnings/ }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Time range' })).getByText('90 days'));
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Earnings' })).getByText('Direct payments'));
     fireEvent.click(nodeTabs.getByRole('button', { name: 'Usage' }));
@@ -542,21 +608,122 @@ describe('Node report coverage', () => {
     expect(localStorage.getItem('earnings.range')).toBeNull();
   });
 
-  it('retains a provider plan that lists the node even when only another node has a paying lease', async () => {
-    calls['earnings.summary'] = vi.fn().mockResolvedValue({ keys: [], bars: [], bucket: 'day', earned: 0 });
+  it('keeps the provider plan strip out of the node Earnings overview', async () => {
+    const end = Date.now();
+    calls['earnings.summary'] = vi.fn().mockResolvedValue({
+      range: '24h', start: end - 86_400_000, end, bucket: 'day', keys: [], bars: [],
+      earned: 0, byType: { p2p: 0, subscription: 0, unsorted: 0 },
+      bytes: 0, paid: 0, payouts: 0, lifetime: 0, hours: Array<number>(24).fill(0), coversRange: true,
+    });
+    calls['earnings.nodes'] = vi.fn().mockResolvedValue([]);
+    calls['earnings.payouts'] = vi.fn().mockResolvedValue([]);
+    calls['earnings.payments'] = vi.fn().mockResolvedValue({ rows: [], total: 0, end });
     calls['earnings.subscriptions'] = vi.fn().mockResolvedValue({
       providers: [{ address: OTHER, plans: [{ address: ME, nodeIds: ['n1'] }], leases: [{ nodeId: 'other', state: 'paying', next30Days: 90 }] }],
     });
     mount();
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Node pages' })).getByRole('button', { name: 'Earnings' }));
-    await screen.findByText('In these plans');
-    expect(screen.getByTitle(ME)).toBeTruthy();
-    expect(screen.getByText('Expected in 30 days').nextElementSibling?.textContent).toMatch(/^0(?:\.0+)? tDVPN$/);
+    await screen.findByRole('region', { name: 'Earnings summary' });
+    expect(screen.queryByText('In these plans')).toBeNull();
+    expect(screen.queryByText('Paid by provider')).toBeNull();
+    expect(screen.queryByText('Expected in 30 days')).toBeNull();
+    expect(calls['earnings.subscriptions']).not.toHaveBeenCalled();
+  });
+
+  describe('the report cards', () => {
+    const DAY = 86_400_000;
+    const none = { count: 0, paid: 0, fee: 0, net: 0 };
+    const amounts = { rx: 1e9, tx: 3e9, mixed: 0, seconds: 7200, sessions: 4 };
+    const zero = { rx: 0, tx: 0, mixed: 0, seconds: 0, sessions: 0 };
+    const figures = () => {
+      const end = Date.now();
+      const hours = Array.from({ length: 24 }, (_, h) => (h === 9 ? 2 : 0));
+      const at = { start: end - 2 * DAY, end, firstAt: end - 2 * DAY, coversRange: true, updatedAt: end, bucket: 'day', hours };
+      const bar = (values: number[], i: number) => ({ start: end - (2 - i) * DAY, end: end - (1 - i) * DAY, values });
+      calls['earnings.summary'] = vi.fn(async (q: { range: string }) => ({
+        ...at, range: q.range, keys: ['p2p', 'subscription'], bars: [bar([1, 0.5], 0), bar([2, 0.25], 1)], earned: 3.75,
+        byType: { p2p: 3, subscription: 0.75, unsorted: 0 }, bytes: 4e9, paid: 0, payouts: 0, lifetime: 3.75,
+        receipts: { ...none, nodes: 0, gaps: { inPeriod: 0, undated: 0 } },
+      }));
+      calls['earnings.nodes'] = vi.fn().mockResolvedValue([]);
+      calls['earnings.payouts'] = vi.fn().mockResolvedValue([]);
+      calls['earnings.payments'] = vi.fn().mockResolvedValue({ rows: [], total: 0, end });
+      calls['usage.summary'] = vi.fn(async (q: { range: string; split: string; measure: string }) => ({
+        ...at, ...amounts, range: q.range, split: q.split, measure: q.measure, keys: ['subscription', 'gb'], bars: [bar([1e9, 1e9], 0), bar([2e9, 0], 1)],
+        byPayment: { subscription: amounts, gb: zero, hour: zero, unknown: zero }, byProtocol: [], leasedSeconds: 0, leaseProviders: 1, incompleteNodes: 0,
+        people: { users: 3, fresh: 1, returning: 2, unnamed: 0, now: 1, nowUnnamed: 0, nowSessions: 1, nowNodes: 1, bars: [bar([2, 1], 0), bar([1, 0], 1)], byPayment: { subscription: 3, gb: 0, hour: 0, unknown: 0 } },
+      }));
+      calls['usage.nodes'] = vi.fn().mockResolvedValue([]);
+      calls['nodes.history'] = vi.fn().mockResolvedValue([]);
+    };
+    const card = (name: string) => screen.getByRole('region', { name });
+    const openTab = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Node pages' })).getByRole('button', { name }));
+    const legend = (root: HTMLElement) => [...root.querySelectorAll('.report-chart-legend dl > div')].map((d) => d.textContent);
+    const parts = (root: HTMLElement) => ({
+      legend: legend(root),
+      split: [...within(root).getByRole('group', { name: 'Split the chart by' }).querySelectorAll('button')].map((b) => b.textContent),
+      hours: root.querySelector('.er-hours')?.textContent,
+      facts: root.querySelector('.us-facts-row')?.textContent,
+      caption: root.querySelector('.er-chart-caption')?.textContent,
+    });
+
+    it.each([['Earnings', 'Earnings over time'], ['Usage', 'Traffic recorded over time']])('%s: the card on Overview is the card of the tab, which opens with its figures', async (tab, title) => {
+      figures();
+      mount();
+      await waitFor(() => expect(legend(card(title))).toHaveLength(4));
+      const before = parts(card(title));
+      expect(before.hours).toBeTruthy();
+      // One read for the card, and nothing read ahead for the tab.
+      expect(calls['earnings.summary']).toHaveBeenCalledTimes(1);
+      expect(calls['usage.summary']).toHaveBeenCalledTimes(1);
+      for (const c of ['earnings.summary', 'usage.summary']) calls[c] = vi.fn(() => new Promise(() => undefined));
+      openTab(tab);
+      expect(parts(card(title))).toEqual(before);
+    });
+    it('reads the open sessions only while their chart is shown', async () => {
+      figures();
+      mount();
+      await waitFor(() => expect(legend(card('Earnings over time'))).toHaveLength(4));
+      expect(calls['nodes.history']).not.toHaveBeenCalled();
+      fireEvent.click(within(card('Traffic recorded over time')).getByRole('button', { name: 'Open sessions over time' }));
+      await waitFor(() => expect(calls['nodes.history']).toHaveBeenCalledTimes(1));
+    });
+    it('shows a range seen before at once, and never the figures of another range', async () => {
+      figures();
+      mount();
+      const range = (name: string) => fireEvent.click(within(screen.getByRole('group', { name: 'Earnings range' })).getByRole('button', { name }));
+      const both = ['Earnings over time', 'Traffic recorded over time'];
+      await waitFor(() => both.forEach((c) => expect(legend(card(c))).toHaveLength(4)));
+      range('7d');
+      both.forEach((c) => expect(card(c).querySelector('.er-chart-loading')).not.toBeNull());
+      await waitFor(() => both.forEach((c) => expect(legend(card(c))).toHaveLength(4)));
+      range('24h');
+      both.forEach((c) => expect(legend(card(c))).toHaveLength(4));
+    });
+    it('a split chosen on the card is the split of the tab', async () => {
+      figures();
+      mount();
+      await waitFor(() => expect(legend(card('Earnings over time'))).toHaveLength(4));
+      fireEvent.click(within(card('Earnings over time')).getByRole('button', { name: 'Total' }));
+      openTab('Earnings');
+      expect((await screen.findByRole('group', { name: 'Split the chart by' })).querySelector('[aria-pressed=true]')?.textContent).toBe('Total');
+    });
+    it('says who is connected now under the users', async () => {
+      figures();
+      mount();
+      await waitFor(() => expect(legend(card('Traffic recorded over time'))).toHaveLength(4));
+      fireEvent.click(within(card('Traffic recorded over time')).getByRole('button', { name: 'Users' }));
+      expect(legend(card('Users over time'))).toHaveLength(4);
+      expect(card('Users over time').textContent).toContain('1 connected now');
+      expect(calls['usage.summary']).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('can retry an unread earnings period from the node', async () => {
     calls['earnings.summary'] = vi.fn().mockRejectedValueOnce(Error('unavailable'))
-      .mockResolvedValue({ keys: [], bars: [], bucket: 'day', earned: 0 });
+      .mockResolvedValue({ keys: [], bars: [], bucket: 'day', earned: 0, hours: Array<number>(24).fill(0) });
+    calls['earnings.nodes'] = vi.fn().mockResolvedValue([]);
+    calls['earnings.payouts'] = vi.fn().mockResolvedValue([]);
     mount();
     const notice = (await screen.findByText('The earnings could not be read')).closest('[role=status]') as HTMLElement;
     expect(within(notice).getByText('unavailable')).toBeTruthy();
@@ -582,10 +749,22 @@ describe('Integrated node data and recovery', () => {
     const second = { ...first, id: 'n2', name: 'beta', moniker: 'beta', balanceDVPN: 9.654321 };
     act(() => useApp.setState({ nodes: [first, second], route: { name: 'nodes' } }));
     fireEvent.click(await screen.findByTitle('beta'));
-    for (const name of ['Overview', 'Earnings', 'Usage', 'Network', 'Activity', 'Wallet', 'Settings']) {
+    const header = screen.getByRole('heading', { name: 'beta' }).closest('header')!;
+    const refresh = within(header).getByRole('button', { name: 'Refresh node' });
+    const nodeActions = within(within(header).getByRole('group', { name: 'Node actions' }));
+    const restart = nodeActions.getByRole('button', { name: 'Restart' });
+    const stop = nodeActions.getByRole('button', { name: 'Stop' });
+    const remove = nodeActions.getByRole('button', { name: 'Remove node' });
+    for (const name of ['Overview', 'Earnings', 'Usage', 'Network', 'Activity', 'Wallet', 'Settings', 'Overview']) {
       tab(name);
       expect(useApp.getState().route).toMatchObject({ name: 'node-details', id: 'n2' });
-      expect(screen.getByRole('heading', { name: 'beta' })).toBeTruthy();
+      expect(screen.getByRole('heading', { name: 'beta' }).closest('header')).toBe(header);
+      expect(within(header).getByRole('button', { name: 'Refresh node' })).toBe(refresh);
+      expect(nodeActions.getByRole('button', { name: 'Restart' })).toBe(restart);
+      expect(nodeActions.getByRole('button', { name: 'Stop' })).toBe(stop);
+      expect(nodeActions.getByRole('button', { name: 'Remove node' })).toBe(remove);
+      expect(within(header).getByRole('button', { name, current: 'page' })).toBeTruthy();
+      if (name === 'Settings') expect(header.contains(screen.getByRole('navigation', { name: 'Node settings' }))).toBe(false);
       if (name === 'Overview') expect(screen.getByText('9.65+')).toBeTruthy();
     }
     await tick();
@@ -614,19 +793,25 @@ describe('Integrated node data and recovery', () => {
     tab('Wallet');
     await screen.findByText('Node payout');
     expect(screen.getByText('1.23')).toBeTruthy();
-    expect(screen.getByText('0.01')).toBeTruthy();
+    const revenueRow = screen.getByRole('heading', { name: 'Revenue (unwithdrawn)' }).closest('.wl-asset-row') as HTMLElement;
+    const sentinelRow = screen.getByRole('heading', { name: 'Sentinel' }).closest('.wl-asset-row');
+    expect(revenueRow.querySelector('.wl-coin img')?.getAttribute('src')).toBe(sentinelRow?.querySelector('.wl-coin img')?.getAttribute('src'));
+    expect(revenueRow.querySelector('.wl-coin img')?.getAttribute('src')).toBe('./brand/sentinel-shield-transparent.png');
+    expect(within(revenueRow).getByText('tDVPN')).toBeTruthy();
+    expect(within(revenueRow).getByText('0.01')).toBeTruthy();
     expect(screen.getByText('2.01')).toBeTruthy();
     expect(screen.queryByText('Different node payout')).toBeNull();
   });
 
-  it('keeps live and provider readings available when earnings history fails', async () => {
+  it('keeps live earnings readings available when earnings history fails', async () => {
     calls['earnings.subscriptions'] = vi.fn().mockResolvedValue({
       providers: [{ address: OTHER, leases: [], plans: [{ address: ME, nodeIds: ['n1'] }] }],
     });
     mount({}, { payers: ['one', 'one', 'two'], uncollectedDVPN: 1.234567, uncollectedLeaseDVPN: 1 });
     tab('Earnings');
     await screen.findByText('The earnings could not be read');
-    expect(await screen.findByTitle(ME)).toBeTruthy();
+    expect(screen.queryByText('In these plans')).toBeNull();
+    expect(calls['earnings.subscriptions']).not.toHaveBeenCalled();
     expect(screen.getByText('Users with an open payment channel').nextElementSibling?.textContent).toBe('2');
     expect(screen.getByText('Earned').nextElementSibling?.textContent).toBe('—');
     expect(screen.getByText('1.23 tDVPN')).toBeTruthy();
@@ -711,9 +896,9 @@ describe('Integrated node data and recovery', () => {
     mount();
     tab('Usage');
     fireEvent.click(screen.getByRole('button', { name: /^Open sessions over time$/ }));
-    const failure = await screen.findByText('Samples unavailable. Check connection.');
+    const failure = await screen.findByText('Could not load session history. Check the connection.');
     fireEvent.click(within(failure.closest('[role=status]') as HTMLElement).getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(screen.queryByText('Samples unavailable. Check connection.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Could not load session history. Check the connection.')).toBeNull());
     expect(calls['nodes.history']).toHaveBeenCalledTimes(2);
   });
 });

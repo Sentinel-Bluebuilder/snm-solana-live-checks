@@ -5,7 +5,7 @@ import { ReportHistory } from '../components/ReportHistory';
 import type { Route } from '../store/app';
 import { useRefreshing } from '../lib/use-refreshing';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { keepAnswer, keptAnswer, useKeptState } from '../lib/kept-answers';
+import { keepAnswer, keptAnswer } from '../lib/kept-answers';
 import { EARNINGS_RANGES, type DeployedNode, type EarningsBar, type EarningsRange, type NodeLiveStatus } from '../../../shared/types';
 import { averageDays } from '../lib/on-record';
 import {
@@ -30,11 +30,13 @@ import { ReportShareBar } from '../components/ReportShareBar';
 import { MIcon } from '../components/MIcon';
 import { CountryFlag } from '../components/CountryFlag';
 import { barLabel } from '../components/EarningsChart';
-import { UsageChart } from '../components/UsageChart';
+import { served, UsageChartFacts, UsageFactsStrip, UsageTrendCard } from '../components/UsageTrendCard';
+import { usagePageKeys, useUsageData } from '../lib/report-data';
 import { connectedOf, unnamedText, usersText } from '../lib/users';
 import { onNodeRead } from '../lib/node-read';
-import { UsersChart } from '../components/UsersChart';
-import { TablePager, useInventoryScroll, usePager } from '../components/TablePager';
+import { averageUsersText, mostUsersLabel, UsersChart } from '../components/UsersChart';
+import { DataViewport } from '../components/DataViewport';
+import { TablePager, TablePagerPlaceholder, useInventoryScroll, usePager } from '../components/TablePager';
 import { useApp } from '../store/app';
 import { countryName } from '../lib/country-name';
 import { relativeTime, shortAddr, fmtShare } from '../lib/format';
@@ -59,7 +61,7 @@ import {
 import { ReportNodeStatus, StatusChip } from './Nodes';
 import { reportStatusExamples } from '../lib/report-status-examples';
 import { type Msg, dateFormat, msg, numberFormat, t } from '../i18n';
-import { Figure } from './earnings-tabs/parts';
+import { Figure, reportGrid } from './earnings-tabs/parts';
 import './nodes.css';
 import './earnings.css';
 import './usage.css';
@@ -78,68 +80,10 @@ const day = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 const dateTime = dateFormat({ day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const clock = dateFormat({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const count = countFormat;
-const averageUsers = numberFormat({ maximumFractionDigits: 1 });
-const fractionalUsers = numberFormat({ maximumSignificantDigits: 2 });
 const perUser = numberFormat({ minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const hourLabel = (hour: number): string => clock.format(new Date(2024, 0, 1, hour % 24));
 const share = fmtShare;
 const ago = (at: number): string => relativeTime(new Date(at).toISOString());
-
-/** Every byte of a row, with those whose direction was not recorded. */
-const served = (u: { rx: number; tx: number; mixed: number }): number => usageBytes(u) + u.mixed;
-
-// ─── Data ───
-
-interface UsageData {
-  error?: string;
-  summary: UsageSummary | null;
-  rows: UsageNodeRow[];
-  state: 'loading' | 'ready' | 'error';
-  /** The view the figures are for; another one while the next answer loads, or when it failed. */
-  shown: UsageQuery | null;
-  /** Goes up with every answer, so opened rows and the user list are read again as well. */
-  loads: number;
-  reload: () => void;
-}
-
-/** The ledger's answer for a view; the last answer stays on screen while the next one loads. */
-function useUsageData(q: UsageQuery): UsageData {
-  // The last answer of this view shows at once after a reload or a remount, and is read again underneath.
-  const keyOf = `usage:${JSON.stringify(q)}`;
-  const [data, setData] = useState<Omit<UsageData, 'reload'>>(() => keptAnswer<Omit<UsageData, 'reload'>>(keyOf) ?? { summary: null, rows: [], state: 'loading', shown: null, loads: 0 });
-  const request = useRef(0);
-  const reload = useCallback(() => {
-    const mine = ++request.current;
-    async function read() {
-      try {
-        const summary = await window.api.usage.summary(q);
-        if (mine !== request.current) return;
-        const rows = await window.api.usage.nodes(q, summary.end);
-        if (mine === request.current) setData(d => {
-          const next = { summary, rows, state: 'ready' as const, shown: q, loads: d.loads + 1 };
-          keepAnswer(`usage:${JSON.stringify(q)}`, next);
-          return next;
-        });
-      } catch (err) {
-        console.warn('usage: read failed', err);
-        if (mine === request.current) setData(d => ({ ...d, state: 'error', error: err instanceof Error ? err.message : undefined }));
-      }
-    }
-    void read();
-  }, [q]);
-  useEffect(() => {
-    reload();
-    const every = window.setInterval(reload, 60_000);
-    // A node was read: the other pages show the new figures at once, so this one does as well.
-    const stop = onNodeRead(reload);
-    return () => {
-      ++request.current;
-      window.clearInterval(every);
-      stop();
-    };
-  }, [reload]);
-  return { ...data, reload };
-}
 
 // ─── Small parts ───
 
@@ -261,7 +205,8 @@ function FilterPanel({ id, filter, places, onChange, locked }: { id: string; loc
         () => set({ hosting: toggled(filter.hosting, k) }), k === 'cloud' ? t('Cloud') : k === 'local' ? t('Local') : t('Unknown'))))}
       {countries.length > 0 && group(t('Country'), countries.map((k) => option(k, Boolean(filter.country?.includes(k)), () => set({ country: toggled(filter.country, k) }), <><CountryFlag code={k} />{countryName(k)}</>)))}
       {nodes.length > 1 && group(t('Node'), (
-        <select className="field-input" aria-label={t('Node')} value={filter.nodeId?.[0] ?? ''} onChange={(e) => set({ nodeId: e.target.value ? [e.target.value] : undefined })}>
+        <select className="field-input name-select" aria-label={t('Node')}
+          title={nodes.find(n => n.nodeId === filter.nodeId?.[0])?.moniker ?? t('All nodes')} value={filter.nodeId?.[0] ?? ''} onChange={(e) => set({ nodeId: e.target.value ? [e.target.value] : undefined })}>
           <option value="">{t('All nodes')}</option>
           {nodes.map((n) => <option key={n.nodeId} value={n.nodeId}>{n.moniker}</option>)}
         </select>
@@ -282,7 +227,7 @@ function FilterChips({ filter, nodeName, onChange }: { filter: UsageFilter; node
   add('nodeId', filter.nodeId, nodeName);
   return chips.map((c) => (
     <span className="us-chip" key={c.key}>
-      <span className={c.kind === 'nodeId' ? 'node-name-label' : undefined} dir="auto" title={c.text}>{c.text}</span>
+      <span className={c.kind === 'nodeId' ? 'node-name-label' : 'row-text'} dir="auto" title={c.text}>{c.text}</span>
       <button type="button" onClick={c.remove} aria-label={t('Remove filter {name}', { name: c.text })} title={t('Remove filter {name}', { name: c.text })}><MIcon name="close" size={14} /></button>
     </span>
   ));
@@ -339,91 +284,6 @@ function PaidCard({ summary, unit, filter, onFilter, standalone }: { standalone?
   );
 }
 
-function FactGroup({ label, heading, children }: { label: string; heading: boolean; children: ReactNode }) {
-  if (!heading) return <>{children}</>;
-  return <div className="us-history-group">
-    <h3 className="card-title">{label}</h3>
-    <dl className="er-chart-summary" aria-label={label}>{children}</dl>
-  </div>;
-}
-
-function UsageChartFacts({ summary, unfilteredLeases, underChart = false }: { summary: UsageSummary; unfilteredLeases: boolean; underChart?: boolean }) {
-  const bytes = served(summary);
-  const total = summary.measure === 'data' ? bytes : summary.seconds;
-  const unit = unitFor(summary.measure, total);
-  const dataUnit = unitFor('data', bytes);
-  const days = averageDays(summary);
-  const barTotal = (b: EarningsBar): number => b.values.reduce((s, v) => s + v, 0);
-  const best = summary.bars.reduce<EarningsBar | undefined>((top, b) => (barTotal(b) > (top ? barTotal(top) : 0) ? b : top), undefined);
-
-  const Container = underChart ? 'dl' : 'div';
-  return (
-    <Container className="us-chart-facts">
-        <FactGroup label={t('Traffic')} heading={!underChart}>
-          {!underChart && <div className="us-traffic-total"><dt>{t('Total')}</dt><dd>{withUnit(bytes, dataUnit)}</dd></div>}
-          <div><dt>{t('Downloaded by users')}</dt><dd>{withUnit(summary.tx, dataUnit)}</dd></div>
-          <div><dt>{t('Uploaded by users')}</dt><dd>{withUnit(summary.rx, dataUnit)}</dd></div>
-          {!underChart && summary.mixed > 0 && <div><dt>{t('Direction not recorded')}</dt><dd>{withUnit(summary.mixed, dataUnit)}</dd></div>}
-        </FactGroup>
-      <FactGroup label={t('Trend')} heading={!underChart}>
-        <div><dt>{t('Average per day')}</dt><dd>{days === undefined ? '—' : withUnit(total / days, unit)}</dd></div>
-        <div><dt>{t('Previous period')}</dt><dd>{summary.previous === undefined ? '—' : withUnit(summary.previous, unit)}</dd></div>
-        {best && !underChart && (
-          <div>
-            <dt>{summary.bucket === 'hour' ? t('Best hour') : summary.bucket === 'day' ? t('Best day') : t('Best week')}</dt>
-            <dd title={withUnit(barTotal(best), unit)}>{barLabel(best, summary.bucket)}</dd>
-          </div>
-        )}
-        {/* Over 30 days this would repeat the total. */}
-        {!underChart && days !== undefined && summary.coversRange && summary.range !== '24h' && summary.range !== '30d' && bytes > 0 && (
-          <div><dt>{t('Estimate for 30 days, at the rate of this range')}</dt><dd>{withUnit((bytes / days) * 30, dataUnit)}</dd></div>
-        )}
-      </FactGroup>
-      <FactGroup label={t('Activity')} heading={!underChart}>
-        {!underChart && <div><dt>{t('Sessions')}</dt><dd>{count.format(summary.sessions)}</dd></div>}
-        <div><dt>{t('Average per session')}</dt><dd>{summary.sessions > 0 ? duration(summary.seconds / summary.sessions) : '—'}</dd></div>
-        <div>
-          <dt>{t('Provider leases')}</dt>
-          <dd>{summary.leaseProviders === 0 ? t('No provider leases') : summary.leaseProviders === 1 ? t('{count} leasing provider', { count: 1 }) : t('{count} leasing providers', { count: count.format(summary.leaseProviders) })}
-            {unfilteredLeases && <small className="er-detail-note">{t('All payment types and protocols')}</small>}
-          </dd>
-        </div>
-      </FactGroup>
-    </Container>
-  );
-}
-
-/** By local hour of day, 24 cells, midnight first. */
-function BusiestHours({ hours, measure }: { hours: readonly number[]; measure: UsageMeasure }) {
-  const [selected, setSelected] = useState<number | null>(null);
-  const top = Math.max(...hours);
-  if (!(top > 0)) return null;
-  const best = hours.indexOf(top);
-  const hour = selected ?? best;
-  const sum = hours.reduce((total, value) => total + value, 0);
-  const unit = unitFor(measure, top);
-  const reading = {
-    from: hourLabel(hour), to: hourLabel(hour + 1),
-    amount: withUnit(hours[hour], unit), share: fmtShare(hours[hour], sum),
-  };
-  return (
-    <div className="er-hours">
-      <div className="er-hours-title">{t('Busiest hours')}</div>
-      <div className="er-hours-cells us-hour-cells" role="group" aria-label={t('Usage by hour of the day')}>
-        {hours.map((value, h) => {
-          const label = `${hourLabel(h)} – ${hourLabel(h + 1)}: ${withUnit(value, unit)}`;
-          return <button type="button" key={h} onClick={() => setSelected(h)} aria-pressed={hour === h}
-            aria-label={label} title={label} style={{ '--hour-intensity': value > 0 ? 0.18 + 0.82 * (value / top) : 0.06 } as CSSProperties} />;
-        })}
-      </div>
-      <div className="er-hours-axis" aria-hidden>{[0, 6, 12, 18].map((h) => <span key={h}>{hourLabel(h)}</span>)}</div>
-      <p className="er-hours-note" aria-live="polite">{hour === best
-        ? t('Peak usage was {from}–{to} ({amount}, {share} of total).', reading)
-        : t('From {from} to {to}, usage was {amount} ({share} of total).', reading)}</p>
-    </div>
-  );
-}
-
 // ─── Users ───
 // One user is one wallet. Sessions whose user the node did not name are never shown as users: they
 // turn a count into "at least" and are written out beside it.
@@ -456,7 +316,7 @@ function UsageTabStats({ tab, summary }: { tab: 'Users' | 'Sessions'; summary: U
   );
 }
 
-function UsersCard({ summary, filter, onFilter }: { summary: UsageSummary; filter: UsageFilter; onFilter: (f: UsageFilter) => void }) {
+function UsersCard({ nodeId, summary, filter, onFilter }: { nodeId?: string; summary: UsageSummary; filter: UsageFilter; onFilter: (f: UsageFilter) => void }) {
   const { people } = summary;
   const only = filter.paidBy?.length === 1 ? filter.paidBy[0] : undefined;
   const types = PAID_BY.filter(method => method !== 'unknown' || only === 'unknown' || people.byPayment.unknown > 0 || summary.byPayment.unknown.sessions > 0);
@@ -470,7 +330,7 @@ function UsersCard({ summary, filter, onFilter }: { summary: UsageSummary; filte
   }
   const mean = people.bars.length ? userPeriods / people.bars.length : 0;
   return (
-    <div className="er-grid">
+    <div className={reportGrid(nodeId, 'er-grid')}>
       <section className="card er-card" aria-labelledby="us-users-title">
         <header className="card-header er-card-h us-trend-header">
           <h2 className="card-title" id="us-users-title">{t('Users over time')}</h2>
@@ -512,13 +372,13 @@ function UsersCard({ summary, filter, onFilter }: { summary: UsageSummary; filte
         </div>
         <dl className="us-payment-stats">
           <div>
-            <dt>{summary.bucket === 'hour' ? t('Most users in an hour') : summary.bucket === 'day' ? t('Most users in a day') : t('Most users in a week')}</dt>
+            <dt>{mostUsersLabel(summary.bucket)}</dt>
             <dd>{best ? count.format(peak) : '—'}</dd>
             {best && <dd><bdi>{barLabel(best, summary.bucket)}</bdi></dd>}
           </div>
           <div>
             <dt>{summary.bucket === 'hour' ? t('Average hourly users') : summary.bucket === 'day' ? t('Average daily users') : t('Average weekly users')}</dt>
-            <dd>{best ? (mean < 1 ? fractionalUsers : averageUsers).format(mean) : '—'}</dd>
+            <dd>{best ? averageUsersText(mean) : '—'}</dd>
             {best && <dd>{t(RANGE_LABEL[summary.range])}</dd>}
           </div>
         </dl>
@@ -527,56 +387,82 @@ function UsersCard({ summary, filter, onFilter }: { summary: UsageSummary; filte
   );
 }
 
+interface UsagePageWindow {
+  offset: number;
+  limit: number;
+}
+
+function useUsageTablePage<T extends { total: number }>(
+  preference: string, scope: unknown, selection: object, defaultSelection: boolean,
+  read: (page: UsagePageWindow) => Promise<T>,
+) {
+  const { cacheKey, selectionKey: key } = usagePageKeys(preference, scope, selection);
+  const [answer, setAnswer] = useState(() => keptAnswer<UsagePageWindow & { key: string; data: T }>(cacheKey));
+  const current = answer?.key === key ? answer : null;
+  const pager = usePager(current?.data.total ?? 0, preference);
+  const { rowStart: offset, pageSize: limit } = pager;
+  const list = current?.offset === offset && current.limit === limit ? current.data : undefined;
+  const [attempt, setAttempt] = useState(0);
+  const request = useMemo(() => ({ key, offset, limit, read, attempt }), [key, offset, limit, read, attempt]);
+  const [result, setResult] = useState<{ request: typeof request; failed: boolean }>();
+  useEffect(() => {
+    let active = true;
+    const { walletEpoch } = useApp.getState();
+    const currentWallet = () => active && useApp.getState().walletEpoch === walletEpoch;
+    const { offset, limit } = request;
+    Promise.resolve().then(() => request.read({ offset, limit })).then(data => {
+      if (!currentWallet()) return;
+      const next = { key: request.key, offset, limit, data };
+      // Keep the opening page for a return visit, even if the last page viewed was later in the table.
+      if (offset === 0 && defaultSelection) keepAnswer(cacheKey, next);
+      setAnswer(next);
+      setResult({ request, failed: false });
+    }, (err: unknown) => {
+      console.warn('usage: page could not be read', err);
+      if (currentWallet()) setResult({ request, failed: true });
+    });
+    return () => { active = false; };
+  }, [request, cacheKey, defaultSelection]);
+  const finished = result?.request === request;
+  const failed = finished && result.failed;
+  return { pager, list, failed, ready: finished && !failed, retry: () => setAttempt(n => n + 1) };
+}
+
 function UsersTable({ query, end, version, people, onExport, places }: { places: ReadonlyMap<string, Place>; onExport:(selection:UsageTableSelection)=>void; query: UsageQuery; end: number; version: number; people: UsagePeople }) {
   const { measure } = query;
   const connected = connectedOf(people);
   const [chosen, setChosen] = useState<{ key: UserSort; up: boolean } | null>(null);
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState<string | null>(null);
-  const [list, setList] = useKeptState<UsageUsers | null>(`usage-users:${JSON.stringify(query)}`, null);
-  const [failed, setFailed] = useState(false);
-  const pager = usePager(list?.total ?? 0, 'usage.users.pageSize');
   const by = chosen ?? { key: measure, up: false };
-  // Another search starts on its first page.
+  const typed = search.replace(/[^0-9A-Za-z]/g, '').slice(0, 44);
+  const selection = { sort: by.key, up: by.up, search: typed || undefined };
+  const read = useCallback((page: UsagePageWindow) =>
+    window.api.usage.users(query, { ...page, sort: by.key, up: by.up, search: typed || undefined }, end),
+  [query, by.key, by.up, typed, end, version]);
+  const { pager, list, failed, ready, retry } = useUsageTablePage<UsageUsers>(
+    'usage.users.pageSize', query, selection, !chosen && !typed, read,
+  );
   const find = (text: string): void => {
     setSearch(text);
     pager.setPage(0);
   };
-  const typed = search.replace(/[^0-9A-Za-z]/g, '').slice(0, 44);
-  const page = useMemo(() => ({ limit: pager.pageSize, offset: pager.rowStart, sort: by.key, up: by.up, search: typed || undefined }), [pager.pageSize, pager.rowStart, by.key, by.up, typed]);
-  const request = useMemo(() => ({ query, page, end, version }), [query, page, end, version]);
-  const [completed, setCompleted] = useState<typeof request>();
-  useEffect(() => {
-    let live = true;
-    window.api.usage.users(request.query, request.page, request.end).then(
-      (u) => {
-        if (!live) return;
-        setList(u);
-        setCompleted(request);
-        setFailed(false);
-      },
-      (err: unknown) => {
-        console.warn('usage: users not read', err);
-        if (live) setFailed(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [request]);
   const rows = list?.rows ?? [];
   const data = unitFor('data', rows.reduce((m, u) => Math.max(m, usageBytes(u)), 0));
   const time = unitFor('time', rows.reduce((m, u) => Math.max(m, u.seconds), 0));
   const head = (key: UserSort, label: string, className: string, unit?: string) => (
     <th scope="col" className={className} aria-sort={by.key === key ? (by.up ? 'ascending' : 'descending') : 'none'}>
-      <button type="button" className="er-sort" onClick={() => setChosen({ key, up: by.key === key ? !by.up : false })}>
+      <button type="button" className="er-sort" onClick={() => {
+        setChosen({ key, up: by.key === key ? !by.up : false });
+        pager.setPage(0);
+      }}>
         <span>{label}{unit && <> <span className="er-unit">({unit})</span></>}</span>
         {by.key === key && <MIcon name={by.up ? 'arrow_upward' : 'arrow_downward'} size={12} />}
       </button>
     </th>
   );
   return (
-    <section className="card er-card us-user-list" aria-labelledby="us-userlist-title">
+    <section className="card er-card us-user-list data-panel" aria-labelledby="us-userlist-title">
       <header className="us-users-h">
         <div className="us-users-intro">
           <h2 id="us-userlist-title" title={t('Traffic and duration cover the full sessions that overlapped this period.')}>{t('Users')} <span>{usersText(people.users, people.unnamed)}</span></h2>
@@ -593,7 +479,7 @@ function UsersTable({ query, end, version, people, onExport, places }: { places:
           <input className="field-input" value={search} onChange={(e) => find(e.target.value)} placeholder={t('Search wallet address')} aria-label={t('Search users')} />
           {search && <button type="button" className="act-clear" onClick={() => find('')} title={t('Clear search')} aria-label={t('Clear search')}><MIcon name="close" size={14} /></button>}
         </div>
-        <button className="btn btn-ghost btn-sm" disabled={!list?.total || failed || completed !== request} onClick={() => onExport({ search: page.search, sort: page.sort, up: page.up })}><MIcon name="download" size={14}/>{t('Export this table')}</button>
+        <button className="btn btn-ghost btn-sm" disabled={!list?.total || !ready} onClick={() => onExport(selection)}><MIcon name="download" size={14}/>{t('Export this table')}</button>
       </div>
       {people.unnamed > 0 && list && list.unnamed.sessions > 0 && (
         <p className="er-attention">
@@ -601,7 +487,8 @@ function UsersTable({ query, end, version, people, onExport, places }: { places:
           <span>{unnamedText(list.unnamed.sessions)} {t('They are not in this list: {data} in {time}.', { data: withUnit(usageBytes(list.unnamed), unitFor('data', usageBytes(list.unnamed))), time: duration(list.unnamed.seconds) }).replace(/\.\.$/, '.')}</span>
         </p>
       )}
-      <div className="us-user-scroll">
+      <DataViewport className="us-user-scroll" empty={!rows.length || failed}
+        fullPage={!failed && !open && rows.length === pager.pageSize} key={pager.page + ":" + pager.pageSize}>
       <table className="tbl er-table us-users">
         <thead>
           <tr>
@@ -651,12 +538,13 @@ function UsersTable({ query, end, version, people, onExport, places }: { places:
           );
         })}
       </table>
-      </div>
-      {failed ? <p className="er-none er-none-pad">{t('The users could not be read.')}</p>
-        : !list ? <Skeleton height={160} />
-          : rows.length === 0 ? <p className="er-none er-none-pad">{typed ? t('No user matches.') : people.unnamed > 0 ? t('No user is known by name in this range.') : t('No users in this range.')}</p>
+      {failed ? <div className="er-none data-state" role="alert"><span>{t('The users could not be read.')}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t('Retry')}</button></div>
+        : !list ? <p className="loading-state data-state" role="status">{t('Loading…')}</p>
+          : rows.length === 0 ? <p className="er-none data-state" role="status">{typed ? t('No user matches.') : people.unnamed > 0 ? t('No user is known by name in this range.') : t('No users in this range.')}</p>
             : null}
-      {rows.length > 0 && !failed && <TablePager pager={pager} allowJump />}
+      </DataViewport>
+      <TablePager pager={pager} status={failed ? 'unavailable' : !list ? 'loading' : undefined} />
     </section>
   );
 }
@@ -707,47 +595,25 @@ const place = (r: Row): string => (r.target === 'local' ? t('This computer') : (
 
 /** The sessions of one node, or of one user on all nodes. */
 function Sessions({ nodeId, user, query, end, version, onExport, places }: { places: ReadonlyMap<string, Place>; onExport?:(selection:UsageTableSelection)=>void; nodeId?: string; user?: string; query: UsageQuery; end: number; version: number }) {
-  const [list, setList] = useKeptState<{ total: number; rows: UsageSessionRow[] } | null>(`usage-sessions:${JSON.stringify([nodeId ?? null, user ?? null, query])}`, null);
-  const [failed, setFailed] = useState(false);
-  const pager = usePager(list?.total ?? 0, 'usage.sessions.pageSize');
-  const tableScroll = useInventoryScroll(pager);
   const fitPage = Boolean(onExport && !nodeId);
   const showNode = fitPage || Boolean(user);
   const Container = onExport ? 'section' : 'div';
-  const [search,setSearch]=useState('');
-  const [sort,setSort]=useState<SessionSort>('started');
-  const [up,setUp]=useState(false);
-  const selection=useMemo(()=>({search:search.trim()||undefined,sort,up}),[search,sort,up]);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SessionSort>('started');
+  const [up, setUp] = useState(false);
+  const selection = useMemo(() => ({ search: search.trim() || undefined, sort, up }), [search, sort, up]);
   const exportable = Boolean(onExport);
-  const request = useMemo(() => ({
-    query: nodeId ? { ...query, filter: { ...query.filter, nodeId: [nodeId] } } : query,
-    page: { limit: pager.pageSize, offset: pager.rowStart, user, ...(exportable ? selection : {}) },
-    end,
-    version,
-  }), [nodeId, query, pager.pageSize, pager.rowStart, user, exportable, selection, end, version]);
-  const [completed, setCompleted] = useState<typeof request>();
-
-  useEffect(() => {
-    let live = true;
-    window.api.usage.sessions(request.query, request.page, request.end).then(
-      (r) => {
-        if (!live) return;
-        setList(r);
-        setCompleted(request);
-        setFailed(false);
-      },
-      (err: unknown) => {
-        console.warn('usage: sessions not read', nodeId ?? user, err);
-        if (live) setFailed(true);
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [request, nodeId, user]);
+  const read = useCallback((page: UsagePageWindow) => window.api.usage.sessions(
+    nodeId ? { ...query, filter: { ...query.filter, nodeId: [nodeId] } } : query,
+    { ...page, user, ...(exportable ? selection : {}) }, end),
+  [nodeId, user, query, exportable, selection, end, version]);
+  const { pager, list, failed, ready, retry } = useUsageTablePage<{ total: number; rows: UsageSessionRow[] }>(
+    'usage.sessions.pageSize', [nodeId ?? null, user ?? null, query], selection, !selection.search && sort === 'started' && !up, read,
+  );
+  const tableScroll = useInventoryScroll(pager);
   const unit = unitFor('data', Math.max(0,...(list?.rows??[]).map(usageBytes)));
   return (
-    <Container className={onExport ? 'card er-card us-sessions' : 'us-sessions'}>
+    <Container className={onExport ? 'card er-card us-sessions data-panel' : 'us-sessions'}>
       {onExport && <header className="card-header er-card-h">
         <h2 className="card-title" title={t('Traffic and duration cover the full sessions that overlapped this period.')}>{t('Sessions')}</h2>
         <div className="er-tools">
@@ -756,9 +622,10 @@ function Sessions({ nodeId, user, query, end, version, onExport, places }: { pla
             <option value="started">{t('Started')}</option><option value="time">{t('Connected time')}</option><option value="data">{t('Data served')}</option>
           </select>
           <button className="btn btn-ghost btn-sm" aria-label={up?t('Ascending'):t('Descending')} onClick={()=>{setUp(!up);pager.setPage(0)}}><MIcon name={up?'arrow_upward':'arrow_downward'} size={16}/></button>
-          <button className="btn btn-ghost btn-sm" disabled={!list?.total || failed || completed !== request} onClick={() => onExport(selection)}><MIcon name="download" size={14}/>{t('Export this table')}</button>
+          <button className="btn btn-ghost btn-sm" disabled={!list?.total || !ready} onClick={() => onExport(selection)}><MIcon name="download" size={14}/>{t('Export this table')}</button>
         </div></header>}
-      <div className={fitPage ? 'er-inventory-scroll' : 'us-session-scroll'} ref={fitPage ? tableScroll : undefined} key={`${pager.page}-${pager.pageSize}`}>
+      <DataViewport className={fitPage ? 'er-inventory-scroll' : 'us-session-scroll'} empty={!list?.rows.length || failed}
+        fullPage={!failed && list?.rows.length === pager.pageSize} viewportRef={fitPage ? tableScroll : undefined} key={`${pager.page}-${pager.pageSize}`}>
       <table className="tbl er-table">
         <thead>
           <tr>
@@ -794,13 +661,14 @@ function Sessions({ nodeId, user, query, end, version, onExport, places }: { pla
           ))}
         </tbody>
       </table>
-      {failed && <p className="er-none er-none-pad">{t('The sessions could not be read.')}</p>}
-      {!failed && !list && <Skeleton height={120} />}
+      {failed && <div className="er-none data-state" role="alert"><span>{t('The sessions could not be read.')}</span>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t('Retry')}</button></div>}
+      {!failed && !list && <p className="loading-state data-state" role="status">{t('Loading…')}</p>}
       {!failed && list?.total === 0 && (
-        <p className="er-none er-none-pad">{search ? t('No matching sessions.') : t('No sessions on record in this range.')}</p>
+        <p className="er-none data-state" role="status">{search ? t('No matching sessions.') : t('No sessions on record in this range.')}</p>
       )}
-      </div>
-      {!failed && !!list?.total && <TablePager pager={pager} allowJump />}
+      </DataViewport>
+      <TablePager pager={pager} status={failed ? 'unavailable' : !list ? 'loading' : undefined} />
     </Container>
   );
 }
@@ -849,6 +717,8 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
   }, [rows, filter, search, by.key, by.down]);
   const pager = usePager(shown.length, 'usage.nodes.pageSize', initial?.page);
   const tableScroll = useInventoryScroll(pager, initial);
+  const find = (text: string) => { setSearch(text); pager.setPage(0); };
+  const selectHosting = (next: NodeFilter) => { setFilter(next); pager.setPage(0); };
   const statusPreview = window.api.simulation?.active === true && pager.page === 0 && pager.pageSize === 25 && pager.rowEnd === 25
     ? reportStatusExamples() : undefined;
   function rememberList() {
@@ -867,7 +737,10 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
   const head = (key: SortKey, label: string, className: string, unit?: string, fullLabel?: string) => (
     <th scope="col" className={className} aria-sort={by.key === key ? (by.down ? 'descending' : 'ascending') : 'none'}>
       <button type="button" className="er-sort" title={fullLabel} aria-label={fullLabel}
-        onClick={() => setSort({ key, down: by.key === key ? !by.down : key !== 'moniker' })}>
+        onClick={() => {
+          setSort({ key, down: by.key === key ? !by.down : key !== 'moniker' });
+          pager.setPage(0);
+        }}>
         <span>{label}{unit && <> <span className="er-unit">({unit})</span></>}</span>
         {by.key === key && <MIcon name={by.down ? 'arrow_downward' : 'arrow_upward'} size={11} />}
       </button>
@@ -883,7 +756,7 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
     </td>
   );
   return (
-    <section className="card er-card er-inventory" aria-labelledby="us-nodes-title">
+    <section className="card er-card er-inventory data-panel" aria-labelledby="us-nodes-title">
       <header className="card-header er-card-h">
         <div className="node-report-heading">
           <h2 className="card-title" id="us-nodes-title">{t('Usage by node')}</h2>
@@ -894,14 +767,14 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
             columns:'node_id node host country users unnamed_sessions data_bytes downloaded_bytes uploaded_bytes unknown_direction_bytes connected_seconds sessions leased_seconds last_used_at'.split(' '),
             rows:shown.map(r=>[r.nodeId,r.moniker,r.host??'',r.country??'',r.users,r.unnamed,r.bytes,r.tx,r.rx,r.mixed,r.seconds,r.sessions,r.leasedSeconds,r.lastUsedAt?new Date(r.lastUsedAt).toISOString():''])
           })}/>
-          <Segmented label={t('Filter by hosting')} value={filter} onChange={setFilter}
+          <Segmented label={t('Filter by hosting')} value={filter} onChange={selectHosting}
             options={[['all', t('All'), counts.all], ['local', t('Local'), counts.local], ['cloud', t('Cloud'), counts.cloud], ['removed', t('Removed'), counts.removed]]} />
           <div className="act-search er-search" data-placeholder={searchPlaceholder}>
             <span className="act-search-ic" aria-hidden><MIcon name="search" size={16} /></span>
-            <input className="field-input" value={search} onChange={(e) => setSearch(e.target.value)}
+            <input className="field-input" value={search} onChange={(e) => find(e.target.value)}
               placeholder={searchPlaceholder} aria-label={t('Search nodes')} />
             {search && (
-              <button type="button" className="act-clear" onClick={() => setSearch('')} title={t('Clear search')} aria-label={t('Clear search')}><MIcon name="close" size={14} /></button>
+              <button type="button" className="act-clear" onClick={() => find('')} title={t('Clear search')} aria-label={t('Clear search')}><MIcon name="close" size={14} /></button>
             )}
           </div>
         </div>
@@ -914,7 +787,7 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
             : t('{count} nodes list only their newest 500 sessions, so their totals may be low. Restart them to update their image.', { count: summary.incompleteNodes })}</span>
         </p>
       )}
-      <div className="er-inventory-scroll" ref={tableScroll} key={`${pager.page}-${pager.pageSize}`}>
+      <DataViewport className="er-inventory-scroll" empty={shown.length === 0} fullPage={pager.fullPage} viewportRef={tableScroll} key={`${pager.page}-${pager.pageSize}`}>
       <table className="tbl er-table er-inventory-table us-nodes" data-status-preview={statusPreview ? true : undefined}>
         <thead>
           <tr>
@@ -947,7 +820,7 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
                 </td>
                 <td className="er-node-status">
                   {example
-                    ? <StatusChip {...example} report compact />
+                    ? <StatusChip {...example} report />
                     : <ReportNodeStatus node={r.node} status={r.status} removedAt={r.removedAt} />}
                 </td>
                 <td className="er-r er-strong" title={r.unnamed > 0 ? unnamedText(r.unnamed) : undefined}>{usersText(r.users, r.unnamed)}</td>
@@ -962,18 +835,14 @@ function NodesCard({ initial, rows, summary, query, onReport }: { initial?: Usag
           );
         })}
       </table>
-      </div>
-      {shown.length === 0 && <p className="er-none er-none-pad">{rows.length === 0 && !isFiltered(query.filter) ? t('No nodes yet.') : t('No nodes match.')}</p>}
-      {shown.length > 0 && <TablePager pager={pager} allowJump />}
+      {shown.length === 0 && <p className="er-none data-state" role="status">{rows.length === 0 && !isFiltered(query.filter) ? t('No nodes yet.') : t('No nodes match.')}</p>}
+      </DataViewport>
+      <TablePager pager={pager} />
     </section>
   );
 }
 
 // ─── Page ───
-
-const SPLITS: ReadonlyArray<readonly [UsageSplit, Msg]> = [
-  ['payment', msg('Payment')], ['protocol', msg('Protocol')], ['node', msg('Node')], ['hosting', msg('Hosting')], ['country', msg('Country')], ['direction', msg('Direction')],
-];
 
 type UsageRoute = Extract<Route,{name:'usage'}>;
 export function Usage({ report, onReportChange }: {
@@ -1084,7 +953,7 @@ export function Usage({ report, onReportChange }: {
   };
 
   const header = (
-    <PageHeader toolbarOnly={!!onReportChange} title={onReportChange ? t('Usage') : nodeId?(places.get(nodeId)?.moniker??report?.moniker??nodeId):t('Usage')}
+    <PageHeader headingLevel={onReportChange ? 2 : 1} title={onReportChange ? t('Usage') : nodeId?(places.get(nodeId)?.moniker??report?.moniker??nodeId):t('Usage')}
       titleAction={!onReportChange && nodeId && nodes.some(n => n.id === nodeId) ? {
         label: t('Open node'),
         onClick: () => navigate({ name: 'node-details', id: nodeId, reports: { range, usage: { tab, view, historyView } } }),
@@ -1109,17 +978,22 @@ export function Usage({ report, onReportChange }: {
   // when the figures arrive (screen audit 2026-12-16).
   const tabNav = <nav className="workspace-nav report-nav" aria-label={t('Usage')}>{(['Overview',...(!nodeId?['Nodes' as const]:[]),'Users','Sessions','History'] as const).map(name=><button key={name} aria-current={tab===name?'page':undefined} onClick={()=>setTab(name)}>{name==='History'?t('History'):t(name)}</button>)}</nav>;
   if (!summary) {
+    const pageSizeKey = { Overview: undefined, Nodes: 'usage.nodes.pageSize', Users: 'usage.users.pageSize', Sessions: 'usage.sessions.pageSize', History: 'usage.history.pageSize' }[tab];
     return (
-      <div className="er-page us-page">
+      <div className={`er-page us-page data-page${nodeId ? ' er-node-report us-node-report' : ''}`}>
         <div className="er-page-heading">{header}<div className="us-report-toolbar">{tabNav}</div></div>
-        {state === 'error' ? (
-          <div className="card"><div className="empty-state">
-            <MIcon name="error" size={24} />
-            <div className="empty-state-title">{t('The usage could not be read')}</div>
-            {error && <div className="empty-state-body">{t(error)}</div>}
-            <button type="button" className="btn btn-secondary" onClick={reload}>{t('Retry')}</button>
-          </div></div>
-        ) : <><Skeleton height={104} /><Skeleton height={320} /><Skeleton height={240} /></>}
+        <div className="card data-panel">
+          {state === 'error' ? (
+            <div className="empty-state data-state" role="alert">
+              <MIcon name="error" size={24} />
+              <div className="empty-state-title">{t('The usage could not be read')}</div>
+              {error && <div className="empty-state-body">{t(error)}</div>}
+              <button type="button" className="btn btn-secondary" onClick={reload}>{t('Retry')}</button>
+            </div>
+          ) : <Skeleton height={320} />}
+          {pageSizeKey && <TablePagerPlaceholder key={pageSizeKey} storageKey={pageSizeKey}
+            status={state === 'error' ? 'unavailable' : 'loading'} />}
+        </div>
       </div>
     );
   }
@@ -1131,15 +1005,22 @@ export function Usage({ report, onReportChange }: {
   const time = unitFor('time', summary.seconds);
   const lease = unitFor('time', summary.leasedSeconds);
   const now = summary.measure === 'data' ? bytes : summary.seconds;
-  const chartSplits = SPLITS.filter(([key]) => key !== 'direction' || measure === 'data')
-    .map(([key, label]) => [key, t(label)] as const);
   const unfilteredLeases = Boolean(shown?.filter.paidBy || shown?.filter.protocol);
   const changed = range !== DEFAULT_VIEW.range || measure !== DEFAULT_VIEW.measure || split !== DEFAULT_VIEW.split || hasChips;
   const resetView = changed && <button type="button" className="er-link" onClick={() => setView(DEFAULT_VIEW)}>{t('Reset view')}</button>;
 
-  const layoutClass = (tab === 'Nodes' || tab === 'Sessions') && !nodeId ? ' er-inventory-page' : tab === 'Overview' && !onReportChange ? ' report-overview-page us-overview' : '';
+  const figures = (
+    <section className="er-strip report-summary" aria-label={t('Usage summary')}>
+      <Figure label={t('Users')} unit={null} value={usersText(summary.people.users, summary.people.unnamed)}
+        hint={summary.people.unnamed > 0 ? t('Minimum users this period') : t('Unique wallets this period')} />
+      <Figure label={t('Data served')} unit={data.name} value={inUnit(bytes, data)} hint={t('Uploads and downloads')} />
+      <Figure label={t('Connected time')} unit={time.name} value={inUnit(summary.seconds, time)} />
+      <Figure label={t('Leased time')} unit={lease.name} value={inUnit(summary.leasedSeconds, lease)} />
+    </section>
+  );
+  const layoutClass = (tab === 'Nodes' || tab === 'Sessions') && !nodeId ? ' er-inventory-page' : tab === 'Overview' ? ' report-overview-page us-overview' : '';
   return (
-    <div className={`er-page us-page${nodeId ? ' us-node-report' : ''}${layoutClass}`}>
+    <div className={`er-page us-page data-page${nodeId ? ' er-node-report us-node-report' : ''}${tab === 'History' ? ' data-page-fit' : ''}${layoutClass}`}>
       <div className="er-page-heading">
         {header}
         <div className="us-report-toolbar">
@@ -1169,44 +1050,19 @@ export function Usage({ report, onReportChange }: {
       {filtering && <FilterPanel id={filterPanelId} filter={filter} locked={!!nodeId} places={nodeId ? [] : [...places.values()]} onChange={(f) => setView({ filter: f })} />}
 
       {tab==='Overview'&&<>
-      <section className="er-strip report-summary" aria-label={t('Usage summary')}>
-        <Figure label={t('Users')} unit={null} value={usersText(summary.people.users, summary.people.unnamed)}
-          hint={summary.people.unnamed > 0 ? t('Minimum users this period') : t('Unique wallets this period')} />
-        <Figure label={t('Data served')} unit={data.name} value={inUnit(bytes, data)} hint={t('Uploads and downloads')} />
-        <Figure label={t('Connected time')} unit={time.name} value={inUnit(summary.seconds, time)} />
-        <Figure label={t('Leased time')} unit={lease.name} value={inUnit(summary.leasedSeconds, lease)} />
-      </section>
+      {figures}
 
-
-
-      <div className={`er-grid${nodeId ? ' us-node-overview' : ''}${nodeId && onReportChange ? '' : ' report-overview-grid'}`}>
-        {firstDeployment ? (
-          <div className="card"><div className="empty-state">
-            <span className="er-empty-icon"><MIcon name="data_usage" size={24} /></span>
-            <div className="empty-state-title">{t('No usage yet')}</div>
-            <div className="empty-state-body">{t('Deploy a node to start serving users. Their data and time are recorded here from the first session.')}</div>
-            <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'deploy-local' })}>{t('Deploy node')}</button>
-          </div></div>
-        ) : (
-          <section className="card er-card" aria-labelledby="us-chart-title">
-            <header className="card-header er-card-h us-chart-header">
-              <h2 className="card-title" id="us-chart-title">{t(summary.measure === 'data' ? 'Traffic recorded over time' : 'Connected time over time')}</h2>
-              <Segmented label={t('Split the chart by')} value={split} onChange={s => setView({ split: s })} options={chartSplits} />
-              <select className="field-input er-select us-chart-select" aria-label={t('Split the chart by')} value={split}
-                onChange={event => setView({ split: event.target.value as UsageSplit })}>
-                {chartSplits.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-              </select>
-            </header>
-            <div className="er-card-b">
-              <UsageChart summary={summary} nodeName={nodeName} height={nodeId ? 174 : undefined} note={summary.updatedAt ? t('Updated {when}', { when: ago(summary.updatedAt) }) : undefined} />
-              {nodeId && <UsageChartFacts summary={summary} unfilteredLeases={unfilteredLeases} underChart />}
-              {nodeId && summary.mixed > 0 && (summary.split !== 'direction' || summary.measure !== 'data') && <small className="sy-caption">
-                {t('Direction not recorded')}: {withUnit(summary.mixed, data)}
-              </small>}
+      <div className={reportGrid(nodeId, 'er-grid report-overview-grid')}>
+        <UsageTrendCard summary={firstDeployment ? null : summary} measure={measure} nodeName={nodeName}
+          split={split} onSplit={s => setView({ split: s })}
+          pending={firstDeployment && (
+            <div className="er-chart-empty report-start">
+              <p>{wallet?.address ? t('No usage yet') : t('No wallet yet')}</p>
+              <button type="button" className="btn btn-primary" onClick={() => navigate({ name: wallet?.address ? 'deploy-local' : 'wallet-setup' })}>
+                {wallet?.address ? t('Deploy node') : t('Create or restore a wallet')}
+              </button>
             </div>
-            <BusiestHours hours={summary.hours} measure={summary.measure} />
-          </section>
-        )}
+          )} />
         <div className={nodeId ? 'us-node-breakdowns' : 'card report-overview-side'}>
           <PaidCard standalone={!!nodeId} summary={summary} unit={unitFor(summary.measure, now)} filter={filter} onFilter={(f) => setView({ filter: f })} />
           {nodeId && <NodeProtocols summary={summary} unit={unitFor(summary.measure, now)} />}
@@ -1226,6 +1082,7 @@ export function Usage({ report, onReportChange }: {
                     <th scope="col">{t('Sessions')}</th>
                   </tr></thead>
                   <tbody>
+                    {rows.length === 0 && <tr className="report-empty-row"><td colSpan={5} className="er-none">{t('No nodes yet.')}</td></tr>}
                     {[...rows]
                       .sort((a, b) => shownQuery.measure === 'time' ? b.seconds - a.seconds : b.bytes - a.bytes)
                       .slice(0, 5)
@@ -1250,21 +1107,23 @@ export function Usage({ report, onReportChange }: {
                   </tbody>
                 </table>
               </div>
-              {rows.length === 0 && <p className="er-none er-none-pad">{t('No nodes match.')}</p>}
             </section>
           )}
         </div>
+        {nodeId && <UsageFactsStrip summary={summary} unfilteredLeases={unfilteredLeases} />}
       </div>
       </>}
       {tab==='Nodes'&&!nodeId&&<NodesCard initial={report?.list} rows={rows} summary={summary} query={shownQuery} onReport={openNodeReport}/>}
 
       {(tab === 'Users' || tab === 'Sessions') && <UsageTabStats tab={tab} summary={summary} />}
       {tab==='Users'&&<>
-      <UsersCard summary={summary} filter={filter} onFilter={(f) => setView({ filter: f })} />
+      <UsersCard nodeId={nodeId} summary={summary} filter={filter} onFilter={(f) => setView({ filter: f })} />
       <UsersTable places={places} onExport={selection=>void exportCsv('users',selection)} query={shownQuery} end={summary.end} version={loads} people={summary.people} />
       </>}
       {tab==='Sessions'&&<Sessions places={places} onExport={selection=>void exportCsv('sessions',selection)} key={JSON.stringify(shownQuery)} query={shownQuery} end={summary.end} nodeId={nodeId} version={loads}/>}
       {tab === 'History' && <>
+        {/* These figures are of the page's range, not of dates picked in the table. */}
+        {nodeId && !historyView.dates && figures}
         {!nodeId && (
           <section className="card us-history-summary" aria-labelledby="us-period-heading">
             <header className="card-header">

@@ -18,7 +18,7 @@ export function ReportShareRow({ children, className, detail, ...share }: Share 
     <tr className={className}>{children}</tr>
     <tr className="report-share-meter" aria-hidden={detail ? undefined : true}><td colSpan={3}>
       <ReportShareBar {...share} />
-      {detail && <small className="report-share-detail">{detail}</small>}
+      {detail && <small className="report-share-detail row-text">{detail}</small>}
     </td></tr>
   </>;
 }

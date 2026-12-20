@@ -8,6 +8,8 @@
   padding: 12px 16px 2px;
 }
 .ac-query-row .ac-search { flex: 1 1 230px; }
+.ac-query-row .nd-protocol { min-inline-size: 0; max-inline-size: 100%; }
+.ac-query-row .nd-protocol .name-select { inline-size: min(150px, 100%); min-inline-size: 0; }
 .ac-types { flex-wrap: wrap; }
 
 .ac-table {
@@ -37,7 +39,6 @@
 .tbl.ac-table .ac-status-row:hover { background: transparent; }
 .ac-status-row .empty-state { padding-block: 40px; }
 
-main > div:has(> .ac-page), .ac-page { height: 100%; }
 .ac-page { min-height: 0; }
 .ac-page .ac-card {
   display: flex;
@@ -46,11 +47,7 @@ main > div:has(> .ac-page), .ac-page { height: 100%; }
 }
 .ac-page .ac-card > :not(.ac-scroll) { flex: none; }
 .ac-page .ac-scroll { min-height: 0; }
-.ac-page .ac-card:has(.ac-full-ten),
-.ac-page .ac-scroll:has(.ac-full-ten) { flex: 1; }
-.ac-full-ten { height: 100%; }
 .ac-ten { --tbl-row-tall: auto; }
-.ac-ten thead, .ac-ten .ac-day { height: 1px; }
 .tbl.ac-ten tbody td { padding-block: 2px; }
 .ac-ten .tbl-line { line-height: 16px; }
 .ac-ten .tbl-sub { line-height: 14px; }

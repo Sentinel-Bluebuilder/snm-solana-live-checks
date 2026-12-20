@@ -22,7 +22,7 @@ export function forgetKeptAnswers(): void {
 (globalThis as { __nmForgetKeptAnswers?: () => void }).__nmForgetKeptAnswers = forgetKeptAnswers;
 
 function answerKey(key: string): string {
-  return `${useApp.getState().wallet?.address ?? ''}|${window.api.simulation?.active ? 'sim' : 'live'}|${key}`;
+  return `${useApp.getState().wallet?.address ?? ''}|${window.api?.simulation?.active ? 'sim' : 'live'}|${key}`;
 }
 /** The last answer of `key` for this wallet and mode, if one was kept. */
 export function keptAnswer<T>(key: string): T | undefined {

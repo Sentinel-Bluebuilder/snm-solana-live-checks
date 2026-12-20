@@ -134,15 +134,16 @@
   grid-area: icon; display: grid; place-items: center; inline-size: 34px; block-size: 34px; border-radius: 8px;
   background: var(--tone-dim); color: var(--tone-text);
 }
-.gv-link-title { grid-area: title; font-size: 15px; font-weight: 600; line-height: 1.25; }
+.gv-link-title { grid-area: title; font-size: 15px; font-weight: 500; line-height: 1.25; }
 .gv-link-state { grid-area: state; font-size: 12px; color: var(--tone-text); line-height: 1.25; }
 
 .gv-evidence {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
-  grid-template-rows: minmax(0, 1fr);
-  block-size: 92px;
+  grid-template-rows: auto;
+  /* Grows with its text: a fixed height put a 16 px scroll inside a page that scrolls itself. */
+  min-block-size: 92px;
   column-gap: 12px;
   padding: 0 16px 8px;
 }
@@ -159,13 +160,10 @@
 }
 .gv-evidence-content {
   min-inline-size: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  scrollbar-gutter: stable;
   overflow-wrap: anywhere;
 }
 .gv-evidence-content:focus-visible { outline-offset: -2px; }
-.gv-evidence-summary h3 { margin: 0 0 2px; font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--text); }
+.gv-evidence-summary h3 { margin: 0 0 2px; font-size: 14px; font-weight: 500; line-height: 1.25; color: var(--text); }
 .gv-evidence-summary p { font-size: 12px; line-height: 1.45; color: var(--text-dim); }
 .gv-evidence-controls {
   display: grid;
@@ -174,7 +172,9 @@
 }
 .gv-evidence-controls > .btn { min-inline-size: 0; block-size: 24px; padding: 0 8px; gap: 6px; }
 .gv-evidence-controls > .btn:first-child { justify-content: space-between; }
-.gv-evidence-controls > .btn > span:not(.material-symbols-outlined) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Clip room: the clipped labels cut their glyphs (god mode TEXT_GLYPH_CLIPPED, 2026-12-17); the size stays. */
+.gv-evidence-controls > .btn > span:not(.material-symbols-outlined),
+.gv-evidence > .gv-facts :is(.sy-mono, .row-text) { padding-block: 2px; margin-block: -2px; }
 .gv-evidence-controls .material-symbols-outlined { flex: none; }
 .gv-evidence-links { margin-block-start: 8px; }
 .gv-evidence-links > .btn { max-inline-size: 100%; white-space: normal; }
@@ -225,7 +225,7 @@
 .gv-evidence > .gv-facts dd {
   display: block;
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   text-align: inherit;
   font-variant-numeric: tabular-nums;
@@ -240,14 +240,7 @@
 }
 .gv-repository { display: block; min-inline-size: 0; }
 .gv-repository > span:first-child { padding-inline: 16px; font-size: 15px; font-weight: 500; }
-.gv-evidence > .gv-facts .sy-mono {
-  display: block;
-  max-inline-size: 100%;
-  overflow: hidden;
-  font-size: 15px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
+.gv-evidence > .gv-facts .sy-mono { font-size: 15px; }
 @media (max-height: 820px) {
   .gv-verdict { min-block-size: 0; padding: 12px 16px; }
   .gv-verdict-copy { max-inline-size: min(85%, 780px); }
@@ -387,7 +380,7 @@
 }
 .gv-mark { display: grid; flex-shrink: 0; color: var(--tone-text); }
 
-@media (max-height: 700px) {
+@media (max-height: 760px) {
   .gv-page:has(.gv-proof-overview) { gap: 6px; }
   .gv-proof-overview, .gv-overview-metrics, .gv-overview-bottom > .card { margin-block: 0; }
   .gv-verdict { padding-block: 8px; }

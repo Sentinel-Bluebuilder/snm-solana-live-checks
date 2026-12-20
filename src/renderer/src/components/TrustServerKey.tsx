@@ -20,7 +20,7 @@ export function TrustServerKey({ host, port, onTrusted, disabled }: { host: stri
       await window.api.ssh.forgetHostKey({ host, port });
       onTrusted();
     } catch (err) {
-      pushToast({ title: t('Failed'), body: (err as Error).message, tone: 'error' });
+      pushToast({ title: t('The new key was not trusted'), body: (err as Error).message, tone: 'error' });
     }
   };
   return (

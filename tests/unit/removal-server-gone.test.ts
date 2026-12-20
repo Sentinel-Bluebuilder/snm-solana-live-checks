@@ -145,7 +145,7 @@ describe('a removal whose server is gone', () => {
   it('refuses while the node itself still answers', async () => {
     node().removalStage = 'stop';
     s.pageLoads = true;
-    expect(await forgetServerNow(ID)).toMatchObject({ ok: false, error: expect.stringMatching(/still answers/) });
+    expect(await forgetServerNow(ID)).toMatchObject({ ok: false, error: expect.stringMatching(/still responding/) });
     expect(node()).toMatchObject({ removalStage: 'stop' });
     expect(node().serverGone).toBeUndefined();
   });

@@ -56,6 +56,10 @@ describe('nodeHealth', () => {
   });
   it('tells a dead node from a dead server', () => {
     expect(state(node(), { answers: false })).toBe('node-down');
+    // A server that is off is no failure, and removing the node is not the advice.
+    const off = nodeHealth(node(), { answers: false, serverDown: true }, NOW);
+    expect(off).toMatchObject({ label: 'Server off', tone: 'neutral' });
+    expect(off.detail).not.toMatch(/remove|bond/i);
   });
   it('Starting only for the first five minutes', () => {
     expect(state(node({ startedAt: new Date(NOW - 60_000).toISOString() }), { answers: false })).toBe('starting');
@@ -85,16 +89,25 @@ describe('serverAttention (the My Nodes banner)', () => {
       d: { answers: false },
       // e: not checked yet, so nothing is claimed about it
     });
-    expect(r.login).toEqual({ hosts: ['10.0.0.2'], nodes: 1 });
+    expect(r.login).toEqual({ endpoints: [{ host: '10.0.0.2', port: 22, nodes: 1 }], nodes: 1 });
     expect(r.down.hosts).toEqual(['10.0.0.1']);
     expect(r.down.nodes.map((n) => n.id)).toEqual(['a', 'b']);
+  });
+
+  it('counts separate SSH ports on one address as separate login targets', () => {
+    const away = { answers: true, sshDisconnected: true };
+    const nodes = [node({ id: 'a' }), node({ id: 'b', sshPort: 2222 }), node({ id: 'c', sshPort: 2222 })];
+    expect(serverAttention(nodes, { a: away, b: away, c: away }).login).toEqual({
+      endpoints: [{ host: '10.0.0.1', port: 22, nodes: 1 }, { host: '10.0.0.1', port: 2222, nodes: 2 }],
+      nodes: 3,
+    });
   });
 
   it('asks for no login to a server that is gone, or for a node that only waits for its bond', () => {
     const away = { answers: false, sshDisconnected: true };
     const cleanup = { reason: 'Server down', at: 1, serverDown: true };
     const nodes = [node({ id: 'a', removalStage: 'unbonding' }), { ...node({ id: 'd', removalStage: 'sweep', host: '10.0.0.4' }), pendingHostCleanup: cleanup }, { ...node({ id: 'b', removalStage: 'redeem' }), serverGone: true }, node({ id: 'c', removalStage: 'sweep', host: '10.0.0.2' })];
-    expect(serverAttention(nodes, { a: away, b: away, c: away, d: away }).login).toEqual({ hosts: ['10.0.0.2'], nodes: 1 });
+    expect(serverAttention(nodes, { a: away, b: away, c: away, d: away }).login).toEqual({ endpoints: [{ host: '10.0.0.2', port: 22, nodes: 1 }], nodes: 1 });
   });
 });
 
@@ -118,7 +131,7 @@ describe('a node that does not answer while Docker may be off', () => {
   it('this computer, Docker off: says so, and never advises a restart', () => {
     for (const status of ['online', 'error'] as const) {
       const h = read(local({ status }), OFF);
-      expect(h).toMatchObject({ state: 'node-down', label: 'Waiting for Docker', tone: 'bad' });
+      expect(h).toMatchObject({ state: 'node-down', label: 'Waiting for Docker', tone: 'neutral' });
       expect(h.detail).toContain('Start Docker');
       expect(h.detail).not.toContain('Restart');
     }

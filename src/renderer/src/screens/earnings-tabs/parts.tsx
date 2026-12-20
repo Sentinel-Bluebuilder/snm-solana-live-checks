@@ -1,3 +1,5 @@
+import '../../components/report-pair.css';
+import { HoursStrip } from '../../components/HoursStrip';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { EarningsRange, EarningsSplit, EarningsSummary } from '../../../../shared/types';
 import type { PaymentType } from '../../../../shared/payments';
@@ -34,7 +36,7 @@ export function Figure({ label, value, hint, unit = 'tDVPN' }: { label: string; 
 }
 
 export function Skeleton({ height }: { height: number }) {
-  // A card that is loading says so on screen: a bare pulsing card read as an empty page (screen audit 2026-12-16).
+  // One plain line without a card around it: empty boxes read as a broken page (owner, 2026-12-19).
   return (
     <div className="er-skeleton loading-region" data-skeleton style={{ height }} role="status" aria-busy="true">
       <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
@@ -42,17 +44,16 @@ export function Skeleton({ height }: { height: number }) {
   );
 }
 
+/** Stands where a chart will be, at the chart's size, so the card does not move when the figures arrive. */
+export const ChartLoading = () => (
+  <div className="er-chart-loading loading-region" role="status" aria-busy="true">
+    <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
+  </div>
+);
+
+/** The fee report while it is read: one line, never empty report boxes. */
 export function PaymentReportSkeleton() {
-  return (
-    <div className="er-grid er-payment-report-grid loading-region" role="status" aria-busy="true" aria-label={t('Loading…')}>
-      {/* Each box says it is loading: two bare boxes read as an empty page (Fees, screen audit 2026-12-16). */}
-      {[0, 1].map((i) => (
-        <div key={i} className="er-skeleton" data-skeleton aria-hidden>
-          <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
-        </div>
-      ))}
-    </div>
-  );
+  return <Skeleton height={320} />;
 }
 
 /** Copies an address or a signature; the tick shows for a moment. */
@@ -174,7 +175,7 @@ export function useTypeSummary(type: PaymentType, range: EarningsRange, refresh:
 export function ReadFailed({ onRetry, error, embedded = false }: { onRetry: () => void; error?: string; embedded?: boolean }) {
   return (
     <div className={embedded ? 'er-card-b' : 'card'}>
-      <div className="empty-state">
+      <div className="empty-state" role="alert">
         <MIcon name="error" size={24} />
         <div className="empty-state-title">{t('The earnings could not be read')}</div>
         {error && <div className="empty-state-body">{t(error)}</div>}
@@ -203,29 +204,63 @@ function BusiestHours({ hours }: { hours: readonly number[] }) {
   if (!(top > 0)) return null;
   const best = hours.indexOf(top);
   return (
-    <div className="er-hours">
-      <div className="er-hours-title">{t('Earnings by hour')}</div>
+    <HoursStrip title={t('Earnings by hour')} axis={[0, 6, 12, 18].map(hourLabel)}
+      note={t('Most is earned between {from} and {to}.', { from: hourLabel(best), to: hourLabel(best + 1) })}>
       <div className="er-hours-cells" role="img" aria-label={t('Earnings by hour of the day')}>
         {hours.map((v, h) => (
           <i key={h} style={{ opacity: v > 0 ? 0.18 + 0.82 * (v / top) : 0.06 }} title={`${hourLabel(h)} – ${hourLabel(h + 1)}: ${fmtDVPNExact(v)} tDVPN`} />
         ))}
       </div>
-      <div className="er-hours-axis" aria-hidden>
-        {[0, 6, 12, 18].map((h) => <span key={h}>{hourLabel(h)}</span>)}
-      </div>
-      <p className="er-hours-note">{t('Most is earned between {from} and {to}.', { from: hourLabel(best), to: hourLabel(best + 1) })}</p>
-    </div>
+    </HoursStrip>
   );
 }
 
-export function ChartCard({ title, summary, controls, showHours = false }: { title: string; summary: EarningsSummary; controls?: ReactNode; showHours?: boolean }) {
+/** Older day buckets can keep a payment type's total without its hours: the hours are shown only when they add up to it. */
+export const hoursComplete = (s: EarningsSummary): boolean =>
+  Math.round(s.hours.reduce((sum, value) => sum + value, 0) * 1e6) === Math.round(s.earned * 1e6);
+
+/** The grid of a chart card and the box beside it. One node's pages all use the one fixed frame (report-pair.css). */
+export const reportGrid = (nodeId: string | undefined, fleet: string): string => (nodeId ? 'report-pair' : fleet);
+
+/** One report card: title with its controls, an optional row of page controls, the chart, and what stands under it. */
+export function ReportCard({ title, controls, toolbar, headerClass, footer, children }: {
+  title: string; controls?: ReactNode; toolbar?: ReactNode; headerClass?: string; footer?: ReactNode; children: ReactNode;
+}) {
   return (
     <section className="card er-card" aria-label={title}>
-      <header className="card-header er-card-h"><h2 className="card-title">{title}</h2>{controls}</header>
-      <div className="er-card-b">
-        <EarningsChart summary={summary} height={showHours ? 220 : 180} note={summary.updatedAt ? t('Updated {when}', { when: relativeTime(new Date(summary.updatedAt).toISOString()) }) : undefined} />
-      </div>
-      {showHours && <BusiestHours hours={summary.hours} />}
+      <header className={`card-header er-card-h${headerClass ? ` ${headerClass}` : ''}`}><h2 className="card-title">{title}</h2>{controls}</header>
+      {toolbar && <div className="workspace-chart-toolbar">{toolbar}</div>}
+      <div className="er-card-b">{children}</div>
+      {footer}
     </section>
+  );
+}
+
+export function ChartCard({ title, summary, controls, showHours = false, toolbar, pending }: {
+  title: string;
+  /** Null while there is nothing to show: `pending` then takes the place of the chart. */
+  summary: EarningsSummary | null;
+  controls?: ReactNode;
+  showHours?: boolean;
+  toolbar?: ReactNode;
+  pending?: ReactNode;
+}) {
+  return (
+    <ReportCard title={title} controls={controls} toolbar={toolbar} footer={summary && showHours && <BusiestHours hours={summary.hours} />}>
+      {pending}
+      {summary && <EarningsChart summary={summary} height={showHours ? 220 : 180} note={summary.updatedAt ? t('Updated {when}', { when: relativeTime(new Date(summary.updatedAt).toISOString()) }) : undefined} />}
+    </ReportCard>
+  );
+}
+
+/** Earnings over time: the Earnings page, a node's Earnings tab and the node's Overview all show this one card. */
+export function EarningsTrendCard({ split, onSplit, ...card }: {
+  summary: EarningsSummary | null; split: EarningsSplit; onSplit: (split: EarningsSplit) => void; toolbar?: ReactNode; pending?: ReactNode;
+}) {
+  return (
+    <ChartCard title={t('Earnings over time')} showHours {...card} controls={
+      <Segmented label={t('Split the chart by')} value={split} onChange={onSplit}
+        options={[['payment', t('Payment')], ['hosting', t('Hosting')], ['country', t('Country')], ['none', t('Total')]]} />
+    } />
   );
 }

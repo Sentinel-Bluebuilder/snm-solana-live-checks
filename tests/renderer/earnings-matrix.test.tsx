@@ -226,7 +226,9 @@ describe('A5: the pager of all three tables', () => {
     expect(go('Previous page').disabled).toBe(true);
     const seen: Array<string | null> = [];
     for (let guard = 0; guard < 30; guard++) {
-      expect(tableRows(c).length).toBe(Math.min(size, total - seen.length));
+      const expectedRows = Math.min(size, total - seen.length);
+      expect(tableRows(c).length).toBe(expectedRows);
+      expect(c.querySelector('.data-viewport')?.hasAttribute('data-full-page')).toBe(expectedRows === size);
       seen.push(...names(c));
       if (go('Next page').disabled) break;
       fireEvent.click(go('Next page'));
@@ -253,7 +255,7 @@ describe('A5: the pager of all three tables', () => {
     const c = await card('Earnings by node');
     const box = within(c).getByRole('spinbutton', { name: 'Go to page' }) as HTMLInputElement;
     fireEvent.change(box, { target: { value: typed } });
-    fireEvent.submit(box.closest('form')!);
+    fireEvent.keyDown(box, { key: 'Enter' });
     expect((within(c).getByRole('spinbutton', { name: 'Go to page' }) as HTMLInputElement).defaultValue).toBe(String(page));
   });
 });

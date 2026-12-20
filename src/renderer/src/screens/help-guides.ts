@@ -295,9 +295,9 @@ export const HELP_SECTIONS: HelpSection[] = [
         action: myNodes,
       },
       {
-        title: msg('Removing when a server is gone'),
+        title: msg('Removing a node from a retired server'),
         points: [
-          msg('Choose Server is gone during removal only when the remote host is permanently unavailable.'),
+          msg('Use Continue without the server or Skip server cleanup only if the server has been permanently taken out of service.'),
           msg('The app signs using local Docker or a reachable Linux helper configured in Settings → Servers.'),
           msg('Uncollected vouchers are lost, and files and firewall rules on the missing host stay in place.'),
         ],
@@ -306,8 +306,8 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         title: msg('Retry server cleanup'),
         points: [
-          msg('Open the removing node to read the cleanup error and see which step is pending.'),
-          msg('Reconnect the server if needed. Choose Retry cleanup now when it appears on that page.'),
+          msg('Open the node to see why cleanup is pending.'),
+          msg('Use Reconnect to server if a login is required. Otherwise choose Retry cleanup.'),
           msg('If only server cleanup is left, the funds have already returned to your app wallet.'),
         ],
         action: myNodes,
@@ -544,7 +544,7 @@ export const HELP_SECTIONS: HelpSection[] = [
         title: msg('Node warnings and what to do'),
         points: [
           [msg('Node down'), msg('The node is not answering. Try Restart, then check its ports.')],
-          [msg('Server down'), msg('Check the host. If it is permanently gone, remove the node without it.')],
+          [msg('Server off'), msg('The node comes back by itself as soon as the server is on.')],
           [msg('Waiting for Docker'), msg('Start Docker locally. The app can bring the node back once Docker responds again.')],
         ],
         action: myNodes,

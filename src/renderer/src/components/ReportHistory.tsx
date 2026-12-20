@@ -6,6 +6,7 @@ import type { HistoryInterval, HistoryQuery, HistoryTable, HistoryView } from '.
 import { fmtBytes, figure } from '../lib/format';
 import { type Msg, msg, t } from '../i18n';
 import { TablePager, usePager } from './TablePager';
+import { DataViewport } from './DataViewport';
 
 const intervals = { hour: msg('Hour'), day: msg('Day'), week: msg('Week'), month: msg('Month') };
 const titles: Record<string, Msg> = {
@@ -113,7 +114,7 @@ export function ReportHistory({
   const columns = schema.slice(0, breakdown ? undefined : basic).filter(k=>k!=='includes_backfill');
   const backfill=data?.columns.indexOf('includes_backfill')??-1;
   return (
-    <section className="card er-card report-history" aria-label={title}>
+    <section className="card er-card report-history data-panel" aria-label={title}>
       <header className="card-header er-card-h">
         <h2 className="card-title">{title}</h2>
         <input
@@ -216,7 +217,7 @@ export function ReportHistory({
           {t('Could not refresh history.')} <button onClick={() => setRetry((n) => n + 1)}>{t('Retry')}</button>
         </p>
       )}
-      <div className="report-scroll">
+      <DataViewport className="report-scroll" empty={rows.length === 0} fullPage={pager.fullPage} key={`${pager.page}:${pager.pageSize}`}>
         <table className="tbl er-table" style={{ minWidth: `${columns.length * 7}rem` }}>
           <thead>
             <tr>
@@ -252,10 +253,12 @@ export function ReportHistory({
             ))}
           </tbody>
         </table>
-      </div>
-      {rows.length > 0 && <TablePager pager={pager} allowJump />}
-      {data && rows.length === 0 && !current?.failed && <p className="er-none er-none-pad">{t('No records for these dates and filters.')}</p>}
-      {!data && !current?.failed && <p className="er-none er-none-pad">{t('Loading…')}</p>}
+        {rows.length === 0 && (current?.failed
+          ? <p className="er-none data-state" role="status">{t('Not available')}</p>
+          : data ? <p className="er-none data-state" role="status">{t('No records for these dates and filters.')}</p>
+            : <p className="loading-state data-state" role="status">{t('Loading…')}</p>)}
+      </DataViewport>
+      <TablePager pager={pager} status={rows.length ? undefined : current?.failed ? 'unavailable' : !data ? 'loading' : undefined} />
     </section>
   );
 }

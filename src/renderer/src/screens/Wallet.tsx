@@ -4,6 +4,7 @@ import type { DeployedNode } from '../../../shared/types';
 import { PageHeader } from '../components/PageHeader';
 import { QRCode } from '../components/QRCode';
 import { MIcon } from '../components/MIcon';
+import { WalletPhrase } from '../components/WalletPhrase';
 import { TestEscrowCard } from '../components/TestEscrowCard';
 import { useApp } from '../store/app';
 import { logoutText } from '../lib/logout-text';
@@ -13,8 +14,29 @@ import { WalletTransfer } from './WalletTransfer';
 import './wallet.css';
 import { numberFormat, t } from '../i18n';
 
-const nodeToken = figure;
 const walletBalance = numberFormat({ minimumFractionDigits: 2, maximumFractionDigits: 6 });
+const assetMarks = {
+  tDVPN: './brand/sentinel-shield-transparent.png',
+  SOL: './brand/solana-mark.svg',
+} as const;
+
+function WalletAssetRow({ name, ticker, value, detail }: {
+  name: string;
+  ticker: keyof typeof assetMarks;
+  value: string;
+  detail?: string;
+}) {
+  return (
+    <div className="wl-asset-row">
+      <span className="wl-coin"><img alt="" src={assetMarks[ticker]} /></span>
+      <div className="wl-asset-copy">
+        <h3>{name}</h3>
+        <p>{ticker}</p>
+      </div>
+      <strong title={detail}><bdi>{value}</bdi></strong>
+    </div>
+  );
+}
 
 function WalletPicker({ nodes, selected, onSelect }: {
   nodes: DeployedNode[]; selected?: DeployedNode; onSelect: (id: string) => void;
@@ -67,7 +89,7 @@ function WalletPicker({ nodes, selected, onSelect }: {
     const isSelected = value === (selected?.id ?? 'app');
     return <div key={value} id={`${id}-${value}`} role="option" aria-selected={isSelected}
       data-active={active === value || undefined} className="wl-wallet-option" onClick={() => choose(value)}>
-      {isSelected && <MIcon name="check" size={15} />}{label}
+      {isSelected && <MIcon name="check" size={15} />}<span dir="auto">{label}</span>
     </div>;
   };
 
@@ -80,7 +102,7 @@ function WalletPicker({ nodes, selected, onSelect }: {
         if (list.current) list.current.scrollTop = 0;
       }}>
       <MIcon name="account_balance_wallet" size={17} />
-      <span className="wl-wallet-label">{currentLabel}</span>
+      <span className="node-name-label" dir="auto">{currentLabel}</span>
       <MIcon name="expand_more" size={15} />
     </button>
     <div ref={popup} id={id} role="dialog" aria-label={pickerLabel} className="wl-wallet-popover" {...{ popover: 'auto' }}
@@ -179,10 +201,12 @@ interface NodeWalletScope {
   onWithdraw: () => void;
 }
 
-export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
+type WalletScope = NodeWalletScope | { id: string; unavailable: true };
+
+export function Wallet({ scope }: { scope?: WalletScope } = {}) {
   const { wallet, nodes, liveStatuses, refreshWallet, refreshNodes, refreshStatus, confirm, pushToast, logoutWallet, navigate } = useApp();
   const [selection, setSelection] = useState('app');
-  const [panel, setPanel] = useState<'send' | 'receive' | null>(null);
+  const [panel, setPanel] = useState<'send' | 'receive' | 'phrase' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [sending, setSending] = useState(false);
   const [transferTitle, setTransferTitle] = useState(t('Send funds'));
@@ -191,13 +215,19 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
     setSending(false);
   }, [wallet?.address]);
 
-  const node = nodes.find((item) => item.id === (scope?.id ?? selection));
-  const address = node ? node.operatorAddress : wallet?.address;
+  const unavailable = !!scope && 'unavailable' in scope;
+  const node = unavailable ? undefined : nodes.find((item) => item.id === (scope?.id ?? selection));
+  const withdrawal = scope && !('unavailable' in scope) ? scope : undefined;
+  const address = unavailable ? undefined : node ? node.operatorAddress : wallet?.address;
   // A wallet whose balance was never read from chain shows a dash, not 0.
-  const balance = node ? node.balanceDVPN : wallet?.balanceReadAt === undefined ? undefined : wallet.balanceDVPN;
-  const sol = node ? node.balanceSOL : wallet?.balanceReadAt === undefined ? undefined : wallet.balanceSOL;
+  const balance = unavailable ? undefined : node ? node.balanceDVPN : wallet?.balanceReadAt === undefined ? undefined : wallet.balanceDVPN;
+  const sol = unavailable ? undefined : node ? node.balanceSOL : wallet?.balanceReadAt === undefined ? undefined : wallet.balanceSOL;
   const feeBalance = sol === undefined ? '—' : fmtSol(sol);
   const displayBalance = balance === undefined ? '—' : walletBalance.format(balance);
+  const revenueStatus = withdrawal ? liveStatuses[withdrawal.id] : undefined;
+  const revenue = revenueStatus?.revenueDVPN;
+  const cachedRevenue = revenue != null && Boolean(revenueStatus?.revenueReadAt);
+  const hasPhrase = Boolean(wallet?.address && wallet.hasMnemonic && wallet.secretKind !== 'keyfile');
   const secret = wallet?.secretKind === 'keyfile' ? t('key file') : t('recovery phrase');
   // Some of the sum is a remembered value (the chain did not answer): marked with a star and a title.
   // The count beside the sum covers the same nodes as the sum.
@@ -216,6 +246,7 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
 
   async function logout() {
     const ok = await confirm({
+      variant: 'wallet-logout',
       title: t('Log out of this wallet?'),
       body: logoutText(wallet, nodes),
       tone: 'danger', confirmLabel: t('Log out'), requireType: 'LOGOUT',
@@ -230,16 +261,23 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
   }
 
   return (
-    <div className="wl-page">
+    <div className="wl-page data-page data-page-fit">
       {!scope && <PageHeader title={t('Wallet')} right={<>
         <button className="btn btn-secondary" onClick={refresh} disabled={refreshing}>
           <MIcon name="refresh" size={15} />{refreshing ? t('Refreshing…') : t('Refresh balances')}
         </button>
+        {hasPhrase && <button className="btn btn-secondary" onClick={() => setPanel('phrase')}><MIcon name="key" size={15} />{t('Show recovery phrase')}</button>}
         {wallet?.address
           ? <button className="btn btn-ghost" onClick={logout}><MIcon name="logout" size={15} />{t('Log out')}</button>
           : <button className="btn btn-primary" onClick={() => navigate({ name: 'wallet-setup' })}><MIcon name="add" size={15} />{t('Create or restore a wallet')}</button>}
       </>} />}
 
+      {!scope && !node && hasPhrase && !wallet?.phraseChecked && (
+        <div className="callout callout-warn wl-unchecked" role="status">
+          <div><strong>{t('Check that you saved your recovery phrase')}</strong>
+            <p>{t('No copy of it was confirmed here yet. Without a copy, this wallet is lost if this computer is.')}</p></div>
+        </div>
+      )}
       <div className="wl-overview">
         <section className="card wl-account" aria-label={t('Selected wallet')}>
           <div className="wl-account-top">
@@ -249,21 +287,23 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
           </div>
           <div className="wl-balance">
             <h2>{scope ? t('Ready to withdraw') : node ? t('Node wallet balance') : t('Wallet balance')}</h2>
-            <p title={scope?.balanceDetail} aria-description={scope?.balanceDetail}>
-              <bdi>{scope?.balanceText ?? displayBalance}</bdi> <small>tDVPN</small>
+            <p title={withdrawal?.balanceDetail} aria-description={withdrawal?.balanceDetail}>
+              <bdi>{withdrawal?.balanceText ?? displayBalance}</bdi> <small>tDVPN</small>
             </p>
           </div>
           <footer className="wl-account-foot">
-            {address && <div className="wl-account-address">
+            <div className="wl-account-address">
               <span>{t('Wallet address')}</span>
               <div className="wl-address-row">
-                <bdi className="wl-full-address" dir="ltr" title={address}><span>{address.slice(0, -6)}</span>{address.slice(-6)}</bdi>
-                <CopyAddress key={address} address={address} iconOnly />
+                {address ? <>
+                  <bdi className="wl-full-address" dir="ltr" title={address}><span>{address.slice(0, -6)}</span>{address.slice(-6)}</bdi>
+                  <CopyAddress key={address} address={address} iconOnly />
+                </> : <span className="wl-full-address">—</span>}
               </div>
-            </div>}
+            </div>
             <div className="wl-actions">
               {scope ? (
-                <button className="btn btn-primary" disabled={scope.locked || scope.available < 0.000001} onClick={scope.onWithdraw}><MIcon name="payments" size={16}/>{t('Withdraw')}</button>
+                <button className="btn btn-primary" disabled={!withdrawal || withdrawal.locked || withdrawal.available < 0.000001} onClick={withdrawal?.onWithdraw}><MIcon name="payments" size={16}/>{t('Withdraw')}</button>
               ) : node ? (
                 <button className="btn btn-primary" onClick={() => navigate({ name: 'node-details', id: node.id })}>
                   <MIcon name="dns" size={16} />{t('Open node')}
@@ -282,17 +322,13 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
 
         <section className="card wl-assets">
           <header className="wl-panel-head"><h2>{t('Assets')}</h2><span>{t('Balance')}</span></header>
-          <div className="wl-asset-row">
-            <span className="wl-coin"><img alt="" src="./brand/sentinel-shield-transparent.png" /></span>
-            <div><h3>Sentinel</h3><p>tDVPN</p></div>
-            <strong>{balance === undefined ? '—' : fmtSpendable(balance)}</strong>
-          </div>
-          <div className="wl-asset-row">
-            <span className="wl-coin"><img alt="" src="./brand/solana-mark.svg" /></span>
-            <div><h3>Solana</h3><p>SOL</p></div>
-            <strong>{feeBalance}</strong>
-          </div>
-          {scope ? <div className="wl-asset-row"><span className="wl-coin"><MIcon name="payments" size={16}/></span><div><h3>{t('Revenue (unwithdrawn)')}</h3><p>tDVPN</p></div><strong>{liveStatuses[scope.id]?.revenueDVPN == null ? '—' : nodeToken.format(liveStatuses[scope.id]!.revenueDVPN!)}{liveStatuses[scope.id]?.revenueReadAt && ' *'}</strong></div> : node ? <p className="wl-asset-note"><MIcon name="lock" size={15} />{t('Manage withdrawals from the node’s details.')}</p> :
+          <WalletAssetRow name="Sentinel" ticker="tDVPN" value={balance === undefined ? '—' : fmtSpendable(balance)} />
+          <WalletAssetRow name="Solana" ticker="SOL" value={feeBalance} />
+          {scope ? (
+            <WalletAssetRow name={t('Revenue (unwithdrawn)')} ticker="tDVPN"
+              value={revenue == null ? '—' : figure.format(revenue) + (cachedRevenue ? ' *' : '')}
+              detail={cachedRevenue ? t('Solana could not be read, last known value') : undefined} />
+          ) : node ? <p className="wl-asset-note"><MIcon name="lock" size={15} />{t('Manage withdrawals from the node’s details.')}</p> :
             <button className="wl-fleet" onClick={() => navigate({ name: 'nodes' })}>
               <MIcon name="dns" size={16} /><span>{payingNodes === 1 ? t('To withdraw from {nodes} node', { nodes: payingNodes }) : t('To withdraw from {nodes} nodes', { nodes: payingNodes })}</span>
               <strong title={revenueRemembered ? t('Solana could not be read, last known value') : totalUnread}>{totalNodeBalance} tDVPN{revenueRemembered ? ' *' : ''}</strong><MIcon name="chevron_right" size={16} />
@@ -300,8 +336,8 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
         </section>
       </div>
 
-      {!node && <TestEscrowCard />}
-      <WalletHistory nodeId={node?.id} />
+      {!node && !scope && <TestEscrowCard />}
+      <WalletHistory nodeId={scope?.id ?? node?.id} unavailable={unavailable || (!node && !wallet?.address)} />
 
       {panel === 'receive' && address && <WalletDialog title={t('Receive funds')} busy={false} dismiss={() => setPanel(null)}>
         <div className="wl-receive">
@@ -311,6 +347,9 @@ export function Wallet({ scope }: { scope?: NodeWalletScope } = {}) {
           <p className="wl-full-address">{address}</p>
           <CopyAddress address={address} />
         </div>
+      </WalletDialog>}
+      {panel === 'phrase' && hasPhrase && <WalletDialog title={t('Recovery phrase')} busy={false} dismiss={() => setPanel(null)}>
+        <WalletPhrase onDone={() => setPanel(null)} />
       </WalletDialog>}
       {panel === 'send' && !node && wallet?.address && <WalletDialog title={transferTitle} busy={sending} dismiss={() => setPanel(null)}>
         <WalletTransfer wallet={wallet} onBusy={setSending} onTitle={setTransferTitle} onDone={() => setPanel(null)} />

@@ -251,7 +251,9 @@ export function subscriptionsView(nodes: readonly DeployedNode[], now = Date.now
     const state: LeaseState =
       l.endedAt !== null || !node ? 'ended'
       : l.closing ? 'closing'
-      : node.status === 'offline' || node.status === 'error' || node.removalStage ? 'node-down'
+      : node.removalStage ? 'node-removing'
+      : node.status === 'offline' ? 'node-stopped'
+      : node.status === 'error' ? 'node-down'
       : until !== undefined && until <= now ? 'unfunded'
       : 'paying';
     const perHour = state === 'paying' ? afterFee(rate, feeBps ?? 0) : 0;

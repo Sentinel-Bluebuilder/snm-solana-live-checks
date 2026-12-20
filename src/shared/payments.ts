@@ -118,7 +118,8 @@ export function fundedUntil(openedAt: number, escrow: number, rate: number): num
   return rate > 0 ? Math.round((openedAt + (escrow * HOUR_S) / rate) * 1000) : undefined;
 }
 
-export type LeaseState = 'paying' | 'closing' | 'unfunded' | 'node-down' | 'ended';
+/** 'node-stopped' = the owner stopped it; 'node-removing' = it is being removed; 'node-down' = it should be online and is not. */
+export type LeaseState = 'paying' | 'closing' | 'unfunded' | 'node-stopped' | 'node-removing' | 'node-down' | 'ended';
 
 // ─── What the window and the CLI get (amounts in tDVPN) ───
 

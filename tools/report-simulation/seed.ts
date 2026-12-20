@@ -85,6 +85,17 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
     balanceReadAt: end,
   };
   const rates = { gb: Math.max(1, Math.round(baseRates.gb * scale)), hour: Math.max(1, Math.round(baseRates.hour * scale)), subscription: Math.max(1, Math.round(baseRates.subscription * scale)) };
+  const sharedServers = new Map<number, Pick<DeployedNode, 'host' | 'sshPort' | 'port'>>();
+  if (variant === 'normal' || variant === 'large') {
+    // Keep the existing node identities and give every node on a shared server its own VPN port range.
+    const groups = [
+      { host: '192.0.2.2', sshPort: 2222, indices: [1, 8, 9] },
+      { host: '192.0.2.3', sshPort: 22, indices: [2, 10] },
+    ];
+    for (const { host, sshPort, indices } of groups) {
+      indices.forEach((index, slot) => sharedServers.set(index, { host, sshPort, port: 20010 + slot * ports }));
+    }
+  }
   const fleet: DeployedNode[] = Array.from({ length: nodeCount }, (_, i) => {
     const [placeCountry, city] = places[i % places.length];
     // `long`: long names, no flag, an unknown country.
@@ -101,9 +112,10 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
       host: i % 7 ? '192.0.2.' + (i + 1) : undefined,
       remoteUrl: i % 14 === 0 ? '198.51.100.44' : undefined,
       port: i % 7 ? 20010 : 20010 + Math.floor(i / 7) * 10,
+      ...sharedServers.get(i),
       portCount: ports,
       status: variant === 'errors' ? (['online', 'offline', 'loading', 'error'] as const)[i % 4] : i % 17 === 16 ? 'offline' : 'online',
-      ...(variant === 'errors' && i % 4 === 3 ? { lastError: { what: 'deploy', message: 'Sample failure: the server refused the connection.', at: end - 3_600_000 } } : {}),
+      ...(variant === 'errors' && i % 4 === 3 ? { lastError: { what: 'Status check', message: 'Sample failure: the server refused the connection.', at: end - 3_600_000 } } : {}),
       createdAt: new Date(start).toISOString(),
       nodePda: address('node' + i),
       chainNodeId: createHash('sha256').update('sample-chain-node/' + i).digest('hex'),
@@ -260,5 +272,8 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
     })();
     db.pragma('wal_checkpoint(TRUNCATE)');
   }
+  // Without table statistics SQLite scanned whole tables, and one slow report held up every other read of this
+  // single process: screens loaded for 1 to 2 seconds. Done once per ledger, existing ones included.
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'").get()) db.exec('ANALYZE');
   return { wallet, nodes, end, db };
 }

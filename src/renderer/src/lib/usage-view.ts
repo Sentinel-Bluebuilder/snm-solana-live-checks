@@ -29,6 +29,12 @@ export const PAID_BY_COLOR: Record<PaidBy, string> = {
   unknown: 'var(--series-other)',
 };
 
+export const TRAFFIC_DIRECTION_LABELS = {
+  tx: msg('Downloaded'),
+  rx: msg('Uploaded'),
+  mixed: msg('Unknown direction'),
+};
+
 const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)'] as const;
 
 export const PROTOCOLS: Record<VpnServiceType, { name: string; logo: string }> = {
@@ -54,7 +60,7 @@ export function seriesName(split: UsageSplit, key: string, nodeName: (id: string
   if (split === 'node') return nodeName(key);
   if (split === 'hosting') return key === 'cloud' ? t('Cloud') : key === 'local' ? t('Local') : t('Unknown');
   if (split === 'country') return /^[A-Z]{2}$/.test(key) ? countryName(key) : t('Unknown');
-  if (split === 'direction') return key === 'tx' ? t('Downloaded by users') : key === 'rx' ? t('Uploaded by users') : t('Direction not recorded');
+  if (split === 'direction') return t(TRAFFIC_DIRECTION_LABELS[key === 'tx' || key === 'rx' ? key : 'mixed']);
   return t('All nodes');
 }
 

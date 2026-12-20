@@ -1,10 +1,26 @@
-const NODE_NAME = '.node-name-label';
-const ROW_TEXT = `${NODE_NAME}, .row-text, tbody .tbl-line, tbody .tbl-sub`;
-const NAME_REVEALED = 'data-name-revealed';
+const ROW_TEXT = '.node-name-label, .row-text, .tbl-line, .tbl-sub';
+const REVEALED = 'data-name-revealed';
 const START_DELAY_MS = 350;
 const PIXELS_PER_MS = 0.045;
 
-/** Reveal clipped row text without moving the row, icons, or action buttons. */
+function overflow(label: HTMLElement): number {
+  return label.scrollWidth - label.clientWidth;
+}
+
+function scrollDirection(label: HTMLElement): 1 | -1 {
+  return getComputedStyle(label).direction === 'rtl' ? -1 : 1;
+}
+
+function overflowingLabel(element: HTMLElement): HTMLElement | undefined {
+  if (element.matches(ROW_TEXT) && overflow(element) > 1) return element;
+  return Array.from(element.querySelectorAll<HTMLElement>(ROW_TEXT)).find(label => overflow(label) > 1);
+}
+
+function pointerLabel(target: EventTarget | null): HTMLElement | null {
+  return target instanceof Element ? target.closest<HTMLElement>(ROW_TEXT) : null;
+}
+
+/** Reveal clipped text within its own scroll area so surrounding controls stay put. */
 export function installRowTextScroll(): () => void {
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   let active: HTMLElement | null = null;
@@ -13,30 +29,34 @@ export function installRowTextScroll(): () => void {
   function reset() {
     cancelAnimationFrame(frame);
     if (active) {
+      active.removeAttribute(REVEALED);
       active.scrollLeft = 0;
-      active.removeAttribute(NAME_REVEALED);
     }
     active = null;
   }
 
+  function reveal(label: HTMLElement) {
+    if (label !== active) reset();
+    cancelAnimationFrame(frame);
+    active = label;
+    label.setAttribute(REVEALED, '');
+  }
+
   function start(label: HTMLElement) {
-    if (label === active) return;
-    const distance = label.scrollWidth - label.clientWidth;
-    if (distance <= 1) return;
+    if (label === active || overflow(label) <= 1 || reducedMotion.matches) return;
     reset();
     active = label;
-    if (reducedMotion.matches) return;
-    const direction = getComputedStyle(label).direction === 'rtl' ? -1 : 1;
+    const direction = scrollDirection(label);
     const startTime = performance.now() + START_DELAY_MS;
-    let revealName = label.matches(NODE_NAME);
+    let distance = overflow(label);
 
     function advance(now: number) {
-      if (!label.isConnected) { reset(); return; }
-      const offset = Math.max(0, Math.min(distance, (now - startTime) * PIXELS_PER_MS));
-      if (revealName && offset > 0) {
-        label.setAttribute(NAME_REVEALED, '');
-        revealName = false;
+      if (!label.isConnected || label.clientWidth === 0) { reset(); return; }
+      if (now >= startTime && !label.hasAttribute(REVEALED)) {
+        label.setAttribute(REVEALED, '');
+        distance = overflow(label);
       }
+      const offset = Math.max(0, Math.min(distance, (now - startTime) * PIXELS_PER_MS));
       label.scrollLeft = direction * offset;
       if (offset < distance) frame = requestAnimationFrame(advance);
     }
@@ -44,20 +64,26 @@ export function installRowTextScroll(): () => void {
   }
 
   function enter(event: PointerEvent) {
-    if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
-    const label = event.target.closest<HTMLElement>(ROW_TEXT);
-    if (label && !(event.relatedTarget instanceof Node && label.contains(event.relatedTarget))) start(label);
+    if (event.pointerType === 'touch') return;
+    const label = pointerLabel(event.target);
+    if (label && label !== pointerLabel(event.relatedTarget)) start(label);
   }
 
   function leave(event: PointerEvent) {
-    if (event.target instanceof Node && active?.contains(event.target) &&
-        !(event.relatedTarget instanceof Node && active.contains(event.relatedTarget))) reset();
+    if (event.pointerType !== 'touch' && active && pointerLabel(event.target) === active &&
+        pointerLabel(event.relatedTarget) !== active) reset();
+  }
+
+  function touch(event: PointerEvent) {
+    if (event.pointerType !== 'touch') return;
+    const label = pointerLabel(event.target);
+    if (label && overflow(label) > 1) reveal(label);
+    else reset();
   }
 
   function focus(event: FocusEvent) {
     if (!(event.target instanceof HTMLElement) || !event.target.matches(':focus-visible')) return;
-    const label = event.target.matches(ROW_TEXT) ? event.target :
-      [...event.target.querySelectorAll<HTMLElement>(ROW_TEXT)].find(el => el.scrollWidth > el.clientWidth + 1);
+    const label = overflowingLabel(event.target);
     if (label) start(label);
   }
 
@@ -65,21 +91,48 @@ export function installRowTextScroll(): () => void {
     if (event.target instanceof HTMLElement && active && event.target.contains(active)) reset();
   }
 
+  function scrollBy(label: HTMLElement, delta: number): boolean {
+    reveal(label);
+    const end = scrollDirection(label) * overflow(label);
+    const previous = label.scrollLeft;
+    label.scrollLeft = Math.max(Math.min(0, end), Math.min(Math.max(0, end), previous + delta));
+    return previous !== label.scrollLeft;
+  }
+
   function wheel(event: WheelEvent) {
-    if (!(event.target instanceof Element) || (!event.shiftKey && Math.abs(event.deltaX) <= Math.abs(event.deltaY))) return;
-    const label = event.target.closest<HTMLElement>(NODE_NAME);
-    if (!label || label.scrollWidth <= label.clientWidth + 1) return;
-    if (label !== active) reset();
-    cancelAnimationFrame(frame);
-    active = label;
-    label.setAttribute(NAME_REVEALED, '');
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    if (event.defaultPrevented || event.ctrlKey || (!horizontal && !event.shiftKey)) return;
+    const label = pointerLabel(event.target);
+    if (!label || overflow(label) <= 1) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? label.clientWidth : 1;
+    const delta = horizontal ? event.deltaX : event.deltaY * scrollDirection(label);
+    if (scrollBy(label, delta * unit)) event.preventDefault();
+  }
+
+  function key(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+        !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || target.closest('input, textarea, select, [role="combobox"], [contenteditable]')) return;
+    const label = overflowingLabel(target);
+    if (!label) return;
+    const step = Math.max(24, label.clientWidth * 0.6);
+    switch (event.key) {
+      case 'ArrowLeft': scrollBy(label, -step); break;
+      case 'ArrowRight': scrollBy(label, step); break;
+      case 'Home': reveal(label); label.scrollLeft = 0; break;
+      case 'End': reveal(label); label.scrollLeft = scrollDirection(label) * overflow(label); break;
+    }
+    event.preventDefault();
   }
 
   document.addEventListener('pointerover', enter);
   document.addEventListener('pointerout', leave);
+  document.addEventListener('pointerdown', touch);
   document.addEventListener('focusin', focus);
   document.addEventListener('focusout', blur);
-  document.addEventListener('wheel', wheel, { passive: true });
+  document.addEventListener('wheel', wheel, { passive: false });
+  document.addEventListener('keydown', key);
   window.addEventListener('blur', reset);
   window.addEventListener('resize', reset);
   reducedMotion.addEventListener('change', reset);
@@ -88,9 +141,11 @@ export function installRowTextScroll(): () => void {
     reset();
     document.removeEventListener('pointerover', enter);
     document.removeEventListener('pointerout', leave);
+    document.removeEventListener('pointerdown', touch);
     document.removeEventListener('focusin', focus);
     document.removeEventListener('focusout', blur);
     document.removeEventListener('wheel', wheel);
+    document.removeEventListener('keydown', key);
     window.removeEventListener('blur', reset);
     window.removeEventListener('resize', reset);
     reducedMotion.removeEventListener('change', reset);

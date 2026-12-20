@@ -26,13 +26,16 @@ export function ProcessorMark({ model, showFallback = true }: { model: string; s
   );
 }
 
-export function ProcessorIdentity({ model, heading, showFallback = true }: { model: string; heading?: string; showFallback?: boolean }) {
+export function ProcessorIdentity({ model, heading, showFallback = true, modelClassName }: {
+  model: string; heading?: string; showFallback?: boolean; modelClassName?: string;
+}) {
   return (
     <div className="sy-cpu sy-cpu-box">
       <ProcessorMark model={model} showFallback={showFallback} />
       <div className="min-w-0">
         {heading ? <h3 className="sy-label">{heading}</h3> : <div className="sy-label">{t('Processor')}</div>}
-        <div className="sy-row-title">{model}</div>
+        <div className={modelClassName ? `sy-row-title ${modelClassName}` : 'sy-row-title'}
+          title={modelClassName ? model : undefined} dir="auto">{model}</div>
       </div>
     </div>
   );

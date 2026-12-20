@@ -46,7 +46,7 @@ describe('batch deploy screen with 1,000 hosts', () => {
     importThousand();
     expect(screen.getByText('Hosts (1000)')).toBeTruthy();
     expect(screen.getByText('Showing 1 to 10 of 1,000')).toBeTruthy();
-    expect(screen.getByText('Page 1 of 100')).toBeTruthy();
+    expect(screen.getByRole('spinbutton', { name: 'Go to page' })).toHaveProperty('max', '100');
     expect(hostInputs()).toHaveLength(10);
   });
 
@@ -58,7 +58,7 @@ describe('batch deploy screen with 1,000 hosts', () => {
     expect(hostInputs()[0].value).toBe('10.0.1.1');
     fireEvent.click(screen.getByRole('button', { name: '100' }));
     expect(hostInputs()).toHaveLength(100);
-    expect(screen.getByText('Page 1 of 10')).toBeTruthy();
+    expect(screen.getByRole('spinbutton', { name: 'Go to page' })).toHaveProperty('max', '10');
   });
 
   it('numbers ports per server: every server starts at 41000', () => {

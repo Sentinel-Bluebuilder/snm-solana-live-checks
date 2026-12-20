@@ -165,13 +165,49 @@ export function measurePage(): PageReport {
 
   // ─── page ───
   const root = document.scrollingElement ?? document.documentElement;
-  const scrollers = Array.from(document.querySelectorAll('main, main *'))
-    .filter(e => {
+  const scrollsDown = (e: Element) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight - e.clientHeight > 1;
+  /** Bottom of the last thing a person can see in it: text, pictures, controls, and boxes with a fill or a line. */
+  const contentBottom = (host: Element): number => {
+    let bottom = host.getBoundingClientRect().top;
+    for (const e of Array.from(host.querySelectorAll('*'))) {
+      if (!visible(e)) continue;
+      const r = e.getBoundingClientRect();
+      if (r.height <= 2 || r.width <= 2 || r.bottom <= bottom) continue;
       const s = getComputedStyle(e);
-      return /(auto|scroll)/.test(s.overflowY) && e.scrollHeight - e.clientHeight > 1 && visible(e);
-    })
+      const painted = e.matches('img, svg, canvas, button, input, select, textarea')
+        || (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent')
+        || (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none');
+      if (painted) { bottom = r.bottom; continue; }
+      // The text itself, not its box: one line in a tall box leaves the rest of that box empty.
+      for (const n of Array.from(e.childNodes)) {
+        if (n.nodeType !== 3 || !(n.textContent ?? '').trim()) continue;
+        const span = document.createRange();
+        span.selectNodeContents(n);
+        bottom = Math.max(bottom, span.getBoundingClientRect().bottom);
+      }
+    }
+    return bottom;
+  };
+  const scrollers = Array.from(document.querySelectorAll('body *'))
+    .filter(e => scrollsDown(e) && visible(e))
     .slice(0, 20)
-    .map(e => ({ selector: selectorOf(e), overflow: e.scrollHeight - e.clientHeight }));
+    .map(e => {
+      const r = e.getBoundingClientRect();
+      const s = getComputedStyle(e);
+      const end = contentBottom(e) + e.scrollTop - r.top - e.clientTop + (parseFloat(s.paddingBottom) || 0);
+      const overflow = e.scrollHeight - e.clientHeight;
+      let outer: Element | null = e.parentElement;
+      while (outer && !scrollsDown(outer)) outer = outer.parentElement;
+      return {
+        selector: selectorOf(e), overflow, height: e.clientHeight,
+        blank: Math.round(Math.min(overflow, Math.max(0, e.scrollHeight - end))),
+        ...(outer ? { inside: selectorOf(outer) } : {}),
+      };
+    });
+  const sideways = [root, ...Array.from(document.querySelectorAll('body *'))]
+    .filter(e => (e === root || /(auto|scroll)/.test(getComputedStyle(e).overflowX)) && e.scrollWidth - e.clientWidth > 1 && e.clientWidth > 0 && (e === root || visible(e)))
+    .slice(0, 20)
+    .map(e => ({ selector: e === root ? 'document' : selectorOf(e), overflow: e.scrollWidth - e.clientWidth, page: e === root || e.tagName === 'MAIN' }));
   const mainEl = document.querySelector('main');
   const scrolls = root.scrollHeight - root.clientHeight > 1 || (!!mainEl && mainEl.scrollHeight - mainEl.clientHeight > 1);
 
@@ -270,6 +306,7 @@ export function measurePage(): PageReport {
     language: document.documentElement.lang || '',
     scrolls,
     scrollers,
+    sideways,
     outside,
     unreachable,
     cardRows,

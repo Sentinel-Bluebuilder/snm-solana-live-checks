@@ -27,10 +27,10 @@ export interface PortRow {
 
 // ─── Nodes and their ports ───
 
-export function PortList({ rows, relayState, results, checking, onCheck }: { rows: PortRow[]; relayState?: RelayStatus['state']; results: Record<string, OutsideCheck>; checking: string | null; onCheck?: (row: PortRow) => Promise<void> }) {
+export function PortList({ rows, fill, relayState, results, checking, onCheck }: { rows: PortRow[]; fill?: boolean; relayState?: RelayStatus['state']; results: Record<string, OutsideCheck>; checking: string | null; onCheck?: (row: PortRow) => Promise<void> }) {
   if (!rows.length) return null;
   return (
-    <ul className="nw-ports">
+    <ul className="nw-ports" style={fill ? { flexGrow: rows.length } : undefined}>
       {rows.map((r) => {
         const o = results[r.id];
         const ports = t('Ports {ports}, TCP and UDP', { ports: rangeText([r.range]) });

@@ -121,7 +121,7 @@ function mount(f: Fixture = {}) {
     history:async()=>({columns:['month','earned_tdvpn','closing_tdvpn'],rows:(f.months??[]).map(m=>[m.month,m.earned,m.closing])}),
     exportReportTable:earnings.exportCsv,
     events: { onChanged: () => () => undefined },
-    nodes: { withdraw, list: vi.fn().mockResolvedValue(f.nodes ?? []), status: vi.fn().mockRejectedValue(new Error('offline')) },
+    nodes: { withdraw, list: vi.fn().mockResolvedValue(f.nodes ?? []), status: vi.fn().mockRejectedValue(new Error('offline')), onLiveStatus: () => () => undefined },
   };
   useApp.setState({
     wallet: { address: 'w', balanceDVPN: 0, createdAt: null, hasMnemonic: true },
@@ -609,6 +609,16 @@ describe('Earnings figures', () => {
     expect(within(cell).getByTitle(/^Estimated after fee, 1 of 2 nodes reporting/)).toBeTruthy();
     const line = within(nodesCard()).getByText(b.moniker).closest('tr') as HTMLElement;
     expect(within(line).getAllByText('—').length).toBeGreaterThan(0);
+  });
+
+  it('keeps withdrawal pagination visible without an empty removal card', async () => {
+    mount({ nodes: [node(1)] });
+    await selectEarningsTab('Withdrawals');
+    const table = within(screen.getByRole('region', { name: 'Withdrawals' }));
+    expect(table.getByRole('group', { name: 'Rows per page' })).toBeTruthy();
+    expect(table.getByText('No results')).toBeTruthy();
+    expect((table.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/^Node balances in removal/)).toBeNull();
   });
 
   it('pages removal balances beneath withdrawals and keeps the table collapsible', async () => {

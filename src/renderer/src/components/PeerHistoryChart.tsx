@@ -10,6 +10,7 @@ import {
 } from 'recharts';
 import { dateFormat, t } from '../i18n';
 import { sessionsText } from '../lib/users';
+import { MIcon } from './MIcon';
 
 export interface PeerSample {
   ts: number;
@@ -37,9 +38,7 @@ interface Props {
   minStartMs?: number;
   height?: number;
   /**
-   * Minimum Y-axis headroom. With 0 samples or all-zero samples the
-   * chart still renders 0→minScale so the user sees a proper scale
-   * instead of a flat line.
+   * Minimum Y-axis headroom for recorded samples.
    */
   minScale?: number;
   emptyLabel?: ReactNode;
@@ -78,26 +77,30 @@ export function PeerHistoryChart({
   minStartMs,
   height = 160,
   minScale = 10,
-  emptyLabel = t('No samples yet'),
+  emptyLabel = t('No session readings in this range.'),
 }: Props) {
   const end = endMs ?? Date.now();
   const start = Math.max(end - windowMs, Math.min(minStartMs ?? -Infinity, end));
   const data = useMemo(() => samples.filter(s => s.ts >= start && s.ts <= end), [samples, start, end]);
+  const gradient = useId().replace(/:/g, '');
+  if (!data.length) {
+    return <div className="peer-history-empty">
+      <MIcon name="timeline" size={23} />
+      <div role="status">{emptyLabel}</div>
+    </div>;
+  }
   const domainStart = Math.min(start, end - minute);
   const ticks = timeTicks(domainStart, end);
   const axisTime = end - domainStart > 2 * day ? calendarDay : clockTime;
-  const gradient = useId().replace(/:/g, '');
   const peak = data.reduce((max, s) => Math.max(max, s.peers), minScale);
   const magnitude = 10 ** Math.floor(Math.log10(Math.max(1, peak / 4)));
   const step = magnitude * ([1, 2, 5, 10].find(n => n * magnitude >= peak / 4) ?? 10);
   const yTicks = Array.from({ length: Math.ceil(peak / step) + 1 }, (_, i) => i * step);
   const ceiling = yTicks[yTicks.length - 1];
 
-  const message = data.length === 0 ? emptyLabel : data.every(point => point.peers === 0) ? sessionsText(0) : null;
-
   return (
-    <div className="peer-history-frame" style={{ height: message ? Math.min(height, 120) : height }}>
-      <ResponsiveContainer>
+    <div className="peer-history-frame" style={{ height }}>
+      <ResponsiveContainer className="peer-history-plot">
         <BarChart data={data} margin={{ top: 10, right: 14, left: 0, bottom: 1 }}>
           <defs>
             <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
@@ -125,7 +128,7 @@ export function PeerHistoryChart({
             maxBarSize={18} isAnimationActive={false} />
         </BarChart>
       </ResponsiveContainer>
-      {message && <div className="peer-history-message"><div role="status">{message}</div></div>}
+      {data.every(point => point.peers === 0) && <div className="peer-history-zero" role="status">{sessionsText(0)}</div>}
     </div>
   );
 }

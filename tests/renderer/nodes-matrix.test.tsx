@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Nodes } from '../../src/renderer/src/screens/Nodes';
 import { Progress } from '../../src/renderer/src/screens/Progress';
 import { SeedPhraseModal } from '../../src/renderer/src/components/SeedPhraseModal';
 import { ReconnectServersModal } from '../../src/renderer/src/components/ReconnectServersModal';
 import { useApp } from '../../src/renderer/src/store/app';
 import type { DeployedNode, DeployProgress, NodeLiveStatus, RecoveryServerView } from '../../src/shared/types';
+import { sampleRecovery } from '../../tools/report-simulation/recovery';
 
 // Rows D11, D12, E1, E2, E4, E5, E6 and E8 of memory/TEST-MATRIX.md.
 
 const real = useApp.getState();
+const connectedWallet = { address: 'w', balanceDVPN: 0, createdAt: null, hasMnemonic: true };
 const navigate = vi.fn();
 const unhandled = vi.fn();
 const api = {
@@ -36,6 +39,10 @@ beforeEach(() => {
   (globalThis as unknown as { window: { api: unknown } }).window.api = api;
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: vi.fn().mockResolvedValue(undefined) }, writable: true, configurable: true });
   Object.assign(HTMLElement.prototype, { showPopover: () => undefined, hidePopover: () => undefined });
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) { this.open = true; },
+    close(this: HTMLDialogElement) { this.open = false; },
+  });
   useApp.setState({ ...real, navigate, refreshStatus: vi.fn().mockResolvedValue(undefined), refreshNodes: vi.fn().mockResolvedValue(undefined), reapStuckNodes: vi.fn().mockResolvedValue(undefined), nodes: [], liveStatuses: {}, toasts: [], confirmPrompt: null, progress: null, deployLogs: {}, seedAck: {} }, true);
 });
 afterEach(async () => {
@@ -46,6 +53,7 @@ afterEach(async () => {
 });
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 10)); });
 const click = (name: RegExp | string) => fireEvent.click(screen.getByRole('button', { name }));
+const openNodeActions = () => click(/^Node actions \(/);
 const toasts = () => useApp.getState().toasts.map((x) => `${x.tone} ${x.title} ${x.body ?? ''}`);
 
 const node = (id: string, over: Partial<DeployedNode> = {}) => ({
@@ -73,7 +81,8 @@ describe('E1: place × protocol', () => {
     expect(rows()).toHaveLength(want.length);
     for (const n of want) expect(screen.getByText(n.moniker)).toBeTruthy();
   });
-  it('the three deploy buttons of an empty list', async () => {
+  it.each([false, true])('the three deploy buttons of an empty list (connected: %s)', async (connected) => {
+    if (connected) useApp.setState({ wallet: connectedWallet, nodesRead: true });
     await list([]);
     expect(within(screen.getByRole('table')).getAllByRole('columnheader').map((th) => th.textContent)).toEqual([
       'Moniker', 'Location', 'Hosting', 'Address', 'Status', 'Protocols', 'Withdrawable', 'Created',
@@ -83,6 +92,77 @@ describe('E1: place × protocol', () => {
       expect(navigate).toHaveBeenLastCalledWith({ name: route });
     }
   });
+});
+
+it('keeps the same table and page-size setting through loading, failure and a confirmed empty list', async () => {
+  useApp.setState({ wallet: connectedWallet, nodesRead: false });
+  await list([]);
+  const table = screen.getByRole('table');
+  const sizes = screen.getByRole('group', { name: 'Rows per page' });
+  expect(within(table).getByText('Loading…')).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(within(sizes).getByRole('button', { name: '25' }));
+  act(() => useApp.setState({ nodesReadFailed: true }));
+  expect(within(table).getByRole('alert').textContent).toContain('The node list could not be read');
+  expect(within(table).queryByText('No nodes deployed yet')).toBeNull();
+  act(() => useApp.setState({ nodesRead: true, nodesReadFailed: false }));
+  expect(within(table).getByText('No nodes deployed yet')).toBeTruthy();
+  expect(screen.getByText('No results')).toBeTruthy();
+  expect(within(sizes).getByRole('button', { name: '25' }).getAttribute('aria-pressed')).toBe('true');
+  expect(localStorage.getItem('nodes.pageSize')).toBe('25');
+});
+
+it('opens managed nodes from the first page when recovery matches fill several pages', async () => {
+  useApp.setState({ wallet: { address: 'w', balanceDVPN: 0, createdAt: null, hasMnemonic: true } });
+  api.nodes.discovered.mockResolvedValue(Array.from({ length: 21 }, (_, index) => ({
+    operatorAddress: 'recovery-' + index, moniker: 'Recovery ' + index, host: 'recovery.example',
+    fundedAt: '2026-12-01T00:00:00.000Z',
+  })));
+  await list([node('managed-local', { target: 'local' }), node('managed-ssh')]);
+
+  expect(rows()).toHaveLength(10);
+  const opener = within(rows()[0]).getByRole('button', { name: 'managed-local' });
+  opener.focus();
+  await userEvent.keyboard('{Enter}');
+  fireEvent.click(within(rows()[1]).getAllByRole('cell')[3]);
+  expect(navigate.mock.calls).toEqual([
+    [{ name: 'node-details', id: 'managed-local' }],
+    [{ name: 'node-details', id: 'managed-ssh' }],
+  ]);
+  expect(within(rows()[2]).getByText('View only')).toBeTruthy();
+  expect(within(rows()[2]).queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review recovery' })).toBeNull();
+  openNodeActions();
+  expect(screen.getByRole('button', { name: 'Review recovery' })).toBeTruthy();
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Node actions' })).getByRole('button', { name: 'Close' }));
+
+  click('Next page');
+  expect(rows()).toHaveLength(10);
+  expect(within(rows()[0]).getByText('Recovery 8')).toBeTruthy();
+  click('Next page');
+  expect(rows()).toHaveLength(3);
+  expect(within(rows()[2]).getByText('Recovery 20')).toBeTruthy();
+});
+
+it('uses one-word labels and keeps the details in the Status column', async () => {
+  await list([
+    node('closing', { removalStage: 'close' }),
+    node('waiting', { removalStage: 'unbonding', unbondsAt: new Date(Date.now() + 25 * 60_000).toISOString() }),
+    node('returning', { removalStage: 'sweep' }),
+  ]);
+  const badges = rows().map(row => row.querySelector('.nd-status .chip'));
+  expect(badges.map(badge => badge?.querySelector('.row-text')?.textContent)).toEqual(['Closing', 'Unbonding', 'Refunding']);
+  expect(badges[0]?.getAttribute('title')).toContain('Step 3 of 3');
+  expect(badges[1]?.getAttribute('title')).toContain('Bond unlocks in 25m');
+  expect(badges[2]?.getAttribute('title')).toContain('Returning funds to your wallet');
+});
+
+it('shows the withdrawable amount alone for a node being removed', async () => {
+  const closing = node('closing', { removalStage: 'close', balanceDVPN: 2 });
+  await list([closing], live([closing], { revenueDVPN: 3 }));
+  const amount = within(rows()[0]).getByRole('cell', { name: '5.00 tDVPN' });
+  expect(amount.getAttribute('title')).toContain('2.00 on the node key, 3.00 revenue on chain');
+  expect(amount.getAttribute('title')).not.toContain('bond');
 });
 
 describe('E2: Start all and Stop all', () => {
@@ -136,8 +216,10 @@ describe('E4 and E5: find, remove and clear', () => {
     api.nodes.recoveryServers.mockResolvedValue([{ host: match.host, port: 2222, discovered: 1, listedWaiting: 0, connected: false }]);
     api.nodes.adoptHost.mockResolvedValue(result);
     await list([]);
+    openNodeActions();
     const banner = within(screen.getByRole('region', { name: 'Nodes to reconnect' }));
-    expect(banner.getByRole('heading', { name: 'Restore access to Toronto 129' })).toBeTruthy();
+    expect(banner.getByRole('heading', { name: 'Node recovery' })).toBeTruthy();
+    expect(banner.getByText('Toronto 129')).toBeTruthy();
     expect(banner.queryByText('198.51.100.44:2222')).toBeNull();
     expect(screen.queryByRole('dialog', { name: 'Restore access to your nodes' })).toBeNull();
     fireEvent.click(banner.getByRole('button', { name: 'Review recovery' }));
@@ -155,9 +237,55 @@ describe('E4 and E5: find, remove and clear', () => {
     api.nodes.discovered.mockResolvedValue([]);
     fireEvent.click(dialog.getByRole('button', { name: 'Connect' }));
     expect(await dialog.findByText('Access restored to Toronto 129.')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('region', { name: 'Nodes to reconnect' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Node actions (0)', hidden: true })).toBeTruthy());
     if (sample) expect(connectServer).toHaveBeenCalledWith(match.host, 2222);
     else expect(api.nodes.adoptHost).toHaveBeenCalledWith(expect.objectContaining({ host: match.host, port: 2222 }), { remember: true });
+  });
+
+  it('shows all three seeded Simulation warnings together in Node actions', async () => {
+    useApp.setState({ wallet: { address: 'w', balanceDVPN: 0, createdAt: null, hasMnemonic: true } });
+    const hosts = [2, 3, 4, 5, 6, 7, 8, 2, 2, 3];
+    const nodes = hosts.map((host, i) => node(`sample-${i}`, {
+      host: `192.0.2.${host}`, sshPort: host === 2 ? 2222 : 22, operatorAddress: `operator-${i}`,
+    }));
+    const identity = (value: string) => value;
+    const fleet = sampleRecovery('normal', Date.now(), identity, identity, {
+      nodes, statuses: new Map(Object.entries(live(nodes))), overrides: new Map(), changed: vi.fn(),
+    });
+    api.nodes.discovered.mockResolvedValue(fleet.discovered());
+    api.nodes.recoveryServers.mockResolvedValue(fleet.servers());
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: {
+      ...api, simulation: { active: true, connectServer: fleet.connect },
+    } });
+    await list(fleet.displayed(), Object.fromEntries(nodes.map(node => [node.id, fleet.statusAt(node.id)!])));
+
+    click('Node actions (3)');
+    const dialog = within(screen.getByRole('dialog', { name: 'Node actions' }));
+    const login = within(dialog.getByRole('region', { name: 'Servers that need a login' }));
+    const wallet = within(dialog.getByRole('region', { name: 'Nodes to reconnect' }));
+    const offline = within(dialog.getByRole('region', { name: 'Servers that are off' }));
+    expect(login.getByText('5 nodes: 192.0.2.2:2222, 192.0.2.3')).toBeTruthy();
+    expect(login.getByRole('button', { name: 'Connect multiple servers' })).toBeTruthy();
+    expect(wallet.getByText('51')).toBeTruthy();
+    expect(wallet.getByText('24')).toBeTruthy();
+    expect(offline.getByRole('heading', { name: '4 servers are off' })).toBeTruthy();
+    expect(offline.getByText('192.0.2.4, 192.0.2.5, 192.0.2.6, +1')).toBeTruthy();
+
+    fireEvent.click(offline.getByRole('button', { name: 'Dismiss' }));
+    expect(dialog.queryByRole('region', { name: 'Servers that are off' })).toBeNull();
+    expect(dialog.getByRole('region', { name: 'Servers that need a login' })).toBeTruthy();
+    expect(dialog.getByRole('region', { name: 'Nodes to reconnect' })).toBeTruthy();
+
+    fireEvent.click(login.getByRole('button', { name: 'Connect multiple servers' }));
+    const reconnect = within(screen.getByRole('dialog', { name: 'Reconnect servers' }));
+    const first = within(reconnect.getByRole('checkbox', { name: 'Select 192.0.2.2:2222' }).closest('li')!);
+    const second = within(reconnect.getByRole('checkbox', { name: 'Select 192.0.2.3' }).closest('li')!);
+    for (const name of ['sample-0', 'sample-7']) expect(first.getByText(name)).toBeTruthy();
+    for (const name of ['sample-1', 'sample-9']) expect(second.getByText(name)).toBeTruthy();
+    fireEvent.click(first.getByRole('button', { name: 'Show 1 more' }));
+    const details = within(screen.getByRole('dialog', { name: 'Nodes' }));
+    for (const name of ['sample-0', 'sample-7', 'sample-8']) expect(details.getByText(name)).toBeTruthy();
+    expect(reconnect.queryByRole('checkbox', { name: 'Select 192.0.2.4' })).toBeNull();
   });
 
   it('uses one endpoint for several nodes and preselects all endpoints for fleet recovery', async () => {
@@ -168,6 +296,7 @@ describe('E4 and E5: find, remove and clear', () => {
     api.nodes.discovered.mockResolvedValue(found.slice(0, 2));
     api.nodes.recoveryServers.mockResolvedValue([toronto]);
     await list([]);
+    openNodeActions();
     const banner = within(screen.getByRole('region', { name: 'Nodes to reconnect' }));
     const trigger = banner.getByRole('button', { name: 'Review recovery' });
     expect(banner.queryByText(toronto.host)).toBeNull();
@@ -180,13 +309,15 @@ describe('E4 and E5: find, remove and clear', () => {
     expect(single.getByText('Node 0')).toBeTruthy();
     expect(single.getByText('Node 1')).toBeTruthy();
     fireEvent.click(single.getByRole('button', { name: 'Cancel' }));
-    expect(document.activeElement).toBe(trigger);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Node actions/ }));
+    openNodeActions();
 
     api.nodes.discovered.mockResolvedValue(found);
     const existing = { host: '198.51.100.79', port: 22, discovered: 0, listedWaiting: 1, connected: false };
     api.nodes.recoveryServers.mockResolvedValue([toronto, frankfurt, existing]);
     act(() => useApp.setState({ nodes: [node('connected')] }));
-    expect(await banner.findByRole('heading', { name: 'Restore access to 3 nodes' })).toBeTruthy();
+    await waitFor(() => expect(banner.getByText('Nodes').nextElementSibling?.textContent).toBe('3'));
+    expect(banner.getByText('Servers').nextElementSibling?.textContent).toBe('2');
     fireEvent.click(banner.getByRole('button', { name: 'Review recovery' }));
     const bulk = within(screen.getByRole('dialog', { name: 'Restore access to your nodes' }));
     const torontoSelect = bulk.getByRole('checkbox', { name: `Select ${toronto.host}` });
@@ -228,6 +359,7 @@ describe('E4 and E5: find, remove and clear', () => {
       operatorAddress: `oslo-${index}`, moniker, fundedAt: new Date().toISOString(),
     })));
     await list([]);
+    openNodeActions();
     click('Review recovery');
     const panel = within(screen.getByRole('dialog', { name: 'Restore access to your nodes' }));
     const group = within(panel.getByText('Server address needed').closest('li')!);
@@ -245,6 +377,7 @@ describe('E4 and E5: find, remove and clear', () => {
   });
 
   it.each([[0, /No missing nodes found/], [1, /Found 1 node from/], [3, /Found 3 nodes from/]])('Recover nodes: %i found', async (n, says) => {
+    useApp.setState({ wallet: connectedWallet });
     api.nodes.discover.mockResolvedValue({ found: Array(n).fill({}), scannedTxs: 9, alreadyManaged: 1, fundedOnly: 0 });
     await list([node('a')]);
     click(/Recover nodes$/);
@@ -252,6 +385,7 @@ describe('E4 and E5: find, remove and clear', () => {
     expect(toasts().at(-1)).toMatch(says);
   });
   it('Recover nodes with the RPC down says so, and can be tried again', async () => {
+    useApp.setState({ wallet: connectedWallet });
     api.nodes.discover.mockRejectedValueOnce(new Error('RPC down'));
     await list([node('a')]);
     click(/Recover nodes$/);
@@ -261,14 +395,23 @@ describe('E4 and E5: find, remove and clear', () => {
     await settle();
     expect(api.nodes.discover).toHaveBeenCalledTimes(2);
   });
-  it.each([true, false])('nodes whose server is down: answer %s', async (yes) => {
+  it('a server that is off: one quiet line, gone once dismissed, said again at its next outage', async () => {
     const nodes = [node('a'), node('b')];
-    await list(nodes, { ...live([nodes[0]]), ...live([nodes[1]], { answers: false, reachable: false, serverDown: true } as never) });
-    click(/Remove 1 node/);
-    expect(useApp.getState().confirmPrompt?.tone).toBe('danger');
-    act(() => useApp.getState().resolveConfirm(yes));
-    await settle();
-    expect(api.nodes.remove.mock.calls.map((c) => c[0])).toEqual(yes ? ['b'] : []);
+    const off = { ...live([nodes[0]]), ...live([nodes[1]], { answers: false, reachable: false, serverDown: true } as never) };
+    await list(nodes, off);
+    const line = () => screen.queryByRole('region', { name: 'Servers that are off' });
+    expect(line()).toBeNull();
+    openNodeActions();
+    expect(line()?.textContent).toMatch(/1 server is off/);
+    expect(screen.queryByRole('button', { name: /^Remove/ })).toBeNull();
+    fireEvent.click(within(line() as HTMLElement).getByRole('button', { name: 'Dismiss' }));
+    expect(line()).toBeNull();
+    // A new reading of the same outage says nothing.
+    act(() => useApp.setState({ liveStatuses: { ...off } as never }));
+    expect(line()).toBeNull();
+    act(() => useApp.setState({ liveStatuses: live(nodes) as never }));
+    act(() => useApp.setState({ liveStatuses: off as never }));
+    expect(line()).toBeTruthy();
   });
   it.each([true, false])('Clear stuck: answer %s', async (yes) => {
     await list([node('a', { target: 'local', status: 'loading', registeredOnChain: false } as never), node('b')]);
@@ -312,6 +455,7 @@ describe('E6: Reconnect servers', () => {
   };
 
   it.each([true, false])('opens the full panel from Connect multiple servers (sample: %s)', async sample => {
+    useApp.setState({ wallet: connectedWallet });
     const toronto = { ...server('198.51.100.44'), listedWaiting: 2 };
     const frankfurt = server('198.51.100.58', 2222);
     const sydney = server('203.0.113.65');
@@ -325,6 +469,7 @@ describe('E6: Reconnect servers', () => {
       node('Toronto 130', { ...toronto, sshPort: toronto.port, operatorAddress: 'operator-130', country: 'CA' }),
       node('Frankfurt 131', { ...frankfurt, sshPort: frankfurt.port, operatorAddress: 'operator-131', country: 'DE' }),
     ]);
+    openNodeActions();
     click('Connect multiple servers');
     const panel = within(screen.getByRole('dialog', { name: 'Reconnect servers' }));
     expect(panel.getByRole('heading', { name: 'Servers and nodes' })).toBeTruthy();
@@ -340,6 +485,108 @@ describe('E6: Reconnect servers', () => {
     await panel.findByRole('button', { name: 'Done' });
     if (sample) expect(connectServer).toHaveBeenCalledWith(frankfurt.host, 2222);
     else expect(api.nodes.adoptHost).toHaveBeenCalledWith(expect.objectContaining({ host: frankfurt.host, port: 2222 }), { remember: true });
+  });
+
+  it.each([false, true])('keeps the login action scoped to its managed servers (multiple: %s)', async multiple => {
+    const recoveryHost = '198.51.100.44';
+    const host = '192.0.2.80';
+    const recoveryMatch = { operatorAddress: 'recovery-operator', moniker: 'Toronto 129', host: recoveryHost, fundedAt: new Date().toISOString() };
+    api.nodes.discovered.mockResolvedValue([recoveryMatch]);
+    api.nodes.recoveryServers.mockResolvedValue([
+      { ...server(recoveryHost), listedWaiting: 0, discovered: 1 },
+      server(host, 2222),
+      ...(multiple ? [server(host)] : []),
+    ]);
+    useApp.setState({ wallet: { address: 'w', balanceDVPN: 0, createdAt: null, hasMnemonic: true } });
+    const managed = [node('local-fleet-1', { host, sshPort: 2222 }), ...(multiple ? [node('local-fleet-2', { host })] : [])];
+    await list(managed, live(managed, { sshDisconnected: true }));
+    expect(screen.getByRole('button', { name: 'Node actions (2)' })).toBeTruthy();
+    openNodeActions();
+    const walletRecovery = screen.getByRole('region', { name: 'Nodes to reconnect' });
+    const login = screen.getByRole('region', { name: 'Servers that need a login' });
+    expect(walletRecovery.parentElement).toBe(login.parentElement);
+    fireEvent.click(within(login).getByRole('button', { name: multiple ? 'Connect multiple servers' : 'Connect server' }));
+    const dialog = within(screen.getByRole('dialog', { name: multiple ? 'Reconnect servers' : 'Connect server' }));
+    expect(dialog.queryByText(recoveryHost)).toBeNull();
+    if (multiple) {
+      expect(dialog.getByRole('checkbox', { name: 'Select 192.0.2.80:2222' })).toHaveProperty('checked', true);
+      expect(dialog.getByRole('checkbox', { name: 'Select 192.0.2.80' })).toHaveProperty('checked', true);
+    } else {
+      expect(dialog.getByLabelText('Server address')).toHaveProperty('value', host);
+      expect(dialog.getByLabelText('Port')).toHaveProperty('value', '2222');
+    }
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+
+    openNodeActions();
+    fireEvent.click(within(walletRecovery).getByRole('button', { name: 'Review recovery' }));
+    const recovery = within(screen.getByRole('dialog', { name: 'Restore access to your nodes' }));
+    expect(recovery.getByLabelText('Server address')).toHaveProperty('value', recoveryHost);
+  });
+
+  it('pages the server list and preserves selections outside the search', async () => {
+    const hosts = Array.from({ length: 26 }, (_, i) => server(`server-${i + 1}.example`));
+    await open(hosts);
+    expect(screen.getByText('1–12 of 26')).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Select server-13.example' })).toBeNull();
+    click('Next page');
+    expect(screen.getByText('13–24 of 26')).toBeTruthy();
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'server-26' } });
+    expect(screen.queryByRole('checkbox', { name: 'Select server-13.example' })).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Select server-26.example' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select matching servers' }));
+    expect(screen.getByText('25 servers selected')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'absent' } });
+    expect(screen.getByText('No matching servers or nodes.')).toBeTruthy();
+    click('Clear search');
+    expect(screen.getByText('1–12 of 26')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'Select server-1.example' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.change(search, { target: { value: 'server-26' } });
+    expect((screen.getByRole('checkbox', { name: 'Select server-26.example' }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it('opens a separate node list before restoring access and finds names outside the preview', async () => {
+    const nodes = Array.from({ length: 8 }, (_, i) => ({ operatorAddress: `operator-${i}`, moniker: `London ${i + 1}`, country: 'GB', fundedAt: '', fundTx: '' }));
+    onClose.mockClear();
+    render(<ReconnectServersModal open servers={[server('h1'), server('h2')]}
+      recoveryTargets={[{ host: 'h1', port: 22, nodes }, { host: 'h2', port: 22, nodes: [] }]}
+      onClose={onClose} onFinished={onFinished} />);
+    await settle();
+    expect(screen.getByText('London 2')).toBeTruthy();
+    expect(screen.queryByText('London 3')).toBeNull();
+    const more = screen.getByRole('button', { name: 'Show 6 more' });
+    const card = more.closest('li')!;
+    fireEvent.click(more);
+    const dialog = screen.getByRole('dialog', { name: 'Nodes' });
+    expect(within(dialog).getByText('London 8')).toBeTruthy();
+    const preview = card.querySelector<HTMLElement>('.reconnect-node-groups > .reconnect-node-list')!;
+    expect(within(preview).getByText('London 2')).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: 'Select h1' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(more);
+    expect(screen.queryByText('London 8')).toBeNull();
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'London 8' } });
+    expect(screen.getByText('London 8')).toBeTruthy();
+    expect(screen.queryByText('London 1')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Select h2' })).toBeNull();
+    fireEvent.change(search, { target: { value: 'United Kingdom' } });
+    expect(screen.getByText('United Kingdom')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Show 6 more' })).toBeTruthy();
+  });
+
+  it('pages the selected SSH endpoints independently in Simulation', async () => {
+    Object.defineProperty(window, 'api', { configurable: true, writable: true, value: { ...api, simulation: { active: true } } });
+    await open(Array.from({ length: 24 }, (_, i) => server(`server-${i + 1}.example`)));
+    const table = within(screen.getByRole('table', { name: 'SSH connection' }));
+    expect(table.getAllByRole('row')).toHaveLength(13);
+    const connectionPages = within(screen.getByRole('navigation', { name: 'SSH connection' }));
+    fireEvent.click(connectionPages.getByRole('button', { name: 'Next page' }));
+    expect(table.getByRole('rowheader', { name: 'server-24.example' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'Select server-1.example' })).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'Select server-24.example' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reconnect 24 servers' })).toBeTruthy();
   });
 
   it.each((['password', 'key', 'key with passphrase'] as const).flatMap((how) => [true, false].flatMap((remember) => ['', '2222'].map((port) => [how, remember, port] as const))))('%s, remember %s, port "%s"', async (how, remember, port) => {

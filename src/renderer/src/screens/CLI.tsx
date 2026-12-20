@@ -35,7 +35,14 @@ export function CLI() {
   useEffect(() => {
     void window.api.cli
       .commands()
-      .then((c) => { setCommands(c as CliCommand[]); setCommandsState('ready'); })
+      .then((c) => {
+        if (!Array.isArray(c)) {
+          setCommandsState('failed');
+          return;
+        }
+        setCommands(c as CliCommand[]);
+        setCommandsState('ready');
+      })
       .catch((err: unknown) => {
         setCommandsState('failed');
         pushToast({ title: t('Could not load CLI commands'), body: (err as Error).message, tone: 'error' });
@@ -314,7 +321,7 @@ export function CLI() {
   return (
     <div className="flex flex-col gap-3" style={{ height: 'calc(100vh - 96px)' }}>
       <PageHeader
-        title="CLI"
+        title={t('CLI')}
         subtitle={t('Every IPC handler the GUI uses, callable from here, PowerShell, or an AI agent.')}
       />
 
@@ -352,7 +359,7 @@ export function CLI() {
               className={`chip min-w-0 ${status === 'off' ? 'chip-muted' : status === 'app-active' ? 'chip-success' : 'chip-warn'}`}
               title={statusLabel}
             >
-              <span className="truncate">{statusLabel}</span>
+              <span className="row-text">{statusLabel}</span>
             </span>
           </div>
           {serverState?.endpoint ? (
@@ -374,14 +381,14 @@ export function CLI() {
                   cursor: 'pointer',
                 }}
               >
-                <span className="text-[12px] truncate" style={{ fontFamily: 'var(--font-mono)' }}>
+                <span className="text-[12px] row-text" dir="ltr" style={{ fontFamily: 'var(--font-mono)' }}>
                   {serverState.endpoint}
                 </span>
-                <MIcon name="content_copy" size={12} />
+                <MIcon className="shrink-0" name="content_copy" size={12} />
               </button>
             </div>
           ) : (
-            <div className="text-[12px] truncate" style={{ color: 'var(--text-dim)' }} title={t('Start the server so PowerShell or an AI agent can share this session.')}>
+            <div className="text-[12px] row-text" style={{ color: 'var(--text-dim)' }} title={t('Start the server so PowerShell or an AI agent can share this session.')}>
               {t('Start the server so PowerShell or an AI agent can share this session.')}
             </div>
           )}
@@ -571,7 +578,7 @@ export function CLI() {
             <div ref={outRef} className="cli-terminal-output">
               {showWelcome && (
                 <div className="cli-terminal-welcome">
-                  <h2><img src="./brand/sentinel-shield-transparent.png" alt="" width="32" height="32" />Sentinel CLI</h2>
+                  <h2><img src="./brand/sentinel-shield.svg" alt="" width="30" height="32" />Sentinel CLI</h2>
                   <div className="cli-terminal-shortcuts">
                     <button type="button" className="btn cli-reference-button" disabled={running || !promptEnabled} onClick={() => { void run('help'); inputRef.current?.focus(); }}>
                       <span>{t('Command reference')}</span><code dir="ltr"><span aria-hidden="true">$ </span>help</code>

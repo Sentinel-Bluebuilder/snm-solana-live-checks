@@ -1,5 +1,6 @@
-import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { MIcon } from '../components/MIcon';
+import { InfoTip } from '../components/InfoTip';
 import { PageHeader } from '../components/PageHeader';
 import { DetailsCard, Fact, PortList, VERDICT_ICON, VERDICT_TONE, type PortRow } from '../components/NetworkDetails';
 import { RelaySetup } from '../components/RelaySetup';
@@ -35,7 +36,7 @@ const previewRelay: RelayStatus = { state: 'none', relay: null, nodeIds: [], oth
 
 /** Can this network host a node, why, and what to do about it. */
 export function Network() {
-  const { nodes, navigate, pushToast, confirm, wallet } = useApp();
+  const { nodes, nodesRead, nodesReadFailed, navigate, pushToast, confirm, wallet } = useApp();
   const network = useNetwork();
   const [preview, setPreview] = useState(false);
   const status = preview ? previewStatus : network.status;
@@ -56,6 +57,7 @@ export function Network() {
     if (!wallet?.address) return;
     try {
       await readRelay();
+      if (live.current) setRelayUnread(false);
     } catch (err) {
       console.warn('relay status not read', err);
       if (live.current) setRelayUnread(true);
@@ -93,6 +95,8 @@ export function Network() {
   const localProbe = rows[0] ?? nextNode;
   const servers = preview ? [] : nodes.filter((n) => n.target === 'remote' && !n.removalStage).map(rowOf);
   const nodeCount = rows.length + servers.length;
+  const portsStatus = preview || nodeCount > 0 || !wallet ? undefined
+    : nodesReadFailed ? 'unavailable' : !nodesRead ? 'loading' : undefined;
   const query = portSearch.trim().toLowerCase();
   const port = /^\d{1,5}$/.test(query) ? Number(query) : undefined;
   const matches = (row: PortRow) => row.name.toLowerCase().includes(query)
@@ -185,12 +189,12 @@ export function Network() {
   const outside = status?.outside;
   const hasRelay = !!relay?.relay;
   // Until the status is here, a relay that exists must not look like none.
-  const relayLoading = !preview && !relay && !relayUnread;
+  const relayLoading = !preview && !!wallet?.address && !relay && !relayUnread;
   const canOpen = v?.code === 'ports' && !!f?.router?.wanIp;
   const openRelaySetup = () => wallet?.address ? setSetup(true) : navigate({ name: 'wallet-setup' });
 
   return (
-    <div className="sy-page nw-page">
+    <div className="sy-page nw-page data-page">
       <PageHeader title={t('Network')} right={<>
         {preview && <span className="sy-tag sy-tone-accent">{t('Simulation')}</span>}
         <button type="button" className="btn btn-secondary" onClick={() => {
@@ -206,7 +210,7 @@ export function Network() {
         </button>}
       </>} />
 
-      {!preview && failed && <section className="card nw-verdict sy-tone-red"><MIcon name="error" size={26} /><div><h2>{t('The network could not be read')}</h2><p>{t(failed)}</p></div></section>}
+      {!preview && failed && <section className="card nw-verdict sy-tone-red" role="alert"><MIcon name="error" size={26} /><div><h2>{t('The network could not be read')}</h2><p>{t(failed)}</p></div></section>}
       {!status && !failed && (
         <section className="card nw-verdict sy-tone-off" role="status">
           <span className="sy-spin" aria-hidden />
@@ -248,100 +252,104 @@ export function Network() {
           </section>
 
           <DetailsCard f={f} code={v.code} />
+        </>
+      )}
 
-          <div className="sy-grid nw-tools">
-            <section className="card sy-card nw-tool" aria-labelledby="nw-node-ports-title">
-              <header className="card-header sy-head">
-                <div className="nw-tool-heading">
-                  <h2 className="card-title" id="nw-node-ports-title">{t('Node ports')}</h2>
-                  <span className="nw-node-count">{fmtCount(nodeCount)}</span>
-                </div>
-                <input className="field-input nw-port-search" type="search" aria-label={t('Search nodes')} placeholder={t('Search nodes')}
-                  value={portSearch} onChange={event => { setPortSearch(event.target.value); portPager.setPage(0); }} />
-              </header>
-              <div className={portPager.rowEnd - portPager.rowStart > 5 ? 'nw-port-list nw-port-list-scroll' : 'nw-port-list'}
-                key={`${portPager.page}:${portPager.pageSize}:${query}`}>
-                {servers.length > 0 && localPage.length > 0 && <div className="nw-group sy-label">{t('This computer')}</div>}
-                {portPager.total === 0 && <p className="nw-empty sy-caption" role="status">{nodeCount ? t('No nodes match.') : t('No nodes yet.')}</p>}
-                {rows.length === 0 && !query && portPager.page === 0 && <PortList rows={[nextNode]} results={checked} checking={checking} onCheck={checkPort} />}
-                <PortList rows={localPage} relayState={relay?.state} results={checked} checking={preview ? null : checking} onCheck={preview ? undefined : checkPort} />
-                {serverPage.length > 0 && <div className="nw-group sy-label">{t('Servers')}</div>}
-                <PortList rows={serverPage} results={checked} checking={checking} onCheck={checkPort} />
-                {(v.code === 'ports' || v.code === 'two-routers') && f.gateway && (
-                  <div className="sy-foot sy-caption">
-                    {t('On the router, forward these ports, TCP and UDP, to {localIp}.', { localIp: f.localIp ?? t('this computer') })}{' '}
-                    <a className="sy-link" href={`http://${f.gateway}/`} target="_blank" rel="noreferrer">{t('Open the router page')}</a>
-                  </div>
-                )}
+      <div className="sy-grid nw-tools">
+        <section className="card sy-card nw-tool" aria-labelledby="nw-node-ports-title">
+          <header className="card-header sy-head">
+            <div className="nw-tool-heading">
+              <h2 className="card-title" id="nw-node-ports-title">{t('Node ports')}</h2>
+              <span className="nw-node-count">{fmtCount(nodeCount)}</span>
+              <InfoTip text={t('Tests the first TCP port in each node’s range.')} align="left" />
+            </div>
+            <input className="field-input nw-port-search" type="search" aria-label={t('Search nodes')} placeholder={t('Search nodes')}
+              value={portSearch} onChange={event => { setPortSearch(event.target.value); portPager.setPage(0); }} />
+          </header>
+          <div className="nw-port-list" role="group" aria-label={t('Node ports')} tabIndex={0} data-full-page={portPager.fullPage || undefined}
+            key={`${portPager.page}:${portPager.pageSize}:${query}`}>
+            {servers.length > 0 && localPage.length > 0 && <div className="nw-group sy-label">{t('This computer')}</div>}
+            {portPager.total === 0 && <p className="nw-empty sy-caption" role="status">{portsStatus === 'loading' ? t('Loading…')
+              : portsStatus === 'unavailable' ? t('The node list could not be read') : nodeCount ? t('No nodes match.') : !wallet?.address && !preview ? t('No wallet yet') : t('No nodes yet.')}</p>}
+            {status && !portsStatus && nodeCount === 0 && !query && portPager.page === 0 && <PortList rows={[nextNode]} results={checked} checking={checking} onCheck={checkPort} />}
+            <PortList rows={localPage} fill={portPager.fullPage} relayState={relay?.state} results={checked} checking={preview ? null : checking} onCheck={preview ? undefined : checkPort} />
+            {serverPage.length > 0 && <div className="nw-group sy-label">{t('Servers')}</div>}
+            <PortList rows={serverPage} fill={portPager.fullPage} results={checked} checking={checking} onCheck={checkPort} />
+            {(v?.code === 'ports' || v?.code === 'two-routers') && f?.gateway && (
+              <div className="sy-foot sy-caption">
+                {t('On the router, forward these ports, TCP and UDP, to {localIp}.', { localIp: f.localIp ?? t('this computer') })}{' '}
+                <a className="sy-link" href={`http://${f.gateway}/`} target="_blank" rel="noreferrer">{t('Open the router page')}</a>
               </div>
-              <footer className="nw-ports-footer">
-                <p className="sy-caption">{t('Tests the first TCP port in each node’s range.')}</p>
-                <TablePager pager={portPager} compact allowJump />
-              </footer>
-            </section>
+            )}
+          </div>
+          <footer className="nw-ports-footer">
+            <nav aria-label={t('Node ports')}><TablePager pager={portPager} compact status={portsStatus} /></nav>
+          </footer>
+        </section>
 
-            <section className="card sy-card nw-tool" aria-labelledby="nw-relay-title">
-              <header className="card-header sy-head">
-                <div className="nw-tool-heading">
-                  <h2 className="card-title" id="nw-relay-title">{t('Relay')}</h2>
-                  {relay && <span className={`sy-tag sy-tone-${relay.state === 'working' ? 'green' : relay.state === 'none' ? 'off' : 'red'}`}>
-                    {relay.state === 'working' ? t('Working') : relay.state === 'none' ? t('Not set') : relay.state === 'docker-off' ? t('Docker is off') : relay.state === 'ports-closed' ? t('Ports closed') : relay.state === 'damaged' ? t('Settings damaged') : t('Not connected')}</span>}
-                </div>
-                {!relay?.relay && !relayLoading && <button type="button" className="btn btn-secondary btn-sm" disabled={preview} onClick={openRelaySetup}>{t('Set up a relay')}</button>}
-              </header>
-              {relayLoading ? <p className="nw-relay-intro" role="status">{t('Checking…')}</p> : relay?.relay ? (
-                <div>
-                  <dl className="nw-facts nw-one">
-                    <Fact label={t('Address')} value={relay.relay.publicIp} mono />
-                    <Fact label={t('Nodes using it')} value={String(relay.nodeIds.length)} />
-                    {!relay.otherNodes && relay.receivedBytes !== undefined && <Fact label={t('Traffic since it started')} value={fmtBytes(relay.receivedBytes + (relay.sentBytes ?? 0))} />}
-                    <Fact label={t('Ports')} className="nw-relay-ports" value={relay.relay.ranges.length ? (
-                      <bdi dir="ltr">{relay.relay.ranges.map((range, i, ranges) => (
-                        <Fragment key={range.first}>
-                          <span className="nw-range">{rangeText([range])}{i < ranges.length - 1 ? ',' : ''}</span>
-                          {i < ranges.length - 1 && ' '}
-                        </Fragment>
-                      ))}</bdi>
-                    ) : undefined} />
-                  </dl>
-                  <dl className="nw-relay-guide nw-relay-check">
+        <section className="card sy-card nw-tool nw-relay-card" aria-labelledby="nw-relay-title">
+          <header className="card-header sy-head">
+            <div className="nw-tool-heading">
+              <MIcon name="device_hub" size={16} /><h2 className="card-title" id="nw-relay-title">{t('Relay')}</h2>
+              {relay && <span className={`sy-tag sy-tone-${relay.state === 'working' ? 'green' : relay.state === 'none' || relay.state === 'docker-off' ? 'off' : 'red'}`}>
+                {relay.state === 'working' ? t('Working') : relay.state === 'none' ? t('Not set') : relay.state === 'docker-off' ? t('Docker is off') : relay.state === 'ports-closed' ? t('Ports closed') : relay.state === 'damaged' ? t('Settings damaged') : t('Not connected')}</span>}
+            </div>
+            {!relay?.relay && !relayLoading && !relayUnread && (preview || wallet?.address) && <button type="button" className="btn btn-secondary btn-sm" disabled={preview} onClick={openRelaySetup}>{t('Set up a relay')}</button>}
+          </header>
+          <div className="nw-relay-body" role="group" aria-label={t('Relay')} tabIndex={0}>
+            {relayLoading ? <p className="nw-relay-intro" role="status">{t('Checking…')}</p> : relay?.relay ? (
+              <>
+                <dl className="nw-relay-metrics">
+                  <Fact label={t('Address')} value={relay.relay.publicIp} mono />
+                  <Fact label={t('Nodes using it')} value={String(relay.nodeIds.length)} />
+                  {!relay.otherNodes && relay.receivedBytes !== undefined && <Fact label={t('Traffic since it started')} value={fmtBytes(relay.receivedBytes + (relay.sentBytes ?? 0))} />}
+                  <Fact label={t('Port ranges')} value={fmtCount(relay.relay.ranges.length)} />
+                </dl>
+                <section className="nw-forwarded-ports" aria-labelledby="nw-forwarded-title">
+                  <h3 id="nw-forwarded-title">{t('Ports')}</h3>
+                  {relay.relay.ranges.length ? <ul>
+                    {relay.relay.ranges.map(range => <li key={range.first}><bdi dir="ltr">{rangeText([range])}</bdi></li>)}
+                  </ul> : <p className="sy-caption">{t('Not known')}</p>}
+                </section>
+              </>
+            ) : relayUnread ? (
+              <div className="nw-relay-intro" role="alert">
+                <p>{t('Not available')}</p>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshRelay()}>{t('Retry')}</button>
+              </div>
+            ) : !wallet?.address && !preview ? (
+              <p className="nw-relay-intro" role="status">{t('No wallet yet')}</p>
+            ) : (
+              <>
+                {relay?.state === 'damaged' && <p className="nw-note nw-bad" role="alert">{t('The saved relay settings are damaged. Set up the relay again with the same server.')}</p>}
+                <p className="nw-relay-intro">{v?.code === 'reachable' ? t('A relay is optional here. Use one if you want users to connect through a server with a different public address.') : t('Use a relay when your provider blocks incoming connections or you cannot forward ports on your router.')}</p>
+                <div className="nw-relay-help">
+                  <h3>{t('How the relay works')}</h3>
+                  <p>{t('A relay is a small server of yours with a public address. Users connect to it, and it passes their traffic to your node through a tunnel. Your node keeps running on this computer.')}</p>
+                  <dl className="nw-relay-guide">
                     <div>
-                      <dt>{t('Check and repair')}</dt>
-                      <dd>{t('Check tests the tunnel and the forwarded ports. Use Repair if the relay stops working.')}</dd>
+                      <dt>{t('Server and SSH access')}</dt>
+                      <dd>{t('Have a Debian or Ubuntu server with a public IPv4 address and an SSH login ready. Keep Docker running on this computer.')}</dd>
+                    </div>
+                    <div>
+                      <dt>{t('After setup')}</dt>
+                      <dd>{t('Choose which local nodes use the relay. Each selected node restarts with the relay’s public address.')}</dd>
                     </div>
                   </dl>
                 </div>
-              ) : (
-                <>
-                  {relay?.state === 'damaged' && <p className="nw-note nw-bad" role="alert">{t('The saved relay settings are damaged. Set up the relay again with the same server.')}</p>}
-                  <p className="nw-relay-intro">{v.code === 'reachable' ? t('A relay is optional here. Use one if you want users to connect through a server with a different public address.') : t('Use a relay when your provider blocks incoming connections or you cannot forward ports on your router.')}</p>
-                  <div className="nw-relay-help">
-                    <h3>{t('How the relay works')}</h3>
-                    <p>{t('A relay is a small server of yours with a public address. Users connect to it, and it passes their traffic to your node through a tunnel. Your node keeps running on this computer.')}</p>
-                    <dl className="nw-relay-guide">
-                      <div>
-                        <dt>{t('Server and SSH access')}</dt>
-                        <dd>{t('Have a Debian or Ubuntu server with a public IPv4 address and an SSH login ready. Keep Docker running on this computer.')}</dd>
-                      </div>
-                      <div>
-                        <dt>{t('After setup')}</dt>
-                        <dd>{t('Choose which local nodes use the relay. Each selected node restarts with the relay’s public address.')}</dd>
-                      </div>
-                    </dl>
-                  </div>
-                </>
-              )}
-              {relay?.relay && (
-                <footer className="sy-foot nw-actions">
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={relayBusy} onClick={() => void recheckRelay()}>{relayBusy ? t('Working…') : t('Check')}</button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSetup(true)} disabled={relayBusy}>{t('Repair')}</button>
-                  <button type="button" className="btn btn-ghost btn-sm" disabled={relayBusy} onClick={() => void removeRelay()}>{t('Remove')}</button>
-                </footer>
-              )}
-            </section>
+              </>
+            )}
           </div>
-        </>
-      )}
+          {relay?.relay && (
+            <footer className="sy-foot nw-actions nw-relay-actions">
+              <button type="button" className="btn btn-secondary btn-sm" disabled={relayBusy} onClick={() => void recheckRelay()}><MIcon name="refresh" size={14} />{relayBusy ? t('Working…') : t('Check')}</button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSetup(true)} disabled={relayBusy}><MIcon name="build" size={14} />{t('Repair')}</button>
+              <InfoTip text={t('Check tests the tunnel and the forwarded ports. Use Repair if the relay stops working.')} label={t('Check and repair')} placement="above" align="left" />
+              <button type="button" className="btn btn-ghost btn-sm" disabled={relayBusy} onClick={() => void removeRelay()}>{t('Remove')}</button>
+            </footer>
+          )}
+        </section>
+      </div>
 
       {!preview && setup && <RelaySetup relay={relay?.relay} onClose={() => setSetup(false)} onChanged={() => void refreshRelay()} />}
     </div>

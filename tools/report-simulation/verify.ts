@@ -108,7 +108,7 @@ export async function checkReports(win: BrowserWindow, db: Database.Database) {
             `${base} && !document.querySelector('.er-skeleton') && !/could not be read|something went wrong/i.test(${base}.innerText) && document.querySelector('.report-nav [aria-current]')?.textContent===${JSON.stringify(tab)}`,
           );
           if (tab === 'Overview')
-            await wait(win, "!!document.querySelector('.report-chart-legend dt') && getComputedStyle(document.querySelector('.report-legend-peak')).borderInlineStartWidth==='1px'");
+            await wait(win, "!!document.querySelector('.report-chart-legend dt') && !!document.querySelector('.report-legend-statistics')");
           else await wait(win, "!!document.querySelector('main tbody tr')");
           if (tab === 'History' && !scoped && width === 1280) {
             for (const group of ['Month', 'Week', 'Hour', 'Day']) {
@@ -169,7 +169,7 @@ export async function checkReports(win: BrowserWindow, db: Database.Database) {
       await click(win, 'tbody .node-report-link');
       await wait(
         win,
-        "!!document.querySelector('.report-nav') && !!document.querySelector('.report-legend-peak') && ![...document.querySelectorAll('.report-nav button')].some(b=>b.textContent==='Nodes')",
+        "!!document.querySelector('.report-nav') && !!document.querySelector('.report-legend-statistics') && ![...document.querySelectorAll('.report-nav button')].some(b=>b.textContent==='Nodes')",
       );
       console.log('PASS', width, name, 'archived report');
     }

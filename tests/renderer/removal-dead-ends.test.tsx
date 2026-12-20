@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { SolanaNodePanel } from '../../src/renderer/src/components/SolanaNodePanel';
+import { removalLabel } from '../../src/renderer/src/lib/removal';
 import type { DeployedNode, RemovalStage } from '../../src/shared/types';
 
 /**
@@ -82,14 +83,19 @@ describe('T1 removal card has no dead ends', () => {
     sshConnected = true;
     const card = render(<SolanaNodePanel node={node} status={null} view="overview" />);
     expect(card.getByText('Unknown')).toBeTruthy();
-    expect(card.getByText('No funds left to return')).toBeTruthy();
+    expect(card.getByText('No funds to return')).toBeTruthy();
+    expect(card.getByRole('status').textContent).toContain('The last cleanup attempt failed.');
+    const details = card.getByRole('button', { name: 'Error details' });
+    expect(document.getElementById(details.getAttribute('aria-describedby')!)?.textContent).toBe('ufw: command failed');
+    expect(card.container.querySelector('details')).toBeNull();
+    expect(card.getByRole('button', { name: 'Skip server cleanup' })).toBeTruthy();
     expect(card.queryByText('Node closed')).toBeNull();
-    await waitFor(() => expect(card.getByRole('button', { name: /Retry cleanup now/ })).toBeTruthy());
+    await waitFor(() => expect(card.getByRole('button', { name: /Retry cleanup/ })).toBeTruthy());
   });
 
   it.each(cases.map((c) => [label(c), c] as const))('%s', async (_name, c) => {
     sshConnected = c.ssh;
-    const { container } = render(<SolanaNodePanel node={nodeFor(c)} status={null} />);
+    const { container } = render(<SolanaNodePanel node={nodeFor(c)} status={null} view="overview" />);
     if (c.target === 'remote') await waitFor(() => expect(window.api.nodes.sshConnected).toHaveBeenCalled());
     await waitFor(() => {
       const enabled = [...container.querySelectorAll('button')].filter((b) => !b.disabled);
@@ -101,7 +107,7 @@ describe('T1 removal card has no dead ends', () => {
         expect(enabled.length).toBeGreaterThan(0);
       } else {
         // An honest wait: either an action, a countdown, or the in-progress line.
-        const honestWait = /unlocks|Removing the node/.test(text);
+        const honestWait = container.querySelector('[role="status"]')?.textContent?.includes(removalLabel(c.stage));
         expect(enabled.length > 0 || honestWait).toBe(true);
       }
       // "Working…" must never be the only thing on screen next to a known failure.

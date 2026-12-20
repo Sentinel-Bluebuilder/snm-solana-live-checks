@@ -483,7 +483,7 @@ export function withdrawBondBlocker(stage: RemovalStage | undefined, pendingHost
   if (stage === 'unbonding' || stage === 'withdraw-bond') return null;
   if (stage === 'sweep' || stage === 'done') {
     return pendingHostCleanup
-      ? 'The bond is already back in your wallet and the node key is swept. Only the server cleanup is left: Reconnect, or "Server is gone" if it no longer exists.'
+      ? 'The bond and remaining funds are back in your wallet. Reconnect to finish cleanup. Use Skip server cleanup only if the server has been permanently taken out of service.'
       : 'The bond is already back in your wallet. The removal is finishing.';
   }
   return 'This node is not unbonding yet.';

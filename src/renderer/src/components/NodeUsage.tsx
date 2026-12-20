@@ -1,35 +1,42 @@
-import { useCallback, useEffect } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { EarningsRange } from '../../../shared/types';
-import { StaleLine, useRead } from '../screens/earnings-tabs/parts';
-import { UsageChart } from './UsageChart';
+import type { UsageQuery, UsageSplit } from '../../../shared/usage';
+import { ChartLoading, ReportCard, StaleLine } from '../screens/earnings-tabs/parts';
+import { UsageFactsStrip, UsageTrendCard } from './UsageTrendCard';
 import { t } from '../i18n';
 import { UsersChart } from './UsersChart';
-import { onNodeRead } from '../lib/node-read';
-import { connectedOf, nowText, unnamedText, usersText } from '../lib/users';
+import { usageAnswerKey, useUsageData } from '../lib/report-data';
+import { connectedOf, nowText, unnamedText } from '../lib/users';
 
-// ─── One node's users, or its data by how it was paid, over time (the node page) ───
-// From the same ledger as the Usage page, so both show the same figures.
+// ─── One node's data, or its users, over time (the node's Overview) ───
+// The same card and the same read as the node's Usage tab.
 
-export function NodeUsage({ nodeId, range, show }: { nodeId: string; range: EarningsRange; show: 'users' | 'data' }) {
-  const { data: summary, failed, reload, error } = useRead(useCallback(
-    () => window.api.usage.summary({ range, split: 'payment', measure: 'data', filter: { nodeId: [nodeId] } }), [nodeId, range]
-  ));
-  useEffect(() => onNodeRead(reload, nodeId), [reload, nodeId]);
-  const warning = failed && <StaleLine onRetry={reload} error={error} text={summary
-    ? t('The usage could not be read again.') : t('The usage could not be read')} />;
-  if (!summary) return <div className="node-usage-empty">{warning || t('Loading…')}</div>;
+export function NodeUsage({ nodeId, moniker, range, split, onSplit, show, toolbar }: {
+  nodeId: string; moniker: string; range: EarningsRange; split: UsageSplit; onSplit: (split: UsageSplit) => void;
+  show: 'users' | 'data'; toolbar: ReactNode;
+}) {
+  const query = useMemo<UsageQuery>(() => ({ measure: 'data', split, filter: { nodeId: [nodeId] }, range }), [nodeId, range, split]);
+  const data = useUsageData(query);
+  // This card has no line that says which view older figures belong to, so it only shows the one asked for.
+  const summary = data.shown && usageAnswerKey(data.shown) === usageAnswerKey(query) ? data.summary : null;
+  const pending = data.state === 'error'
+    ? <StaleLine onRetry={data.reload} error={data.error} text={summary ? t('The usage could not be read again.') : t('The usage could not be read')} />
+    : !summary && <ChartLoading />;
   if (show === 'users') {
-    const { people } = summary;
+    const people = summary?.people;
     return (
-      <>
-        {warning}
-        <p className="node-users-line" title={people.unnamed > 0 ? unnamedText(people.unnamed) : undefined}>
-          <strong>{usersText(people.users, people.unnamed)}</strong> {t('Users')}
-          <span>{nowText(connectedOf(people))}</span>
-        </p>
-        <UsersChart people={people} bucket={summary.bucket} height={110} />
-      </>
+      <ReportCard title={t('Users over time')} toolbar={toolbar}>
+        {pending}
+        {summary && people && <>
+          <UsersChart people={people} bucket={summary.bucket} height={220} showLegend note={nowText(connectedOf(people))} />
+          {people.unnamed > 0 && <small className="sy-caption">{unnamedText(people.unnamed)}</small>}
+        </>}
+      </ReportCard>
     );
   }
-  return <>{warning}<UsageChart summary={summary} nodeName={(id) => id} height={132} /></>;
+  return <>
+    <UsageTrendCard summary={summary} measure="data" nodeName={id => (id === nodeId ? moniker : id)} split={split} onSplit={onSplit}
+      toolbar={toolbar} pending={pending} />
+    {summary && <UsageFactsStrip summary={summary} unfilteredLeases={false} />}
+  </>;
 }

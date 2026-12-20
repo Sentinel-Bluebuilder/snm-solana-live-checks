@@ -41,6 +41,9 @@ export function ReportLeaders({ title, rows, viewAll, subscription, direct = fal
             </tr>
           </thead>}
           <tbody>
+            {rows.length === 0 && <tr className="report-empty-row">
+              <td colSpan={subscription ? 3 : direct ? 4 : 6} className="er-none">{t('No nodes yet.')}</td>
+            </tr>}
             {rows.map((r) => (
               <tr key={r.id} className="er-open" onClick={r.open}>
                 <th scope="row">
@@ -64,7 +67,6 @@ export function ReportLeaders({ title, rows, viewAll, subscription, direct = fal
           </tbody>
         </table>
       </div>
-      {rows.length === 0 && <p className="er-none er-none-pad">{t('No nodes match.')}</p>}
     </section>
   );
 }

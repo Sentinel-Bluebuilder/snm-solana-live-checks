@@ -1,10 +1,10 @@
 import { ReportExport } from '../components/ReportExport';
 import { ReportLeaders } from '../components/ReportLeaders';
-import { NodeEarningsFacts, NodePlans } from '../components/NodeEarnings';
+import { NodeEarningsFacts } from '../components/NodeEarnings';
 import { ReportHistory } from '../components/ReportHistory';
 import type { Route, SubscriptionTableView } from '../store/app';
 import { useRefreshing } from '../lib/use-refreshing';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import {
   EARNINGS_RANGES,
   type DeployedNode,
@@ -26,7 +26,8 @@ import { MIcon } from '../components/MIcon';
 import { CountryFlag } from '../components/CountryFlag';
 import { seriesColor } from '../components/EarningsChart';
 import { PAID_BY_COLOR, PAID_BY_LABEL } from '../lib/usage-view';
-import { TablePager, useInventoryScroll, usePager } from '../components/TablePager';
+import { DataViewport } from '../components/DataViewport';
+import { TablePager, TablePagerPlaceholder, useInventoryScroll, usePager } from '../components/TablePager';
 import { useApp } from '../store/app';
 import { canWithdraw, claimFrom, hasWithdrawableAmount, claimableNodes, unreadRevenueText, withdrawable, withdrawableText } from '../lib/claim';
 import { countryName } from '../lib/country-name';
@@ -36,7 +37,8 @@ import { type Msg, dateFormat, msg, t } from '../i18n';
 import { P2PTab, RecentDirectPayments } from './earnings-tabs/P2PTab';
 import { SubscriptionsTab } from './earnings-tabs/SubscriptionsTab';
 import { FeesExport, FeesTab, useReceiptFeeReport } from './earnings-tabs/FeesTab';
-import { ChartCard, Figure, keepAnswer, keptAnswer, Segmented, Skeleton, TxLink } from './earnings-tabs/parts';
+import { EarningsTrendCard, Figure, reportGrid, Segmented, Skeleton, TxLink } from './earnings-tabs/parts';
+import { useEarningsData } from '../lib/report-data';
 import { place, shares, type Share } from './earnings-tabs/node-groups';
 import './nodes.css';
 import './earnings.css';
@@ -78,7 +80,7 @@ const day = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 const time = dateFormat({ hour: '2-digit', minute: '2-digit' });
 const withdrawalCount = countFormat;
 
-function savedRange(): EarningsRange {
+export function savedRange(): EarningsRange {
   try {
     const v = window.localStorage.getItem(RANGE_KEY) as EarningsRange | null;
     return v && EARNINGS_RANGES.includes(v) ? v : '30d';
@@ -86,71 +88,6 @@ function savedRange(): EarningsRange {
     console.warn('earnings: saved range unavailable', err);
     return '30d';
   }
-}
-
-// ─── Data ───
-
-interface EarningsData {
-  summary: EarningsSummary | null;
-  rows: EarningsNodeRow[];
-  payouts: Payout[];
-  requestKey?: string;
-  error?: string;
-  state: 'loading' | 'ready' | 'error';
-  reload: () => void;
-}
-
-/** Keep a completed result during refresh only when its query still matches the controls. */
-function useEarningsData(range: EarningsRange, split: EarningsSplit,nodeId?:string): EarningsData {
-  const requestKey = JSON.stringify([range,split,nodeId]);
-  // The last answer of this query shows at once after a remount or a window reload, and is read again underneath.
-  const [data, setData] = useState<Omit<EarningsData, 'reload'>>(() =>
-    keptAnswer<Omit<EarningsData, 'reload'>>(`earnings:${requestKey}`) ?? { summary: null, rows: [], payouts: [], state: 'loading' });
-  const request = useRef(0);
-  const reload = useCallback(() => {
-    const mine = ++request.current;
-    async function read() {
-      try {
-        const summary = await window.api.earnings.summary({ range, split, ...(nodeId ? { nodeId } : {}) });
-        if (mine !== request.current) return;
-        // Use the ledger's cutoff for every part of this view, including subsequent exports.
-        const [rows, payouts] = await Promise.all([
-          nodeId ? window.api.earnings.nodes(range, summary.end, nodeId) : window.api.earnings.nodes(range, summary.end),
-          window.api.earnings.payouts(range, nodeId, summary.end),
-        ]);
-        if (mine !== request.current) return;
-        const next = { summary, rows: nodeId ? rows.filter(r => r.nodeId === nodeId) : rows, payouts, requestKey, state: 'ready' as const };
-        keepAnswer(`earnings:${requestKey}`, next);
-        setData(next);
-      } catch (err) {
-        console.warn('earnings: read failed', err);
-        if (mine !== request.current) return;
-        const error = err instanceof Error ? err.message : undefined;
-        setData(previous => ({
-          ...(previous.requestKey === requestKey ? previous : { summary: null, rows: [], payouts: [] }),
-          requestKey, state: 'error', error,
-        }));
-      }
-    }
-    void read();
-  }, [range, split,nodeId,requestKey]);
-  useEffect(() => {
-    reload();
-    const every = window.setInterval(reload, 60_000);
-    // A withdrawal or a removal changes the payouts at once.
-    let soon: number | undefined;
-    const off = window.api.events.onChanged(() => {
-      window.clearTimeout(soon);
-      soon = window.setTimeout(reload, 600);
-    });
-    return () => {
-      ++request.current;
-      window.clearInterval(every);
-      window.clearTimeout(soon);
-      off();
-    };
-  }, [reload]);
-  return data.requestKey === requestKey ? { ...data, reload } : {summary:null, rows:[], payouts:[], state:'loading', reload};
 }
 
 // ─── Where it comes from ───
@@ -299,7 +236,7 @@ function RemovalBalances({ nodes, statuses }: { nodes: readonly DeployedNode[]; 
         })}</tbody>
       </table>
     </div>
-    {nodes.length ? <TablePager pager={pager} allowJump /> : <p className="er-none er-none-pad">{t('None')}</p>}
+    {nodes.length ? <TablePager pager={pager} /> : <p className="er-none er-none-pad">{t('None')}</p>}
   </details>;
 }
 
@@ -387,6 +324,8 @@ function NodesCard({ initial, rows, summary, busy, onWithdraw, onReport }: { ini
   const searchPlaceholder = t('Search node, server or country');
   const pager = usePager(shown.length, 'earnings.nodes.pageSize', initial?.page);
   const tableScroll = useInventoryScroll(pager, initial);
+  const find = (text: string) => { setSearch(text); pager.setPage(0); };
+  const selectHosting = (next: NodeFilter) => { setFilter(next); pager.setPage(0); };
   function rememberList() {
     const { route } = useApp.getState();
     const viewport = tableScroll.current;
@@ -411,14 +350,17 @@ function NodesCard({ initial, rows, summary, busy, onWithdraw, onReport }: { ini
   });
   const head = (key: SortKey, label: string, className = '') => (
     <th scope="col" className={className} aria-sort={sort.key === key ? (sort.down ? 'descending' : 'ascending') : 'none'}>
-      <button type="button" className="er-sort" onClick={() => setSort((s) => ({ key, down: s.key === key ? !s.down : key !== 'moniker' }))}>
+      <button type="button" className="er-sort" onClick={() => {
+        setSort((s) => ({ key, down: s.key === key ? !s.down : key !== 'moniker' }));
+        pager.setPage(0);
+      }}>
         <span>{label}</span>
         {sort.key === key && <MIcon name={sort.down ? 'arrow_downward' : 'arrow_upward'} size={11} />}
       </button>
     </th>
   );
   return (
-    <section className="card er-card er-inventory" aria-labelledby="er-nodes-title">
+    <section className="card er-card er-inventory data-panel" aria-labelledby="er-nodes-title">
       <header className="card-header er-card-h">
         <div className="node-report-heading">
           <h2 className="card-title" id="er-nodes-title">{t('Earnings by node')}</h2>
@@ -426,14 +368,14 @@ function NodesCard({ initial, rows, summary, busy, onWithdraw, onReport }: { ini
         </div>
         <div className="er-tools">
           <ReportExport disabled={!shown.length} name={'earnings-nodes-'+range} table={exportNodes} />
-          <Segmented label={t('Filter by hosting')} value={filter} onChange={setFilter}
+          <Segmented label={t('Filter by hosting')} value={filter} onChange={selectHosting}
             options={[['all', t('All'), counts.all], ['local', t('Local'), counts.local], ['cloud', t('Cloud'), counts.cloud], ['removed', t('Removed'), counts.removed], ...(counts.unknown ? [['unknown', t('Unknown'), counts.unknown] as ['unknown',string,number]] : [])]} />
           <div className="act-search er-search" data-placeholder={searchPlaceholder}>
             <span className="act-search-ic" aria-hidden><MIcon name="search" size={16} /></span>
-            <input className="field-input" value={search} onChange={(e) => setSearch(e.target.value)}
+            <input className="field-input" value={search} onChange={(e) => find(e.target.value)}
               placeholder={searchPlaceholder} aria-label={t('Search nodes')} />
             {search && (
-              <button type="button" className="act-clear" onClick={() => setSearch('')} title={t('Clear search')} aria-label={t('Clear search')}>
+              <button type="button" className="act-clear" onClick={() => find('')} title={t('Clear search')} aria-label={t('Clear search')}>
                 <MIcon name="close" size={14} />
               </button>
             )}
@@ -444,12 +386,12 @@ function NodesCard({ initial, rows, summary, busy, onWithdraw, onReport }: { ini
         <p className="er-attention">
           <MIcon name="info" size={15} />
           <span>{idleCount === 1 ? t('{count} running node earned nothing in this range.', { count: idleCount }) : t('{count} running nodes earned nothing in this range.', { count: idleCount })}</span>
-          <button type="button" className="er-link" onClick={() => setFilter(filter === 'idle' ? 'all' : 'idle')}>
+          <button type="button" className="er-link" onClick={() => selectHosting(filter === 'idle' ? 'all' : 'idle')}>
             {filter === 'idle' ? t('Show all nodes') : idleCount === 1 ? t('Show it') : t('Show them')}
           </button>
         </p>
       )}
-      <div className="er-inventory-scroll" ref={tableScroll} key={`${pager.page}-${pager.pageSize}`}>
+      <DataViewport className="er-inventory-scroll" empty={shown.length === 0} fullPage={pager.fullPage} viewportRef={tableScroll} key={`${pager.page}-${pager.pageSize}`}>
       <table className="tbl er-table er-inventory-table">
         <thead>
           <tr>
@@ -513,9 +455,9 @@ function NodesCard({ initial, rows, summary, busy, onWithdraw, onReport }: { ini
           })}
         </tbody>
       </table>
-      </div>
-      {shown.length === 0 && <p className="er-none er-none-pad">{rows.length === 0 ? t('No nodes yet.') : t('No nodes match.')}</p>}
-      {shown.length > 0 && <TablePager pager={pager} allowJump />}
+      {shown.length === 0 && <p className="er-none data-state" role="status">{rows.length === 0 ? t('No nodes yet.') : t('No nodes match.')}</p>}
+      </DataViewport>
+      <TablePager pager={pager} />
     </section>
   );
 }
@@ -531,7 +473,7 @@ function HistoryCard({ payouts, count, nodes, onExport }: {
   const countries = useMemo(() => new Map(nodes.map(node => [node.id, node.country])), [nodes]);
   const pager = usePager(payouts.length, 'earnings.payouts.pageSize');
   return (
-    <section className="card er-card" aria-label={t('Withdrawals')}>
+    <section className="card er-card data-panel" aria-label={t('Withdrawals')}>
       <header className="card-header er-card-h">
         <h2 className="card-title er-withdrawals-title">
           {t('Withdrawals')} <span className="er-withdrawals-count">{withdrawalCount.format(count)}</span>
@@ -540,6 +482,7 @@ function HistoryCard({ payouts, count, nodes, onExport }: {
           <MIcon name="download" size={14} />{t('Export this table')}
         </button>
       </header>
+      <DataViewport className="overflow-auto" empty={payouts.length === 0} fullPage={pager.fullPage}>
       <table className="tbl tbl-tall er-table er-payouts">
         <thead>
           <tr>
@@ -579,8 +522,9 @@ function HistoryCard({ payouts, count, nodes, onExport }: {
           ))}
         </tbody>
       </table>
-      {payouts.length === 0 && <p className="er-none er-none-pad">{t('No earnings were withdrawn in this range.')}</p>}
-      {payouts.length > 0 && <TablePager pager={pager} />}
+      {payouts.length === 0 && <p className="er-none data-state" role="status">{t('No earnings were withdrawn in this range.')}</p>}
+      </DataViewport>
+      <TablePager pager={pager} />
     </section>
   );
 }
@@ -610,7 +554,11 @@ export function Earnings({ report, onReportChange }: {
   const nodes=useMemo(()=>nodeId?allNodes.filter(n=>n.id===nodeId):allNodes,[allNodes,nodeId]);
   const [range, setRangeState] = useState<EarningsRange>(()=>report?.range??savedRange());
   const [breakdown, setBreakdown] = useState<BreakdownBy>('payment');
-  const [split, setSplit] = useState<EarningsSplit>('payment');
+  const [split, setSplitState] = useState<EarningsSplit>(report?.split ?? 'payment');
+  const setSplit = (next: EarningsSplit) => {
+    setSplitState(next);
+    updateReport({ split: next });
+  };
   const [tab, setTabState] = useState<Tab>(() => {
     const requested = report?.tab;
     if (requested === 'details') return 'fees';
@@ -741,30 +689,44 @@ export function Earnings({ report, onReportChange }: {
     }
   };
 
+  const checkButton = (
+    <button type="button" className="btn btn-secondary" disabled={!summary} aria-expanded={checkOpen}
+      aria-haspopup="dialog" aria-controls={summary ? checkId : undefined} onClick={() => setCheckOpen(true)} title={t('Check records against Solana')}>
+      <MIcon name="fact_check" size={16} />{t('Check records against Solana')}
+    </button>
+  );
+  const selectedRange = tab === 'history' && historyView.dates ? undefined : range;
+  const rangeOptions = EARNINGS_RANGES.map(r => [r, t(RANGE_LABEL[r])] as const);
+  const rangeTabs = <Segmented label={t('Time range')} value={selectedRange} onChange={setRange} options={rangeOptions} />;
   const header = (
-    <PageHeader toolbarOnly={!!onReportChange} title={onReportChange ? t('Earnings') : nodeId?(nodes[0]?.moniker??report?.moniker??nodeId):t('Earnings')}
+    <PageHeader headingLevel={onReportChange ? 2 : 1} title={onReportChange ? t('Earnings') : nodeId?(nodes[0]?.moniker??report?.moniker??nodeId):t('Earnings')}
       titleAction={!onReportChange && nodeId && nodes.length > 0 ? {
         label: t('Open node'),
         onClick: () => navigate({ name: 'node-details', id: nodeId, reports: { range, earnings: { tab, historyView, subscriptionTable } } }),
       } : undefined}
       breadcrumb={nodeId && rows.some(r => r.nodeId === nodeId && r.removedAt) ? t('Removed') : undefined} right={<>
-      <Segmented label={t('Time range')} value={tab==='history'&&historyView.dates?undefined:range} onChange={setRange} options={EARNINGS_RANGES.map((r) => [r, t(RANGE_LABEL[r])] as const)} />
+      {nodeId ? rangeTabs : (
+        <div className="er-earnings-period">
+          {rangeTabs}
+          <select className="field-input" aria-label={t('Time range')} value={selectedRange ?? ''}
+            onChange={event => setRange(event.target.value as EarningsRange)}>
+            {!selectedRange && <option value="" disabled>{t('Custom')}</option>}
+            {rangeOptions.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select>
+        </div>
+      )}
       <button type="button" className="btn btn-secondary" onClick={refresh} disabled={refreshing} aria-busy={refreshing || undefined} title={t('Read the nodes and the chain again')}>
         <MIcon name="refresh" size={15} className={refreshing ? 'ring-spin' : ''} />{t('Refresh')}
       </button>
       {tab === 'fees' ? <>
-        <button type="button" className="btn btn-secondary" disabled={!summary} aria-expanded={checkOpen}
-          aria-haspopup="dialog" aria-controls={summary ? checkId : undefined} onClick={() => setCheckOpen(true)}>
-          <MIcon name="fact_check" size={16} />{t('Check records against Solana')}
-        </button>
+        {!nodeId && checkButton}
         <FeesExport summary={summary} nodeId={nodeId} totals={feeReport.current ? feeReport.data?.receipts : undefined} />
       </> : (
         <button type="button" className="btn btn-secondary" disabled={!summary} onClick={() => void exportCsv()} title={t('Save earnings per node per day as a CSV file')}>
           <MIcon name="download" size={15} />{t('Export CSV')}
         </button>
       )}
-      {/* With no nodes the page's one main action is Deploy node. */}
-      {nodes.length > 0 && (
+      {(!nodeId || nodes.length > 0) && (
         <ClaimButton amount={claimable.length > 0 ? claimTotal : undefined} busy={busy} disabled={claimable.length === 0}
           singleNode={!!nodeId} onClick={() => void withdraw(claimable)} title={claimable.length === 0 ? t('Nothing to withdraw yet.') : undefined} />
       )}
@@ -775,34 +737,42 @@ export function Earnings({ report, onReportChange }: {
     <nav className="workspace-nav report-nav" aria-label={t('Earnings')}>{TABS.filter(name=>!nodeId||name!=='nodes').map(name=><button key={name} aria-current={tab===name?'page':undefined} onClick={()=>setTab(name)}>{t(({all:'Overview',nodes:'Nodes',p2p:'Direct payments',subscriptions:'Subscriptions',fees:FEES_LABEL,withdrawals:'Withdrawals',history:'History'})[name])}</button>)}</nav>
   );
   const renderPage = (content: ReactNode, layoutClass?: string) => (
-    <div className={layoutClass ? "er-page er-earnings-page " + layoutClass : "er-page er-earnings-page"}>
+    <div className={`er-page er-earnings-page data-page${nodeId ? ' er-node-report' : ''}${tab === 'history' || tab === 'withdrawals' ? ' data-page-fit' : ''}${layoutClass ? ` ${layoutClass}` : ''}`}>
       <div className="er-page-heading">
         {header}
-        {tabs}
+        {/* On a node's page the buttons of one tab stand at the end of the tab row, so the row above never changes. */}
+        {nodeId ? <div className="us-report-toolbar">{tabs}<div className="us-view">{tab === 'fees' && checkButton}</div></div> : tabs}
       </div>
       {content}
     </div>
   );
 
   if (!summary) {
+    const pageSizeKey = {
+      all: undefined,
+      nodes: 'earnings.nodes.pageSize',
+      p2p: 'earnings.p2p.pageSize',
+      subscriptions: subscriptionTable === 'payments' ? 'earnings.subscription.pageSize'
+        : subscriptionTable === 'node' ? 'earnings.leasedNodes.pageSize'
+          : subscriptionTable === 'unleased' ? 'earnings.unleased.pageSize' : 'earnings.providers.pageSize',
+      fees: nodeId ? 'earnings.p2p.pageSize' : 'earnings.fees.pageSize',
+      withdrawals: 'earnings.payouts.pageSize',
+      history: 'earnings.history.pageSize',
+    }[tab];
     return renderPage(
       <>
-        {state === 'error' ? (
-          <div className="card">
-            <div className="empty-state">
+        <div className="card data-panel">
+          {state === 'error' ? (
+            <div className="empty-state data-state" role="alert">
               <MIcon name="error" size={24} />
               <div className="empty-state-title">{t('The earnings could not be read')}</div>
               {error && <div className="empty-state-body">{t(error)}</div>}
               <button type="button" className="btn btn-secondary" onClick={reload}>{t('Retry')}</button>
             </div>
-          </div>
-        ) : (
-          <>
-            <Skeleton height={104} />
-            <Skeleton height={320} />
-            <Skeleton height={240} />
-          </>
-        )}
+          ) : <Skeleton height={320} />}
+          {pageSizeKey && <TablePagerPlaceholder key={pageSizeKey} storageKey={pageSizeKey}
+            status={state === 'error' ? 'unavailable' : 'loading'} />}
+        </div>
         {nodeId && state === 'error' && <NodeEarningsFacts nodeId={nodeId} />}
       </>
     );
@@ -822,12 +792,21 @@ export function Earnings({ report, onReportChange }: {
       checkId={checkId} checkOpen={checkOpen} onCloseCheck={() => setCheckOpen(false)}
       onExport={(what, node, search, endAt) => void exportCsv(what, node, search, endAt)} onPayment={next => setTab(next, 'payments')} /></>);
   }
+  const figures = (
+    <section className="er-strip report-summary" aria-label={t('Earnings summary')}>
+      <Figure label={t('Earned')} value={fmtDVPNExact(summary.earned)} />
+      <Figure label={t('Not collected yet')} value={now.asked > 0 ? fmtDVPNExact(now.waiting) : '—'} hint={voucherCaption} />
+      <Figure label={t('Ready to withdraw')} value={nodes.length ? now.readyText + (now.remembered ? ' *' : '') : '—'} hint={withdrawableNote} />
+      <Figure label={t('Withdrawn')} value={fmtDVPNExact(summary.paid)} />
+    </section>
+  );
   if (tab === 'withdrawals') {
     return renderPage(
       <>
         {stale}
+        {nodeId && figures}
         <HistoryCard payouts={payouts} count={summary.payouts} nodes={nodes} onExport={what => void exportCsv(what)} />
-        <RemovalBalances nodes={removing} statuses={liveStatuses} />
+        {removing.length > 0 && <RemovalBalances nodes={removing} statuses={liveStatuses} />}
       </>
     );
   }
@@ -835,6 +814,8 @@ export function Earnings({ report, onReportChange }: {
     return renderPage(
       <>
         {stale}
+        {/* These figures are of the page's range, not of dates picked in the table. */}
+        {nodeId && !historyView.dates && figures}
         <ReportHistory exportMonthly={() => void exportCsv('months')} view={historyView} onChange={updateHistory}
           report="earnings" range={range} nodeId={nodeId} refresh={refreshes} />
       </>
@@ -893,34 +874,23 @@ export function Earnings({ report, onReportChange }: {
     <>
       {stale}
 
-      <section className="er-strip report-summary" aria-label={t('Earnings summary')}>
-        <Figure label={t('Earned')} value={fmtDVPNExact(summary.earned)} />
-        <Figure label={t('Not collected yet')} value={now.asked > 0 ? fmtDVPNExact(now.waiting) : '—'} hint={voucherCaption} />
-        <Figure label={t('Ready to withdraw')} value={nodes.length ? now.readyText + (now.remembered ? ' *' : '') : '—'} hint={withdrawableNote} />
-        <Figure label={t('Withdrawn')} value={fmtDVPNExact(summary.paid)} />
-      </section>
+      {figures}
 
-      <div className={nodeId ? 'er-grid' : 'er-grid report-overview-grid'}>
-        {firstDeployment ? (
-          <div className="card">
-            <div className="empty-state">
-              <span className="er-empty-icon"><MIcon name="paid" size={24} /></span>
-              <div className="empty-state-title">{t('No earnings yet')}</div>
-              <div className="empty-state-body">{t('Deploy a node to start earning tDVPN. What it earns is recorded here from its first payment.')}</div>
-              <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'deploy-local' })}>{t('Deploy node')}</button>
+      <div className={reportGrid(nodeId, 'er-grid report-overview-grid')}>
+        <EarningsTrendCard summary={firstDeployment ? null : summary} split={split} onSplit={setSplit}
+          pending={firstDeployment && (
+            <div className="er-chart-empty report-start">
+              <p>{wallet?.address ? t('No earnings yet') : t('No wallet yet')}</p>
+              <button type="button" className="btn btn-primary" onClick={() => navigate({ name: wallet?.address ? 'deploy-local' : 'wallet-setup' })}>
+                {wallet?.address ? t('Deploy node') : t('Create or restore a wallet')}
+              </button>
             </div>
-          </div>
-        ) : (
-          <ChartCard title={t('Earnings over time')} summary={summary} showHours controls={
-            <Segmented label={t('Split the chart by')} value={split} onChange={setSplit}
-              options={[['payment', t('Payment')], ['hosting', t('Hosting')], ['country', t('Country')], ['none', t('Total')]]} />
-          } />
-        )}
+          )} />
         {breakdownPanel(false)}
       </div>
 
-      {nodeId&&<><RecentDirectPayments key={range} nodeId={nodeId} range={range} refresh={refreshes} viewAll={()=>setTab('p2p')}/><NodePlans nodeId={nodeId} refresh={refreshes}/></>}
+      {nodeId && <RecentDirectPayments key={range} nodeId={nodeId} range={range} refresh={refreshes} viewAll={() => setTab('p2p')} />}
     </>,
-    nodeId ? undefined : 'report-overview-page'
+    'report-overview-page'
   );
 }

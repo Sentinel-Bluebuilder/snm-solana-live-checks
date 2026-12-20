@@ -132,7 +132,12 @@ describe('subscription income', () => {
     expect(await read()).toMatchObject({ next30Days: 0, paying: 0, providers: [{ leases: [{ state: 'unfunded' }] }] });
     (nodes[0] as { status: string }).status = 'offline';
     chain.leases = [lease()];
+    expect((await read()).providers[0].leases[0]).toMatchObject({ state: 'node-stopped', next30Days: 0 });
+    (nodes[0] as { status: string }).status = 'error';
     expect((await read()).providers[0].leases[0]).toMatchObject({ state: 'node-down', next30Days: 0 });
+    (nodes[0] as { removalStage?: string }).removalStage = 'stop';
+    expect((await read()).providers[0].leases[0]).toMatchObject({ state: 'node-removing', next30Days: 0 });
+    delete (nodes[0] as { removalStage?: string }).removalStage;
     (nodes[0] as { status: string }).status = 'online';
   });
 

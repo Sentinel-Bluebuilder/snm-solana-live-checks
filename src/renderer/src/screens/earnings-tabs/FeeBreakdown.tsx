@@ -2,7 +2,7 @@ import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { EarningsRange, EarningsSummary, ReceiptAmounts, ReceiptFeeReport } from '../../../../shared/types';
 import { CountryFlag } from '../../components/CountryFlag';
-import { barLabel, seriesColor } from '../../components/EarningsChart';
+import { barLabel, peakPeriodLabel, seriesColor } from '../../components/EarningsChart';
 import { ReportShareBar, ReportShareRow } from '../../components/ReportShareBar';
 import { ReportChartLegend } from '../../components/ReportChartLegend';
 import { ReportExport } from '../../components/ReportExport';
@@ -36,8 +36,8 @@ export const tableName = (name: string, { range, nodeId, end }: FeeScope): strin
 
 // ─── Fees over time ───
 
-export function FeeTrend({ report, scope, summary }: { report: ReceiptFeeReport; scope: FeeScope; summary: EarningsSummary }) {
-  const { bars, amounts, keys, bucket, byPayment, receipts } = report;
+export function FeeTrend({ report, scope, summary }: { report?: ReceiptFeeReport; scope: FeeScope; summary: EarningsSummary }) {
+  const { bars = [], amounts = [], keys = [], bucket, byPayment = [], receipts } = report ?? {};
   const title = t('Fees over time');
   const axisTime = bucket === 'hour' ? clock : day;
   const data = useMemo(() => bars.map((bar, i) => ({
@@ -56,7 +56,7 @@ export function FeeTrend({ report, scope, summary }: { report: ReceiptFeeReport;
         })} />
       </header>
       <div className="er-card-b">
-        {receipts.fee > 0 ? (
+        {receipts && bucket && receipts.fee > 0 ? (
           <div className="er-chart">
             <ReportChartLegend
               entries={[
@@ -68,7 +68,7 @@ export function FeeTrend({ report, scope, summary }: { report: ReceiptFeeReport;
                 { id: 'payment', label: t('Average per payment'), shortLabel: t('Avg / payment'), value: fmtChartValue(receipts.fee / receipts.count) },
               ]}
               peak={best && {
-                id: 'peak', label: bucket === 'hour' ? t('Highest hour') : bucket === 'day' ? t('Highest day') : t('Highest week'),
+                id: 'peak', label: peakPeriodLabel(bucket),
                 value: fmtChartValue(best.total.fee), detail: barLabel(best, bucket),
               }}
             />
@@ -107,7 +107,7 @@ export function FeeTrend({ report, scope, summary }: { report: ReceiptFeeReport;
               {summary.updatedAt && <span className="er-chart-note">{t('Updated {when}', { when: relativeTime(new Date(summary.updatedAt).toISOString()) })}</span>}
             </p>
           </div>
-        ) : <div className="er-chart-empty er-fee-plot">{t('No fees were recorded in this period.')}</div>}
+        ) : <div className="er-chart-empty er-fee-plot">{report ? t('No fees were recorded in this period.') : t('Payment receipts are unavailable.')}</div>}
       </div>
     </section>
   );
@@ -126,8 +126,20 @@ function FeeShareCell({ amount, total, color, value }: { amount: number; total: 
   );
 }
 
-const feeLayouts = ['Overview', 'Compact', 'Classic', 'Share', 'Fee', 'Underline', 'Segmented', 'Accent rail', 'Centered', 'Details'] as const;
-type FeeLayout = typeof feeLayouts[number];
+const feeLayoutLabels = {
+  Overview: msg('Overview'),
+  Compact: msg('Compact'),
+  Classic: msg('Classic'),
+  Share: msg('Share'),
+  Fee: msg('Fee'),
+  Underline: msg('Underline'),
+  Segmented: msg('Segmented'),
+  'Accent rail': msg('Accent rail'),
+  Centered: msg('Centered'),
+  Details: msg('Details'),
+};
+type FeeLayout = keyof typeof feeLayoutLabels;
+const feeLayouts = Object.keys(feeLayoutLabels) as FeeLayout[];
 
 function PaymentFeeRow({ name, fee, total, color, share, method, layout, detail }: {
   name: ReactNode; fee: number; total: number; color: string; share: string; method?: boolean; layout: FeeLayout; detail?: ReactNode;
@@ -149,14 +161,15 @@ function PaymentFeeRow({ name, fee, total, color, share, method, layout, detail 
 }
 
 function PaymentFeeTable({ report, onPayment, layout, titleId }: {
-  report: ReceiptFeeReport; onPayment: OpenPayment; layout: FeeLayout; titleId: string;
+  report?: ReceiptFeeReport; onPayment: OpenPayment; layout: FeeLayout; titleId: string;
 }) {
-  const { receipts, directAmountsByBilling, directFeesByBilling } = report;
-  const segments = report.keys.flatMap((key, index) => {
+  const { directAmountsByBilling, directFeesByBilling } = report ?? {};
+  const total = report?.receipts.fee ?? 0;
+  const segments = report?.keys.flatMap((key, index) => {
     const row = report.byPayment.find(item => item.type === key);
     return row ? [{ key, row, label: paymentName(key), color: seriesColor(index, key) }] : [];
-  });
-  const share = (fee: number) => receipts.fee > 0 ? feeShare.format(fee / receipts.fee) : '—';
+  }) ?? [];
+  const share = (fee: number) => total > 0 ? feeShare.format(fee / total) : '—';
   return (
     <>
     <table className={`er-shares er-payment-breakdown er-fee-payments${layout === 'Overview' ? '' : ' er-fee-breakdown-table'}`}
@@ -168,7 +181,7 @@ function PaymentFeeTable({ report, onPayment, layout, titleId }: {
       </tr></thead>
       {segments.map(({ key, row, label, color }) => (
         <tbody key={key} aria-label={label}>
-          <PaymentFeeRow layout={layout} fee={row.fee} total={receipts.fee} color={color} share={share(row.fee)}
+          <PaymentFeeRow layout={layout} fee={row.fee} total={total} color={color} share={share(row.fee)}
             name={
               <span className="er-share-name">
                 {key === 'unknown' ? label : (
@@ -186,19 +199,19 @@ function PaymentFeeTable({ report, onPayment, layout, titleId }: {
             const fee = amounts?.fee ?? directFeesByBilling?.[kind] ?? 0;
             if (kind === 'unknown' && !(amounts?.count || fee)) return null;
             return (
-              <PaymentFeeRow key={kind} layout={layout} method fee={fee} total={receipts.fee}
+              <PaymentFeeRow key={kind} layout={layout} method fee={fee} total={total}
                 color={PAID_BY_COLOR[kind]} share={share(fee)}
                 name={<span className="er-share-name">{t(PAID_BY_SHORT[kind])}</span>} />
             );
           })}
         </tbody>
       ))}
-      {!segments.length && <tbody><tr><td colSpan={3} className="er-none">{t('No fees were recorded in this period.')}</td></tr></tbody>}
+      {!segments.length && <tbody><tr><td colSpan={3} className="er-none">{report ? t('No fees were recorded in this period.') : t('Payment receipts are unavailable.')}</td></tr></tbody>}
     </table>
     {layout === 'Overview' && segments.length > 0 && (
       <footer className="er-fee-total">
         <span>{t('Total')}</span>
-        <strong><bdi>{fmtTokenDetail(receipts.fee)}</bdi> <small>tDVPN</small></strong>
+        <strong><bdi>{fmtTokenDetail(total)}</bdi> <small>tDVPN</small></strong>
       </footer>
     )}
     </>
@@ -210,7 +223,7 @@ const GROUP_TITLE = { payment: msg('Fees by payment type'), hosting: msg('Fees b
 const GROUP_LABEL = { payment: msg('Payment'), hosting: msg('Hosting'), country: msg('Country') };
 
 export function FeeBreakdown({ report, scope, nodes, onPayment }: {
-  report: ReceiptFeeReport;
+  report?: ReceiptFeeReport;
   scope: FeeScope;
   nodes: readonly NodePlace[];
   onPayment: OpenPayment;
@@ -220,9 +233,9 @@ export function FeeBreakdown({ report, scope, nodes, onPayment }: {
   const titleId = useId();
   // One node has one place: only its payment types can differ.
   const by = scope.nodeId ? 'payment' : chosen;
-  const total = report.receipts.fee;
+  const total = report?.receipts.fee ?? 0;
   const list = useMemo<Share[]>(() => {
-    if (by === 'payment') return [];
+    if (!report || by === 'payment') return [];
     const places = new Map(nodes.map(node => [node.nodeId, node]));
     return shares(report.byNode.map(row => ({ ...places.get(row.nodeId), earned: row.fee })), by);
   }, [report, nodes, by]);
@@ -236,7 +249,7 @@ export function FeeBreakdown({ report, scope, nodes, onPayment }: {
             options={[['payment', t('Payment')], ['hosting', t('Hosting')], ['country', t('Country')]]} />}
           {by === 'payment' && <select className="field-input er-fee-layout" aria-label={t('Appearance')}
             value={layout} onChange={event => setLayout(event.target.value as FeeLayout)}>
-            {feeLayouts.map(option => <option key={option} value={option}>{t(option)}</option>)}
+            {feeLayouts.map(option => <option key={option} value={option}>{t(feeLayoutLabels[option])}</option>)}
           </select>}
         </div>
       </header>
@@ -264,7 +277,7 @@ export function FeeBreakdown({ report, scope, nodes, onPayment }: {
                 </ReportShareRow>
               ))}
             </tbody>
-            {!list.length && <tbody><tr><td colSpan={3} className="er-none">{t('No fees were recorded in this period.')}</td></tr></tbody>}
+            {!list.length && <tbody><tr><td colSpan={3} className="er-none">{report ? t('No fees were recorded in this period.') : t('Payment receipts are unavailable.')}</td></tr></tbody>}
           </table>
         )}
       </div>

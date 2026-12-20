@@ -163,7 +163,7 @@ export function ReceiptHistoryCheck({ id, open, onClose, range, end, nodeId, ava
                 ))}</tbody>
               </table>
             </div>
-            {page.pageCount > 1 && <TablePager pager={page} compact allowJump />}
+            <TablePager pager={page} compact />
           </details>
         )}
       </div>

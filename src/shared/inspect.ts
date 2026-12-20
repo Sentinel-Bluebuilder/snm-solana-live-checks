@@ -139,7 +139,13 @@ export interface PageReport {
   theme: string;
   language: string;
   scrolls: boolean;
-  scrollers: Array<{ selector: string; overflow: number }>;
+  /**
+   * Every area that scrolls up and down, the sidebar and open dialogs included. `blank` = scroll range that only shows
+   * empty space under the last content; `inside` = the scrolling area around it, when there is one (a scroll in a scroll).
+   */
+  scrollers: Array<{ selector: string; overflow: number; height: number; blank: number; inside?: string }>;
+  /** Areas that scroll sideways. Table and code strips do it on purpose; the page never may. */
+  sideways: Array<{ selector: string; overflow: number; page: boolean }>;
   outside: Array<{ selector: string; text: string; box: Box }>;
   unreachable: Array<{ selector: string; text: string }>;
   cardRows: Array<Array<{ selector: string; title: string; box: Box }>>;

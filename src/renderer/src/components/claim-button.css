@@ -3,7 +3,7 @@
   min-block-size: 34px;
   padding-block: 4px;
   padding-inline: 8px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .claim-button:enabled {
   color: var(--text);

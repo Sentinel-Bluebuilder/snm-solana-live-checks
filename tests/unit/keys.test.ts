@@ -7,6 +7,7 @@ import {
   keypairToJson,
   newMnemonic,
   slip10Derive,
+  phraseAddresses,
   slip10Master,
 } from '../../src/main/services/keys';
 
@@ -56,6 +57,32 @@ describe('mnemonics and keypairs', () => {
   it('rejects malformed key files', () => {
     expect(() => keypairFromJson('not json')).toThrow(/not valid JSON/);
     expect(() => keypairFromJson('[1,2,3]')).toThrow(/64 numbers/);
+  });
+});
+
+describe('the addresses of one phrase', () => {
+  // Worked out by a separate program (Python, RFC 8032 and SLIP-0010 from scratch), not by this code.
+  const phrase = `${'abandon '.repeat(11)}about`;
+  const expected = [
+    'HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk',
+    'GjJyeC1r2RgkuoCWMyPYkCWSGSGLcz266EaAkLA27AhL',
+    'D2PPQSYFe83nDzk96FqGumVU8JA7J8vj2Rhjc2oXzEi5',
+    'EHqmfkN89RJ7Y33CXM6uCzhVeuywHoJXZZLszBHHZy7o',
+    'Hh8QwFUA6MtVu1qAoq12ucvFHNwCcVTV7hpWjeY1Hztb',
+    '7WktogJEd2wQ9eH2oWusmcoFTgeYi6rS632UviTBJ2jm',
+    '3YqEpfo3c818GhvbQ1UmVY1nJxw16vtu4JB9peJXT94k',
+    '6nod592sTfEWD3VSVPdQndLMVBCNmMc6ngt7MyGBK21j',
+  ];
+
+  it('match a separate implementation, the standard one first', () => {
+    const list = phraseAddresses(phrase);
+    expect(list.map((w) => w.address)).toEqual(expected);
+    expect(list.map((w) => keypairFromMnemonic(phrase, w.path).publicKey.toBase58())).toEqual(expected);
+    expect(keypairFromMnemonic(phrase).publicKey.toBase58()).toBe(expected[0]);
+  });
+
+  it('refuses any other path', () => {
+    expect(() => keypairFromMnemonic(phrase, "m/44'/501'/9'/0'")).toThrow(/Unknown kind/);
   });
 });
 

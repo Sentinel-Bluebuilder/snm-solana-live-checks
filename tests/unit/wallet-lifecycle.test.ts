@@ -8,6 +8,7 @@ import { keypairFromMnemonic, nodeKeysFromMnemonic, newMnemonic } from '../../sr
 const io = vi.hoisted(() => ({
   dir: '',
   failVaultRename: false,
+  badSeal: false,
   beforeMetadataRename: undefined as (() => Promise<void>) | undefined,
   balance: vi.fn(),
   updates: [] as (string | null)[],
@@ -17,7 +18,7 @@ vi.mock('electron', () => ({
   app: { getPath: () => io.dir },
   safeStorage: {
     isEncryptionAvailable: () => true,
-    encryptString: (value: string) => Buffer.from(value, 'utf8'),
+    encryptString: (value: string) => Buffer.from(io.badSeal ? 'garbage' : value, 'utf8'),
     decryptString: (value: Buffer) => value.toString('utf8'),
   },
   BrowserWindow: { getAllWindows: () => [{ webContents: { send: (name: string, value: { address: string } | null) => {
@@ -62,6 +63,104 @@ beforeEach(async () => {
 });
 afterAll(async () => {
   if (io.dir) await fs.rm(io.dir, { recursive: true, force: true });
+});
+
+describe('a new wallet whose phrase is not checked yet', () => {
+  it('changes nothing until it is saved: no file, no announcement, the old wallet still signs', async () => {
+    await wallet.importKeyFile(encode(keyA), null);
+    const file = path.join(io.dir, 'wallet.secret');
+    const sealed = await fs.readFile(file);
+    io.updates.length = 0;
+    const draft = await wallet.draftWallet();
+    expect(keypairFromMnemonic(draft.mnemonic).publicKey.toBase58()).toBe(draft.address);
+    expect(await fs.readFile(file)).toEqual(sealed);
+    expect(io.updates).not.toContain(draft.address); // a late balance of the old wallet may arrive
+    expect((await wallet.getWallet()).address).toBe(addrA);
+    expect((await wallet.saveDraftedWallet(draft.address, addrA)).address).toBe(draft.address);
+    expect((await wallet.appKeypair()).publicKey.toBase58()).toBe(draft.address);
+  });
+
+  it('only the wallet shown last can be saved, once, and not after it was dropped', async () => {
+    const first = await wallet.draftWallet();
+    const second = await wallet.draftWallet();
+    await expect(wallet.saveDraftedWallet(first.address, null)).rejects.toThrow(/wallet changed/);
+    wallet.discardWalletDraft();
+    await expect(wallet.saveDraftedWallet(second.address, null)).rejects.toThrow(/wallet changed/);
+    expect((await wallet.getWallet()).address).toBeNull();
+  });
+
+  it('refuses before a phrase is shown, not after it was written down', async () => {
+    await wallet.importKeyFile(encode(keyA), null);
+    await expect(wallet.draftWallet(addrB)).rejects.toThrow(/wallet changed/);
+    await fs.writeFile(path.join(io.dir, 'wallet.secret'), 'damaged test fixture');
+    expect((await wallet.getWallet()).address).toBeNull();
+    await expect(wallet.draftWallet(null)).rejects.toThrow('An encrypted wallet still exists');
+  });
+
+  it('a new file that does not open again never replaces the wallet that is there', async () => {
+    await wallet.importKeyFile(encode(keyA), null);
+    const draft = await wallet.draftWallet(addrA);
+    io.badSeal = true;
+    await expect(wallet.saveDraftedWallet(draft.address, addrA)).rejects.toThrow('could not be saved safely');
+    io.badSeal = false;
+    expect((await wallet.getWallet()).address).toBe(addrA);
+    expect(await fs.readdir(io.dir)).not.toContainEqual(expect.stringMatching(/^wallet\.secret\..*tmp$/));
+  });
+
+  it('a save that fails keeps the draft, so the same phrase can be saved again', async () => {
+    const draft = await wallet.draftWallet();
+    io.failVaultRename = true;
+    await expect(wallet.saveDraftedWallet(draft.address, null)).rejects.toThrow('vault write failed');
+    io.failVaultRename = false;
+    expect((await wallet.saveDraftedWallet(draft.address, null)).address).toBe(draft.address);
+    await expect(wallet.saveDraftedWallet(draft.address)).rejects.toThrow(/wallet changed/);
+  });
+});
+
+describe('the phrase of the wallet that is signed in', () => {
+  const phrase = `${'abandon '.repeat(11)}about`;
+
+  it('can be shown again; a key file has none', async () => {
+    const draft = await wallet.draftWallet(null);
+    const saved = await wallet.saveDraftedWallet(draft.address, null);
+    expect(saved.phraseChecked).toBe(true);
+    expect(await wallet.revealWalletPhrase()).toBe(draft.mnemonic);
+    await wallet.importKeyFile(encode(keyA));
+    await expect(wallet.revealWalletPhrase()).rejects.toThrow('no recovery phrase');
+  });
+
+  it('a wallet made without the check is marked so until its copy was checked, also after a balance read', async () => {
+    const { wallet: made } = await wallet.createWallet(null);
+    expect(made.phraseChecked).toBe(false);
+    await expect(wallet.markPhraseChecked(addrA)).rejects.toThrow(/wallet changed/);
+    expect((await wallet.markPhraseChecked(made.address!)).phraseChecked).toBe(true);
+    await wallet.refreshWalletBalance();
+    expect((await wallet.getWallet()).phraseChecked).toBe(true);
+  });
+
+  it('opens another address of the phrase, and keeps it', async () => {
+    const { wallets } = await wallet.findPhraseWallets(phrase);
+    expect(wallets.filter((w) => w.standard)).toHaveLength(1);
+    const other = wallets.find((w) => w.path === "m/44'/501'/0'")!;
+    expect((await wallet.restoreWallet(phrase, null, { path: other.path })).address).toBe(other.address);
+    expect((await wallet.getWallet()).address).toBe(other.address);
+    expect((await wallet.appKeypair()).publicKey.toBase58()).toBe(other.address);
+    await expect(wallet.restoreWallet(phrase, other.address, { path: 'nonsense' })).rejects.toThrow(/Unknown kind/);
+    expect((await wallet.getWallet()).address).toBe(other.address);
+  });
+
+  it('sets a file that does not open aside without deleting it, and never one that opens', async () => {
+    await wallet.importKeyFile(encode(keyA), null);
+    expect((await wallet.setAsideUnreadable()).path).toBeUndefined();
+    expect((await wallet.getWallet()).address).toBe(addrA);
+    await fs.writeFile(path.join(io.dir, 'wallet.secret'), 'damaged test fixture');
+    expect(await wallet.getWallet()).toMatchObject({ address: null, vaultUnreadable: true });
+    const { path: kept } = await wallet.setAsideUnreadable();
+    expect(await fs.readFile(kept!, 'utf8')).toBe('damaged test fixture');
+    await fs.rm(kept!);
+    expect((await wallet.getWallet()).vaultUnreadable).toBeUndefined();
+    expect((await wallet.importKeyFile(encode(keyB), null)).address).toBe(addrB);
+  });
 });
 
 describe('wallet identity and vault updates', () => {

@@ -7,6 +7,10 @@ export function endpointKey(server: { host: string; port: number }) {
   return server.host.trim().toLowerCase() + ':' + server.port;
 }
 
+export function displayEndpoint({ host, port }: { host: string; port: number }) {
+  return port === 22 ? host : `${host.includes(':') ? `[${host}]` : host}:${port}`;
+}
+
 export function reconnectNodesByEndpoint(
   listed: readonly DeployedNode[],
   recovered: readonly WalletRecoveryTarget[],

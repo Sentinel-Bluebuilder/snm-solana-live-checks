@@ -272,6 +272,26 @@ textarea:focus-visible {
    ═══════════════════════════════════════════════════════════════ */
 @layer components {
   /* Glass shell primitives — sidebar + topbar */
+  .topbar-wallet {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-block-size: 32px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--bg-card);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .topbar-wallet-icon { color: var(--accent-bright); }
+  .topbar-wallet > :last-child { color: var(--text-muted); }
+  .topbar-wallet-value { font-variant-numeric: tabular-nums; }
+  .topbar-wallet-value small { color: var(--text-muted); font-size: 11px; }
+  .topbar-wallet:hover { background: var(--bg-card-hover); border-color: var(--border-hover); }
+  .topbar-wallet:focus-visible { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
   .glass-panel {
     background: var(--glass-bg);
     backdrop-filter: blur(16px) saturate(140%);
@@ -857,6 +877,21 @@ th.node-flag-head .er-sort { justify-content: start; }
   .input::placeholder {
     color: var(--text-muted);
   }
+  .pager-jump {
+    appearance: textfield;
+    block-size: 27px;
+    padding: 0 3px;
+    border: 1px solid var(--border-input);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    color: var(--text);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  .pager-jump:is(:hover, :focus) { border-color: var(--border-hover); }
+  .pager-jump::-webkit-inner-spin-button { appearance: none; }
+  .pager-total { color: var(--text-dim); }
   textarea.field-input,
   textarea.input {
     resize: vertical;
@@ -1046,16 +1081,6 @@ th.node-flag-head .er-sort { justify-content: start; }
   .tbl tbody tr.tbl-group {
     height: auto;
   }
-  .row-text,
-  .tbl-line,
-  .tbl-sub {
-    display: block;
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .tbl-line {
     line-height: 18px;
   }
@@ -1139,10 +1164,11 @@ th.node-flag-head .er-sort { justify-content: start; }
     flex-wrap: wrap;
     min-height: 32px;
   }
+  .page-header > :first-child { flex: 1 1 0; min-inline-size: 0; max-inline-size: 100%; }
   /* Keep the title flush with the content edge and vertically centred beside its controls. */
   .page-heading-with-action {
     display: grid;
-    grid-template-columns: minmax(0, auto) auto;
+    grid-template-columns: minmax(0, max-content) max-content;
     align-items: center;
     column-gap: 12px;
     max-inline-size: 100%;
@@ -1190,6 +1216,11 @@ th.node-flag-head .er-sort { justify-content: start; }
     line-height: 1.7;
   }
 
+  /* A page that fits must not scroll (owner, 2026-12-19): the empty gap under the last card alone pushed pages into
+     a scroll of 2-12 px. The gap is 24 px while there is room and may give way down to 12 px. Network sets its own
+     smaller padding. */
+  main > .page-body:not(:has(> .nw-page)) { margin-block-end: calc(12px - var(--page-bottom-padding, 24px)); }
+
   /* Loading / skeleton */
   .loading-state {
     display: flex;
@@ -1205,9 +1236,12 @@ th.node-flag-head .er-sort { justify-content: start; }
     border-radius: var(--radius-sm);
     animation: skeleton-pulse 1.4s ease-in-out infinite;
   }
-  /* A whole loading card shows a spinner in its middle: a bare pulsing card read as an empty page (screen audit
-     2026-12-16). Small skeleton lines (text placeholders) keep the pulse only. */
+  /* A page part that is read shows a spinner and no card around it: an empty box reads as a broken page
+     (owner, 2026-12-19). Small skeleton lines (text placeholders) keep the pulse only. */
   .card.skeleton.loading-region {
+    background: none;
+    border-color: transparent;
+    box-shadow: none;
     display: grid;
     place-items: center;
     animation: none;
@@ -1305,11 +1339,15 @@ th.node-flag-head .er-sort { justify-content: start; }
   }
   .empty-state-title {
     color: var(--text);
-    font-size: 14px;
-    font-weight: 500;
+    font-size: 22px;
+    font-weight: 400;
+    line-height: 1.25;
+    letter-spacing: -0.012em;
   }
   .empty-state-body {
-    font-size: 13px;
+    font-size: 14px;
+    line-height: 20px;
+    margin-block-start: -2px;
     max-width: 420px;
   }
 }
@@ -1318,7 +1356,7 @@ th.node-flag-head .er-sort { justify-content: start; }
   content: '?';
   color: var(--text-dim);
   font-size: 10px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
 }
 
@@ -1631,8 +1669,8 @@ strong {
 .act-head > span:nth-child(2) {
   padding-inline-start: 20px;
 }
-/* Keep the row compact and let the full node name scroll inside its column. */
-.node-name-label {
+/* Compact labels scroll in place across tables, charts, headings and controls. */
+:where(.node-name-label, .row-text, .tbl-line, .tbl-sub) {
   display: block;
   min-inline-size: 0;
   max-inline-size: 100%;
@@ -1642,16 +1680,47 @@ strong {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.node-name-label[data-name-revealed] { text-overflow: clip; }
+:is(.node-name-label, .row-text, .tbl-line, .tbl-sub)[data-name-revealed] {
+  text-align: start;
+  text-overflow: clip;
+}
+:is(.node-name-label, .row-text, .tbl-line, .tbl-sub):focus-visible {
+  outline: 1px solid var(--accent-bright);
+  outline-offset: -1px;
+}
+
+select.name-select {
+  appearance: base-select;
+  min-inline-size: 0;
+  inline-size: min(100%, var(--name-select-width, 180px));
+  max-inline-size: 100%;
+}
+.name-select::picker(select) {
+  appearance: base-select;
+  inline-size: min(360px, calc(100vw - 24px));
+  max-block-size: min(360px, 50vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--bg-card-solid);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-sm);
+}
+.name-select option {
+  padding: 6px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.name-select option:is(:hover, :focus-visible) { background: var(--bg-card-hover); }
 
 :where(.list-scroll, .docker-inventory-scroll, .nd-inventory-scroll, .er-inventory-scroll, .ac-scroll,
-  .node-record-list, .settings-inventory, .report-top-scroll, .hz-country-dialog) {
+  .node-record-list, .settings-inventory, .report-top-scroll, .hz-country-dialog, .data-page-fit > .data-panel > .data-viewport) {
   isolation: isolate;
 }
 
 /* Paint the whole header above the scrolling rows, including the space between cells. */
 :where(.list-scroll, .docker-inventory-scroll, .nd-inventory-scroll, .er-inventory-scroll, .ac-scroll,
-  .node-record-list, .settings-inventory, .report-top-scroll, .hz-country-dialog) > table > thead,
+  .node-record-list, .settings-inventory, .report-top-scroll, .hz-country-dialog, .data-page-fit > .data-panel > .data-viewport) > table > thead,
 .list-sticky-header,
 .act-day {
   position: sticky;
@@ -1794,3 +1863,58 @@ strong {
     animation-duration: 2.7s !important;
   }
 }
+.page-body:has(> .data-page, > .node-detail-page > .data-page) { min-block-size: 100%; }
+.data-page, .node-detail-page:has(> .data-page) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.data-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.data-panel > :not(.data-viewport) { flex-shrink: 0; }
+.data-panel > .data-viewport { flex: 1; min-inline-size: 0; }
+.data-panel > .er-skeleton { flex: 1; }
+/* Fill the table viewport only when the current page contains its full allotment of rows. */
+.data-viewport[data-fill-rows] > table:only-child > tbody > tr:not(.tbl-group) {
+  height: var(--full-table-row-height);
+}
+/* A sparse page and its pager use the same space as a full page. Keep the rows inside the scroll region. */
+.page-body:has(> .data-page-fit, > .node-detail-page > .data-page-fit) { block-size: 100%; }
+.data-page-fit > :not(.data-panel) { flex: none; }
+.data-page-fit > .data-panel > .data-viewport {
+  contain: size;
+  min-block-size: min(8rem, 24vh);
+  overflow: auto;
+}
+.data-viewport[data-empty] {
+  display: flex;
+  flex-direction: column;
+  min-block-size: min(8rem, 24vh);
+}
+.data-viewport[data-empty] > table:only-child { flex: none; }
+.data-viewport[data-empty] > table:only-child > tbody > tr:only-child {
+  height: var(--empty-table-row-height, auto);
+}
+.data-panel.data-state,
+.data-viewport > .data-state,
+.data-panel > .data-state {
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  min-block-size: min(12rem, 36vh);
+  padding: 18px;
+  text-align: center;
+}
+
+.data-viewport > .data-state { min-block-size: 0; }
+
+/* One empty state everywhere: a plain mark in the accent tone, the title, one dim line. */
+.empty-state > .material-symbols-outlined { font-size: 28px !important; color: color-mix(in srgb, var(--accent-bright) 80%, var(--text-dim)); }
+.empty-state { gap: 12px; }

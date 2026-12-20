@@ -223,7 +223,11 @@ the wallet. **Needs Docker**: on this computer for a local node, on its server f
 
 This computer and its Docker, in one snapshot. Read only.
 
-Usage: `system.report`
+Usage: `system.report [--memory-hardware]`
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `--memory-hardware` | no | Also read the memory modules. Slower |
 
 Returns `osCompatible`, `osLabel`, `platform`, `arch`, `memoryMb`, `memoryOk`, `freeMemoryMb`, `cpuModel`, `cpuCores`, `cpuSpeedMhz`,
 `diskFreeGb`, `diskOk`, `dockerInstalled`, `dockerVersion?`, `dockerReachable`, `dockerError?`, `dockerReason?`, `dockerDesktop?`,
@@ -316,11 +320,12 @@ Returns the same as `network.checkPort`.
 The network a node runs on. A node here gives this computer's network. A node on a server is read over its SSH login, which changes
 nothing there, and one reading is kept for ten minutes.
 
-Usage: `network.node <id>`
+Usage: `network.node <id> [--fresh]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `<id>` | yes | Node id |
+| `--fresh` | no | Read again instead of the reading kept for ten minutes |
 
 Returns `place` (`here` or `server`), `address`, `code` (the verdict, for a node here) and `facts` in the form of `network.status`.
 `problem` says why a server's own facts are missing: `login` (no SSH login for it) or `failed` with a `message`.
@@ -411,7 +416,15 @@ Checks the tunnel and the ports again. Changes nothing.
 
 Usage: `relay.recheck`
 
-Returns the same as `relay.setup`.
+| Argument | Required | Meaning |
+|---|---|---|
+| `--ssh-host` | no | Server address |
+| `--ssh-user` | no | User, default `root` |
+| `--ssh-port` | no | SSH port, default 22 |
+| `--ssh-key-file` | no | Private key file |
+| `--ssh-password` | no | Password |
+
+Returns the same as `relay.setup`. The login is only needed when it is not saved.
 
 ### `relay.repair`
 
@@ -769,11 +782,12 @@ Returns `{ wallet, mnemonic }`. Fails when the computer has no keychain to encry
 
 Opens a wallet from its recovery phrase. Refused while another wallet is signed in: run `wallet.logout` first.
 
-Usage: `wallet.restore --mnemonic "word1 word2 …"`
+Usage: `wallet.restore --mnemonic "word1 word2 …" [--path "m/44'/501'/0'"]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `--mnemonic` | yes | 12, 15, 18, 21 or 24 English words |
+| `--path` | no | Another address of the phrase. Without it: `m/44'/501'/0'/0'` (Phantom, Solflare). Also `m/44'/501'/0'`, `m/44'/501'`, `solana-keygen` (that tool without a path) and `m/44'/501'/1'/0'` to `m/44'/501'/4'/0'` for further accounts |
 
 Returns the same fields as `wallet.get`. An invalid phrase is refused and the current wallet stays.
 
@@ -868,11 +882,12 @@ everything earned), `previousEarned?` (the same length of time before), `bytes`,
 
 Earnings per node.
 
-Usage: `earnings.nodes [--range 30d]`
+Usage: `earnings.nodes [--range 30d] [--nodeId <id>]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `--range` | no | `24h`, `7d`, `30d`, `90d` or `all`. Default `30d` |
+| `--nodeId` | no | Only this node, removed nodes included |
 
 Returns a list of `{ nodeId, moniker, country?, target?, host?, removedAt?, earned, p2p, subscription, bytes, lifetime, lastEarnedAt?, trend }`. `trend` is 12
 equal steps, oldest first.
@@ -881,11 +896,12 @@ equal steps, oldest first.
 
 Money that left the nodes for a wallet, newest first: withdrawals and the final payout of a removal.
 
-Usage: `earnings.payouts [--range all]`
+Usage: `earnings.payouts [--range all] [--nodeId <id>]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `--range` | no | `24h`, `7d`, `30d`, `90d` or `all`. Default `all` |
+| `--nodeId` | no | Only this node, removed nodes included |
 
 Returns a list of `{ id, nodeId, moniker, at, amount, txHash?, kind }`.
 
@@ -946,7 +962,11 @@ A lease with `state: closing` or `ended` has `funded` 0 and no `fundedUntil`: wh
 
 The whole record by calendar month, in local time.
 
-Usage: `earnings.months`
+Usage: `earnings.months [--nodeId <id>]`
+
+| Argument | Required | Meaning |
+|---|---|---|
+| `--nodeId` | no | Only this node, removed nodes included |
 
 Returns a list of `{ month, earned, bytes, paid, payouts, opening, closing, nodes }`. `opening` and `closing` are what was earned but not yet
 withdrawn when the month began and ended.
@@ -955,12 +975,13 @@ withdrawn when the month began and ended.
 
 Writes a CSV file to the system's temporary folder.
 
-Usage: `earnings.export [--range all] [--what earnings]`
+Usage: `earnings.export [--range all] [--what earnings] [--nodeId <id>]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `--range` | no | `24h`, `7d`, `30d`, `90d` or `all`. Default `all`. Not used for `months` and `leases` |
 | `--what` | no | `earnings` (per node per day), `payouts`, `months`, `p2p`, `subscription` (payments) or `leases`. Default `earnings` |
+| `--nodeId` | no | Only this node, removed nodes included |
 
 Returns `{ ok, path }`.
 

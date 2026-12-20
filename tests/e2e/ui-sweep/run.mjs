@@ -57,6 +57,9 @@ async function writeProfile() {
   const ins = await appInspection();
   const routes = [];
   for (const p of ins.INSPECT_PAGES.filter((x) => x.openable)) {
+    // Normal mode runs on an empty test wallet: a page of one node cannot open there (it reported "never ready").
+    // Those pages are covered by Simulation and the live pass, and listed as not covered here.
+    if (MODE === 'normal' && JSON.stringify(p.route).includes('$first')) { log(`  not in this pass (no node in the wallet): ${p.id}`); continue; }
     if (!p.tabs.length) routes.push(`/inspect/${p.id}`);
     for (const t of p.tabs) routes.push(`/inspect/${p.id}/${t.id}`);
   }
@@ -98,10 +101,11 @@ async function writeProfile() {
     },
     visualContract: {
       criticalSelectors: ['main'],
-      // The start-up spinner (components/BootPending.tsx, index.html) is the app's one designed whole-window wait.
-      // God mode takes one class per zone. `.loading-region` = an announced wait (role=status + aria-busy) in the app
-      // (BootPending, Earnings, Manage Docker); a silent loader stays a finding.
-      approvedLoadingZones: ['.loading-region'],
+      // Only the start-up spinner (index.html, components/BootPending.tsx) is approved: the window before the app
+      // mounts. Never approve `.loading-region`: it is on every in-page loader, and approving it hid the empty
+      // boxes after a refresh on every page (owner, 2026-12-17). God mode also limits an approved zone in time.
+      approvedLoadingZones: ['.boot-pending'],
+      approvedLoadingMaxMs: 1000,
       // Designed live updates: System's per-core bars and the 1 s unbonding countdown. Whole System cards are too broad
       // for god mode (MOTION_MASK_TOO_BROAD): System and an unbonding node never go quiet by design (reviewed).
       allowMotionSelectors: ['canvas', '.pulse-dot', '.dot-pulse', '.sy-cores', '.live-countdown'],
@@ -109,7 +113,13 @@ async function writeProfile() {
       routeReadiness: [{ id: 'route-shown', routePattern: '.*', contentSelector: 'html[data-inspect-route] main', readySelector: 'main', minimumVisibleText: 12 }],
     },
     safety: {
-      defaultMode: 'audit', safeControlKinds: ['same-origin-link', 'tab', 'disclosure', 'button'], maximumClicksPerPage: 12,
+      defaultMode: 'audit', safeControlKinds: ['same-origin-link', 'tab', 'disclosure', 'button'],
+      // God mode clicks what a click reveals (dialogs, menus) by replaying the opener, three clicks deep, and types
+      // one letter into search fields. The budget covers a page's own controls plus what they reveal.
+      maximumClicksPerPage: Number(process.env.SWEEP_CLICKS ?? 60), revealedControlDepth: 3, searchFieldText: 'a',
+      // The side menu is the same on every page: one part of the run clicks it, the others leave it alone.
+      ...(process.env.SWEEP_MENU === 'skip' ? { controlDecisions: [{ selector: 'aside nav button', decision: 'blocked',
+        reason: 'shared side menu, clicked in the part that runs with SWEEP_MENU unset' }] } : {}),
       forbiddenTerms: ['deploy', 'withdraw', 'send', 'transfer', 'remove', 'stop', 'restart', 'start', 'claim', 'collect', 'redeem',
         'delist', 'relist', 'pay', 'fund', 'sweep', 'publish', 'repair', 'reconnect', 'prune', 'clean up', 'quit', 'log out', 'logout',
         'sign out', 'lock', 'password', 'export', 'reveal', 'recovery phrase', 'forget', 'import', 'create wallet', 'restore',

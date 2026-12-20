@@ -2,6 +2,7 @@ import { connectedTo, sessionsText, usersText } from '../../lib/users';
 import { unreadRevenueText, withdrawableText } from '../../lib/claim';
 import { atLeast, fmtDVPNExact, fmtSpendable, fmtCount } from '../../lib/format';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { keepAnswer, keptAnswer } from '../../lib/kept-answers';
 import type { AppEvent, DeployedNode } from '../../../../shared/types';
 import { nodeHealth, type NodeHealthTone } from '../../../../shared/node-health';
 import { Globe } from './Globe';
@@ -157,9 +158,9 @@ function NetworkChip({ d, net }: { d: HomeData; net: NetworkSummary }) {
         </div>
       </dl>
       {showCountries && <ModalLayer label={t('Listed nodes by country')} onClose={()=>setShowCountries(false)}><section className="card hz-country-dialog" aria-label={t('Listed nodes by country')}>
-        <header className="card-header"><h2 className="card-title">{t('Listed nodes by country')}</h2><button className="btn btn-ghost btn-sm" onClick={()=>setShowCountries(false)}>{t('Close')}</button></header>
+        <header className="card-header"><h2 className="card-title">{t('Listed nodes by country')}</h2><button className="btn btn-ghost btn-sm" aria-label={t('Close')} title={t('Close')} onClick={()=>setShowCountries(false)}><MIcon name="close" size={18} /></button></header>
         <table className="tbl"><thead><tr><th scope="col">{t('Country')}</th><th scope="col">{t('Listed nodes')}</th><th scope="col">{t('Your nodes')}</th></tr></thead>
-          <tbody>{!net.countries.length && !net.listedWithoutCountry && !net.mineWithoutCountry && <tr><td colSpan={3}>{t('No nodes yet.')}</td></tr>}{net.countries.map(row=><tr key={row.cc}><td><CountryFlag code={row.cc}/> {countryName(row.cc)}</td>
+          <tbody>{!net.countries.length && !net.listedWithoutCountry && !net.mineWithoutCountry && <tr><td colSpan={3}>{t('No nodes yet.')}</td></tr>}{net.countries.map(row=><tr key={row.cc}><td><span className="hz-country-name"><CountryFlag code={row.cc}/><span className="row-text">{countryName(row.cc)}</span></span></td>
             <td>{row.listed}</td>
             <td>{row.mine ? <button className="er-link" aria-label={t('View usage in {country}',{country:countryName(row.cc)})} onClick={()=>d.go({name:'usage',tab:'Nodes',view:{range:'30d',measure:'data',split:'protocol',filter:{country:[row.cc]}}})}>{row.mine} ›</button> : 0}</td></tr>)}
             {(net.listedWithoutCountry > 0 || net.mineWithoutCountry > 0) && <tr><th scope="row">{t('Country not reported')}</th>
@@ -219,7 +220,7 @@ function Figure({
 }) {
   const body = (
     <>
-      <div className="hz-label truncate">{label}</div>
+      <div className="hz-label row-text">{label}</div>
       <div className="hz-figure">{value}{unit && <span className="sr-only"> {unit}</span>}</div>
     </>
   );
@@ -285,7 +286,7 @@ function NodesTable({ d }: { d: HomeData }) {
                 <span className="hz-node-name node-name-label" dir="auto">{n.moniker || n.name}</span>
                 <span className="hz-caption flex items-center min-w-0" style={{ gap: 8, marginTop: 4 }}>
                   <CountryFlag code={n.country} />
-                  <span className="truncate">{place(n)}</span>
+                  <span className="row-text" dir="auto">{place(n)}</span>
                 </span>
               </span>
               <span title={t(health.detail)}>
@@ -315,8 +316,8 @@ function FirstNode({ d }: { d: HomeData }) {
             <MIcon name={a.icon} size={18} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="hz-card-title block truncate">{t(a.title)}</span>
-            <span className="hz-caption block truncate">{t(a.desc)}</span>
+            <span className="hz-card-title row-text">{t(a.title)}</span>
+            <span className="hz-caption row-text">{t(a.desc)}</span>
           </span>
           <MIcon name="arrow_forward" size={16} className="hz-arrow" />
         </button>
@@ -332,7 +333,7 @@ function NodesCard({ d }: { d: HomeData }) {
     <section className="hz-card hz-nodes hz-in" style={{ animationDelay: '120ms' }}>
       <header className="hz-card-h">
         <span className="flex items-center min-w-0" style={{ gap: 8 }}>
-          <span className="hz-card-title truncate">{d.hasNodes ? t('Your nodes') : t('Deploy your first node')}</span>
+          <span className="hz-card-title row-text">{d.hasNodes ? t('Your nodes') : t('Deploy your first node')}</span>
           {d.hasNodes && <Badge tone="neutral">{d.total}</Badge>}
         </span>
         <span className="flex items-center" style={{ gap: 8 }}>
@@ -380,7 +381,7 @@ function ActivityCard({ d }: { d: HomeData }) {
   return (
     <section className="hz-card hz-in" style={{ animationDelay: '180ms' }}>
       <header className="hz-card-h">
-        <span className="hz-card-title truncate">{t('Recent activity')}</span>
+        <span className="hz-card-title row-text">{t('Recent activity')}</span>
         <button type="button" className="hz-btn hz-btn-ghost hz-btn-sm" onClick={() => d.go({ name: 'activity' })}>
           {t('View all')}
         </button>
@@ -395,8 +396,8 @@ function ActivityCard({ d }: { d: HomeData }) {
             <div key={e.id} className="hz-event" title={e.subtitle || e.title}>
               <StatusDot tone={eventTone(e)} />
               <span className="min-w-0 flex-1">
-                <span className="hz-text block truncate">{t(e.title)}</span>
-                <span className="hz-caption block truncate">{relativeTime(e.timestamp)}</span>
+                <span className="hz-text row-text">{t(e.title)}</span>
+                <span className="hz-caption row-text">{relativeTime(e.timestamp)}</span>
               </span>
             </div>
           ))
@@ -456,7 +457,10 @@ function WalletCard({ d }: { d: HomeData }) {
   const sol = w?.balanceSOL;
   // Capacity is only worth a word when it runs out: the card warns then, and is quiet otherwise.
   const lowSol = !!w?.address && w.balanceReadAt !== undefined && sol !== undefined && sol < DEPLOY_MIN_SOL;
-  const bonded = bondedText(d.nodes, d.statuses);
+  // Before the node list is in, the sum is unknown: it showed 0.00 and then 120.00 after a reload (god mode
+  // VISIBLE_VALUE_REWRITTEN, 2026-12-17). The last sum shows until then, or "—".
+  const bonded = d.listIn ? bondedText(d.nodes, d.statuses) : keptAnswer<string>('home:bonded') ?? '—';
+  if (d.listIn) keepAnswer('home:bonded', bonded);
   const short = w?.address ? `${w.address.slice(0, 6)}\u2026${w.address.slice(-4)}` : null;
   return (
     <section className="hz-card hz-wallet-card hz-in" aria-label={t('Wallet')} style={{ animationDelay: '180ms' }}>

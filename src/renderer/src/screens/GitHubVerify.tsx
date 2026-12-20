@@ -1,3 +1,4 @@
+import { DataViewport } from '../components/DataViewport';
 import { InfoTip } from '../components/InfoTip';
 import { GitHubMark } from '../components/GitHubMark';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -185,9 +186,9 @@ function Hash({ value, head = 12 }: { value: string | null; head?: number }) {
   );
 }
 
-function Card({ id, title, count, note, right, children }: { id: string; title: string; count?: string; note?: string; right?: ReactNode; children: ReactNode }) {
+function Card({ id, title, count, note, right, children, dataPanel = false }: { id: string; title: string; count?: string; note?: string; right?: ReactNode; children: ReactNode; dataPanel?: boolean }) {
   return (
-    <section className="card sy-card" aria-labelledby={id}>
+    <section className={`card sy-card${dataPanel ? ' data-panel' : ''}`} aria-labelledby={id}>
       <header className="card-header sy-head">
         <div className="sy-head-main">
           <h2 className="card-title" id={id}>{title}{count !== undefined && <> <span className="title-count">{count}</span></>}</h2>
@@ -242,7 +243,7 @@ function Chain({ r, openTab }: { r: VerifyReport; openTab: (tab: Tab) => void })
                 setChosen(s);
               }}>
                 <span className="gv-dot"><MIcon name={loading ? 'more_horiz' : STATE_ICON[state]} size={16} /></span>
-                <span className="gv-link-title">{t(STEP[s].title)}</span>
+                <span className="gv-link-title row-text">{t(STEP[s].title)}</span>
                 <span className="gv-link-state">{loading ? t('Checking…') : t(STATE[state])}</span>
               </button>
             </li>
@@ -276,11 +277,11 @@ function Chain({ r, openTab }: { r: VerifyReport; openTab: (tab: Tab) => void })
           <div className="gv-evidence-controls">
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => openTab(STEP_TAB[step])}
               title={t(TAB_LABEL[STEP_TAB[step]])}>
-              <span>{t(TAB_LABEL[STEP_TAB[step]])}</span><MIcon name="arrow_forward" size={14} />
+              <span className="row-text">{t(TAB_LABEL[STEP_TAB[step]])}</span><MIcon name="arrow_forward" size={14} />
             </button>
             <button type="button" className="btn btn-ghost btn-sm" aria-expanded={expanded} aria-controls="gv-evidence-details"
               onClick={() => setDetailStep(expanded ? null : step)} title={t('Details')}>
-              <MIcon name={expanded ? 'expand_more' : 'chevron_right'} size={14} /><span>{t('Details')}</span>
+              <MIcon name={expanded ? 'expand_more' : 'chevron_right'} size={14} /><span className="row-text">{t('Details')}</span>
             </button>
           </div>
         </div>
@@ -295,7 +296,7 @@ function evidence(step: ProofStep, r: VerifyReport): [string, ReactNode][] {
   const open = unread(r);
   const unavailable = <span className="sy-caption">{t('None')}</span>;
   const none = open ? <Open /> : unavailable;
-  const mono = (v: string | null | undefined) => (v ? <bdi dir="ltr" className="sy-mono" title={v}>{v}</bdi> : none);
+  const mono = (v: string | null | undefined) => (v ? <bdi dir="ltr" className="sy-mono row-text" title={v}>{v}</bdi> : none);
   const kind = r.app.packaged ? t('Installed app') : t('Development build');
   const releaseTag = own ? <Out href={own.url}><bdi dir="ltr">{own.tag}</bdi></Out> : none;
   const coveredFiles = own ? t('{proven} of {total}', { proven: own.assets.filter((a) => a.proven).length, total: own.assets.length }) : none;
@@ -353,9 +354,9 @@ function evidence(step: ProofStep, r: VerifyReport): [string, ReactNode][] {
 
 const EXPECTED = ['win-x64-setup.exe', 'win-arm64-setup.exe', 'win-x64-portable.exe', 'mac-arm64.dmg', 'mac-x64.dmg', 'linux-amd64.deb', 'linux-x86_64.rpm', 'linux-x86_64.AppImage'];
 
-function ReleaseFilesTable({ children }: { children: ReactNode }) {
+function ReleaseFilesTable({ children, fullPage }: { children: ReactNode; fullPage?: boolean }) {
   return (
-    <div className="gv-scroll">
+    <DataViewport className="gv-scroll" empty={false} fullPage={fullPage}>
       <table className="tbl gv-centered-table gv-release-files" aria-labelledby="gv-releases">
         <colgroup><col /><col className="gv-release-size" /><col className="gv-release-digest" /><col className="gv-release-proof" /></colgroup>
         <thead><tr>
@@ -366,15 +367,17 @@ function ReleaseFilesTable({ children }: { children: ReactNode }) {
         </tr></thead>
         <tbody>{children}</tbody>
       </table>
-    </div>
+    </DataViewport>
   );
 }
 
 /** The release could not be read: the usual files, every value open. */
 function ReleasesOpen({ r }: { r: VerifyReport }) {
   const state = unread(r);
+  const loading = useContext(Loading);
+  const pager = usePager(0, { storageKey: 'verify.assets.pageSize', pageSizes: [10, 25, 50] });
   return (
-    <Card id="gv-releases" title={t('Release files')} note={`v${r.app.version}`} right={
+    <Card id="gv-releases" title={t('Release files')} dataPanel note={`v${r.app.version}`} right={
       <a className="btn btn-secondary btn-sm" href={`${VERIFY_REPO_URL}/releases`} target="_blank" rel="noreferrer">{t('Open releases')}</a>
     }>
       <ReleaseFilesTable>
@@ -391,6 +394,7 @@ function ReleasesOpen({ r }: { r: VerifyReport }) {
         })}
       </ReleaseFilesTable>
       <p className="sy-foot sy-caption">{state ? t('These are the usual files of a release. Size and SHA-256 appear when GitHub can be read.') : t('There is no public release yet.')}</p>
+      <TablePager compact pager={pager} status={loading ? 'loading' : state ? 'unavailable' : undefined} />
     </Card>
   );
 }
@@ -401,7 +405,7 @@ function Releases({ releases }: { releases: ReleaseInfo[] }) {
   const pager = usePager(release?.assets.length ?? 0, { storageKey: 'verify.assets.pageSize', pageSizes: [10, 25, 50] });
   if (!release) return null;
   return (
-    <Card id="gv-releases" title={t('Release files')} note={t('Published {date}', { date: day(release.publishedAt) })} right={
+    <Card id="gv-releases" title={t('Release files')} dataPanel note={t('Published {date}', { date: day(release.publishedAt) })} right={
       <div className="gv-head-right">
         <select className="field-input gv-select" aria-label={t('Release')} value={release.tag} onChange={(e) => { setTag(e.target.value); pager.setPage(0); }}>
           {releases.map((r) => <option key={r.tag} value={r.tag}>{r.tag}</option>)}
@@ -409,7 +413,7 @@ function Releases({ releases }: { releases: ReleaseInfo[] }) {
         <a className="btn btn-secondary btn-sm" href={release.url} target="_blank" rel="noreferrer">{t('Open release')}</a>
       </div>
     }>
-      <ReleaseFilesTable>
+      <ReleaseFilesTable fullPage={pager.fullPage}>
         {release.assets.slice(pager.rowStart, pager.rowEnd).map((a) => (
           <tr key={a.name}>
             <td><bdi dir="ltr" className="gv-strong row-text" title={a.name}>{a.name}</bdi></td>
@@ -656,7 +660,7 @@ function Packages({ list }: { list: VerifyReport['packages'] }) {
     pager.setPage(0);
   }
   return (
-    <Card id="gv-packages" title={t('Packages inside the app')} count={fmtCount(list.length)} right={
+    <Card id="gv-packages" title={t('Packages inside the app')} dataPanel count={fmtCount(list.length)} right={
       <div className="act-search gv-package-search">
         <span className="act-search-ic" aria-hidden><MIcon name="search" size={15} /></span>
         <input ref={searchInput} className="field-input" type="search" aria-label={t('Search packages')} placeholder={t('Search packages')}
@@ -669,8 +673,7 @@ function Packages({ list }: { list: VerifyReport['packages'] }) {
         )}
       </div>
     }>
-      {found.length === 0 ? <p className="gv-empty sy-caption" role="status">{list.length ? t('No packages match.') : t('The package list could not be read.')}</p> : (
-        <div className="gv-scroll">
+        <DataViewport className="gv-scroll" empty={found.length === 0} fullPage={pager.fullPage}>
           <table className="tbl gv-centered-table gv-packages-table" aria-labelledby="gv-packages">
             <thead><tr>
               <th scope="col">{t('Package')}</th>
@@ -678,6 +681,9 @@ function Packages({ list }: { list: VerifyReport['packages'] }) {
               <th scope="col">{t('Licence')}</th>
             </tr></thead>
             <tbody>
+              {found.length === 0 && <tr><td colSpan={3}><p className="gv-empty sy-caption" role="status">
+                {list.length ? t('No packages match.') : t('The package list could not be read.')}
+              </p></td></tr>}
               {found.slice(pager.rowStart, pager.rowEnd).map((p) => (
                 <tr key={`${p.name}@${p.version}`}>
                   <td><Out href={`https://www.npmjs.com/package/${p.name}/v/${p.version}`}>{p.name}</Out></td><td>{p.version}</td><td>{p.licence}</td>
@@ -685,9 +691,8 @@ function Packages({ list }: { list: VerifyReport['packages'] }) {
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-      <TablePager pager={pager} compact />
+        </DataViewport>
+      <TablePager pager={pager} compact status={list.length === 0 ? 'unavailable' : undefined} />
     </Card>
   );
 }
@@ -828,7 +833,7 @@ export function GitHubVerify() {
   );
   const ci = r?.runs.filter((x) => x.name === 'CI') ?? [];
   return (
-    <div className="sy-page gv-page" ref={page}>
+    <div className="sy-page gv-page data-page" ref={page}>
       <div className="er-page-heading">
       <PageHeader title={t('GitHub Verify')} right={<>
         <a className="btn btn-secondary" href={VERIFY_REPO_URL} target="_blank" rel="noreferrer"><MIcon name="open_in_new" size={14} />{t('Open on GitHub')}</a>
@@ -861,7 +866,7 @@ export function GitHubVerify() {
       )}
 
       {!r && !failed && (
-        <div className="card skeleton loading-region" style={{ height: 320 }} role="status" aria-busy="true" aria-label={t('Checking this app against GitHub')} />
+        <div className="card loading-region data-panel data-state" role="status" aria-busy="true">{t('Checking this app against GitHub')}</div>
       )}
       {r && v && (
         <Loading.Provider value={loading}>

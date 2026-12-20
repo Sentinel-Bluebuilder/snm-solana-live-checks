@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { EarningsExport, EarningsSummary, ReceiptFeeReport, ReceiptTotals } from '../../../../shared/types';
 import { ReportExport } from '../../components/ReportExport';
+import { TablePagerPlaceholder } from '../../components/TablePager';
 import { numberFormat, t } from '../../i18n';
 import { fmtDVPNExact } from '../../lib/format';
 import { useApp } from '../../store/app';
 import { FeeBreakdown, FeeTrend, feePercent, feeRate, type FeeScope } from './FeeBreakdown';
 import { FeeDetails } from './FeeDetails';
 import type { NodePlace } from './node-groups';
-import { Figure, keepAnswer, keptAnswer, PaymentReportSkeleton, StaleLine } from './parts';
+import { Figure, keepAnswer, keptAnswer, PaymentReportSkeleton, reportGrid, StaleLine } from './parts';
 import { ReceiptHistoryCheck } from './ReceiptHistoryCheck';
 
 const count = numberFormat({});
@@ -141,10 +142,13 @@ export function FeesTab({ summary, nodeId, nodes, report, refresh, checkId, chec
           : <p className="er-none">{t('Payment receipts are unavailable.')}</p>}
       </ReceiptHistoryCheck>
       {report.loading ? (
-        <PaymentReportSkeleton />
-      ) : data && (
+        <div className="card data-panel">
+          <PaymentReportSkeleton />
+          <TablePagerPlaceholder storageKey={nodeId ? 'earnings.p2p.pageSize' : 'earnings.fees.pageSize'} status="loading" />
+        </div>
+      ) : (
         <>
-          <div className="er-grid er-fee-grid">
+          <div className={reportGrid(nodeId, 'er-grid er-fee-grid')}>
             <FeeTrend report={data} scope={scope} summary={summary} />
             <FeeBreakdown report={data} scope={scope} nodes={nodes} onPayment={onPayment} />
           </div>

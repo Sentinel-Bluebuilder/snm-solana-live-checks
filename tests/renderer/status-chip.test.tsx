@@ -21,21 +21,21 @@ const HEALTH = nodeHealth({ status: 'loading', registeredOnChain: true, target: 
  */
 
 describe('StatusChip during removal', () => {
-  it('says when the bond unlocks instead of a bare stage name', () => {
+  it('shows one word and keeps the bond countdown in the tooltip', () => {
     const unbondsAt = new Date(Date.now() + 25 * 60_000).toISOString();
     render(<StatusChip health={HEALTH} removalStage="unbonding" unbondsAt={unbondsAt} />);
-    expect(screen.getByText(/Bond unlocks in \d+m/)).toBeTruthy();
+    expect(screen.getByText('Unbonding').closest('[title]')?.getAttribute('title')).toMatch(/Bond unlocks in \d+m/);
   });
 
   it('says the bond is unlocked and finishing once the time has passed', () => {
     const unbondsAt = new Date(Date.now() - 60_000).toISOString();
     render(<StatusChip health={HEALTH} removalStage="unbonding" unbondsAt={unbondsAt} />);
-    expect(screen.getByText(/Bond unlocked/)).toBeTruthy();
+    expect(screen.getByText('Unlocked').closest('[title]')?.getAttribute('title')).toContain('Bond unlocked, finishing');
   });
 
   it.each([undefined, 'bad timestamp'])('shows a waiting bond when the unlock time is unavailable (%s)', (unbondsAt) => {
     render(<StatusChip health={HEALTH} removalStage="unbonding" unbondsAt={unbondsAt} report />);
-    const badge = screen.getByText('Bond unlocking').closest('.report-status');
+    const badge = screen.getByText('Unbonding').closest('.report-status');
     expect(badge?.getAttribute('data-tone')).toBe('progress');
     expect(badge?.getAttribute('title')).toContain('the end of the waiting period');
   });
@@ -48,7 +48,7 @@ describe('StatusChip during removal', () => {
         pendingHostCleanup={{ reason: 'no SSH credentials for this host' }}
       />,
     );
-    const chip = screen.getByText('Reconnect to finish');
+    const chip = screen.getByText('Reconnect');
     expect(chip).toBeTruthy();
     // The tooltip must make clear nothing is at risk, or this still reads as a hang.
     const title = chip.closest('[title]')?.getAttribute('title') ?? '';
@@ -60,8 +60,8 @@ describe('StatusChip during removal', () => {
 
   it('asks for no reconnect when the server is gone', () => {
     render(<StatusChip health={HEALTH} removalStage="sweep" pendingHostCleanup={{ reason: 'Server down', at: 1, serverDown: true }} />);
-    expect(screen.queryByText('Reconnect to finish')).toBeNull();
-    const title = screen.getByText('Server down').closest('[title]')?.getAttribute('title') ?? '';
+    expect(screen.queryByText('Reconnect')).toBeNull();
+    const title = screen.getByText('Cleanup').closest('[title]')?.getAttribute('title') ?? '';
     expect(title).toMatch(/back in your wallet/);
     expect(title).not.toMatch(/Reconnect/);
   });
@@ -76,20 +76,20 @@ describe('StatusChip during removal', () => {
         pendingHostCleanup={{ reason: 'connection refused' }}
       />,
     );
-    expect(screen.getByText('Reconnect to finish')).toBeTruthy();
+    expect(screen.getByText('Reconnect')).toBeTruthy();
   });
 });
 
 describe('report status badges', () => {
-  it('shows each compact report status once in the Simulation preview', () => {
+  it('shows one word for every report status in the Simulation preview', () => {
     const { container } = render(<>{reportStatusExamples().map((example, index) => (
-      <StatusChip key={index} {...example} report compact />
+      <StatusChip key={index} {...example} report />
     ))}</>);
     expect([...container.querySelectorAll('.report-status > span:last-child')].map(badge => badge.textContent)).toEqual([
-      'Online', 'Stopped', 'Starting', 'Checking', 'Unknown', 'Listed', 'Unlisted', 'Node down', 'Server down',
-      'Docker off', 'Unreachable', 'Relay down', 'Deploy failed', 'Closed', 'Redeeming', 'Stopping', 'Delisting',
-      'Closing', 'Unbonding', 'Unlocks in 25m', 'Bond unlocked', 'Withdrawing bond', 'Returning funds',
-      'Reconnect SSH', 'Removed',
+      'Online', 'Stopped', 'Starting', 'Checking', 'Unknown', 'Listed', 'Unlisted', 'Down', 'Offline',
+      'Waiting', 'Unreachable', 'Disconnected', 'Failed', 'Closed', 'Redeeming', 'Stopping', 'Delisting',
+      'Closing', 'Unbonding', 'Unbonding', 'Unlocked', 'Withdrawing', 'Refunding',
+      'Reconnect', 'Removed',
     ]);
   });
 
@@ -100,8 +100,8 @@ describe('report status badges', () => {
     // Before the chain answers, a stopped node on chain may have been closed elsewhere: it reads as checking.
     [nodeHealth({ ...running, status: 'offline' }, undefined), 'Checking', 'progress'],
     [nodeHealth(running, undefined), 'Checking', 'progress'],
-    [nodeHealth(running, { answers: true, chainStatus: 'delisted' }), 'Not listed', 'warning'],
-    [nodeHealth(running, { answers: false, serverDown: true }), 'Server down', 'danger'],
+    [nodeHealth(running, { answers: true, chainStatus: 'delisted' }), 'Unlisted', 'warning'],
+    [nodeHealth(running, { answers: false, serverDown: true }), 'Offline', 'neutral'],
   ])('renders a shared health label with its report tone', (health, label, tone) => {
     render(<StatusChip health={health} report />);
     const badge = screen.getByText(label).closest('.report-status');
@@ -109,10 +109,10 @@ describe('report status badges', () => {
     expect(badge?.getAttribute('title')).toBe(health.detail);
   });
 
-  it('uses a warning for server cleanup after funds are returned', () => {
+  it('is calm about server cleanup once the funds are returned', () => {
     render(<StatusChip health={HEALTH} removalStage="sweep" pendingHostCleanup={{ reason: 'Server down', serverDown: true }} report />);
-    const badge = screen.getByText('Server down').closest('.report-status');
-    expect(badge?.getAttribute('data-tone')).toBe('warning');
+    const badge = screen.getByText('Cleanup').closest('.report-status');
+    expect(badge?.getAttribute('data-tone')).toBe('neutral');
     expect(badge?.getAttribute('title')).toMatch(/back in your wallet/);
   });
 
@@ -128,7 +128,7 @@ describe('report status badges', () => {
 describe('StatusChip outside a removal', () => {
   it('shows the shared health words, never "Error"', () => {
     render(<StatusChip health={nodeHealth({ status: 'error', registeredOnChain: true, target: 'remote', host: '10.0.0.9' }, { answers: false, serverDown: true })} />);
-    expect(screen.getByText('Server down')).toBeTruthy();
+    expect(screen.getByText('Offline')).toBeTruthy();
     expect(screen.queryByText('Error')).toBeNull();
   });
 });

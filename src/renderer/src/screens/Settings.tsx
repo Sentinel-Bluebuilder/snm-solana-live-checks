@@ -63,6 +63,10 @@ export function Settings() {
     walletEpoch,
     navigate,
     nodes,
+    nodesRead,
+    nodesReadFailed,
+    refreshNodes,
+    wallet,
   } = useApp();
   const [theme, setTheme] = useTheme();
   const requestedSection = route.name === 'settings' ? route.section : undefined;
@@ -130,16 +134,16 @@ export function Settings() {
 
   if (!draft) {
     return (
-      <div className="sy-page">
+      <div className="sy-page data-page">
         <PageHeader title={t('Settings')} />
         {settingsFailed ? (
-          <div className="card empty-state" role="alert">
+          <div className="card data-panel"><div className="empty-state data-state" role="alert">
             <div className="empty-state-title">{t('Settings could not be read.')}</div>
             <div className="empty-state-body">{t(settingsFailed)}</div>
             <button type="button" className="btn btn-secondary" onClick={() => void refreshSettings()}>{t('Try again')}</button>
-          </div>
+          </div></div>
         ) : (
-          <div className="card skeleton loading-region" style={{ height: 280 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
+          <div className="card loading-region data-panel data-state" role="status" aria-busy="true">{t('Loading…')}</div>
         )}
       </div>
     );
@@ -218,9 +222,17 @@ export function Settings() {
     }
   }
   const format = (value: number) => value.toLocaleString(intlLocale());
+  const inventoryMessage = nodesReadFailed ? t('The node list could not be read')
+    : nodes.length ? undefined : !wallet?.address ? t('No wallet yet') : !nodesRead ? t('Loading…') : undefined;
+  const inventoryNotice = inventoryMessage && (
+    <div className="settings-footnote settings-inventory-status" role={nodesReadFailed ? 'alert' : 'status'}>
+      <span>{inventoryMessage}</span>
+      {nodesReadFailed && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshNodes()}>{t('Retry')}</button>}
+    </div>
+  );
 
   return (
-    <div className="sy-page settings-page">
+    <div className="sy-page settings-page data-page">
       <PageHeader
         title={t('Settings')}
         subtitle={t('How this app reaches Solana, gets the node software and behaves on this computer.')}
@@ -413,15 +425,16 @@ export function Settings() {
             />
           </div>
         </section>
-        <section className="card sy-card">
+        <section className="card sy-card data-panel">
           <div className="card-header sy-head">
             <div className="sy-head-main"><MIcon name="layers" size={16} /><h2 className="card-title">{t('Deployed images')}</h2></div>
             <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'manage-docker' })}>{t('Manage Docker')} <MIcon name="arrow_forward" size={14} /></button>
           </div>
-          {images.size > 0 ? <div className="settings-inventory"><table>
+          {inventoryNotice}
+          {images.size > 0 ? <div className="settings-inventory data-viewport"><table>
             <thead><tr><th>{t('Recorded image tag')}</th><th>{t('Nodes')}</th></tr></thead>
             <tbody>{Array.from(images).sort(([a], [b]) => a.localeCompare(b)).map(([image, count]) => <tr key={image}><td><bdi className="row-text" title={image}>{image}</bdi></td><td>{format(count)}</td></tr>)}</tbody>
-          </table></div> : <p className="settings-footnote">{t('Image tags appear here when you deploy a node.')}</p>}
+          </table></div> : !inventoryMessage && <p className="settings-footnote" role="status">{t('Image tags appear here when you deploy a node.')}</p>}
         </section>
       </div>
       <div id="settings-app" className="settings-panel" hidden={section !== 'app'}>
@@ -487,9 +500,10 @@ export function Settings() {
           <div className="card-header sy-head"><div className="sy-head-main">
             <MIcon name="dns" size={16} /><h2 className="card-title">{t('Node servers')}</h2>
           </div></div>
+          {inventoryNotice}
           {servers.size > 0 && <ServerInventory servers={servers} onOpen={id => navigate({ name: 'node-details', id })} />}
           {unknownHosts > 0 && <p className="settings-footnote">{t('Remote nodes without a recorded host')}: {format(unknownHosts)}</p>}
-          {!servers.size && !unknownHosts && <p className="settings-footnote">{t('Remote deployments appear here with their host and SSH port.')}</p>}
+          {!servers.size && !unknownHosts && !inventoryMessage && <p className="settings-footnote" role="status">{t('Remote deployments appear here with their host and SSH port.')}</p>}
         </section>
         <ChainHostCard key={`host-${walletEpoch}`} />
         <SavedLoginsCard key={`logins-${walletEpoch}`} />
@@ -520,7 +534,7 @@ function ServerInventory({ servers, onOpen }: {
               return <tr key={node.id}>
                 {index === 0 && <>
                   <th scope="rowgroup" rowSpan={members.length} className="server-host">
-                    <bdi>{host}</bdi><small>{t(members.length === 1 ? '{count} node' : '{count} nodes', { count: members.length })}</small>
+                    <bdi className="row-text" dir="ltr" title={host}>{host}</bdi><small>{t(members.length === 1 ? '{count} node' : '{count} nodes', { count: members.length })}</small>
                   </th>
                   <td rowSpan={members.length} className="server-ssh-port">{port}</td>
                 </>}
@@ -552,7 +566,7 @@ function InspectStatus({ saved }: { saved: boolean }) {
   const [state, setState] = useState<{ on: boolean; port?: number } | null>(null);
   useEffect(() => {
     // The simulation shows sample data: the port belongs to the app itself, so there is nothing to ask there.
-    if (window.api.simulation.active) return;
+    if (window.api.simulation?.active) return;
     let live = true;
     const read = () => window.api.inspect.state()
       .then(s => { if (live) setState(s); })

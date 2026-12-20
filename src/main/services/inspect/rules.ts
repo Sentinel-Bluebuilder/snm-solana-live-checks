@@ -38,12 +38,28 @@ function alignedEdge(cells: CellReport[]): 'start' | 'centre' | 'end' | null {
   return best[1] > 0 ? best[0] : null;
 }
 
+/** More empty scroll than this is a defect; up to here it is the padding of a last table cell. */
+const SCROLL_BLANK_PX = 14;
+/** Less than one line of text left to scroll: the area should simply fit. */
+const SCROLL_STRAY_PX = 16;
+/** The page itself: less than one table row or text block past the window, so it should fit as well. */
+const PAGE_STRAY_PX = 40;
+/** A list inside a page that scrolls may have its own scroll only when it is long. */
+const NESTED_SHORT_PX = 64;
+
 export function checkPage(report: PageReport, ctx: RuleContext): Problem[] {
   const out: Problem[] = [];
   const add = (rule: string, severity: Problem['severity'], selector: string, message: string, measured: string, expected: string) =>
     out.push({ rule, severity, where: ctx.where, size: ctx.size, theme: ctx.theme, data: ctx.data, selector, message, measured, expected });
 
   if (report.scrolls) add('PAGE-SCROLL', 'error', 'main', 'The page scrolls', report.scrollers.map(s => `${s.selector}+${s.overflow}px`).join(' ') || 'document', 'no page scroll');
+  // Extra scroll (owner, 2026-12-19): the screen fits the window, and a list or panel scrolls only for real content.
+  for (const s of report.scrollers) {
+    if (s.blank > SCROLL_BLANK_PX) add('SCROLL-BLANK', 'error', s.selector, 'Scrolling down shows only empty space', `${s.blank}px empty of ${s.overflow}px`, `<=${SCROLL_BLANK_PX}px`);
+    else if (s.overflow <= (/^main\b/.test(s.selector) ? PAGE_STRAY_PX : SCROLL_STRAY_PX)) add('SCROLL-STRAY', 'error', s.selector, 'Scrolls although its content almost fits', `${s.overflow}px in ${s.height}px`, 'no scroll');
+    if (s.inside && s.overflow <= NESTED_SHORT_PX) add('SCROLL-NESTED', 'error', s.selector, 'A short scroll inside a page that scrolls', `${s.overflow}px inside ${s.inside}`, 'one scroll');
+  }
+  for (const s of report.sideways) if (s.page) add('SCROLL-SIDEWAYS', 'error', s.selector, 'The page scrolls sideways', `${s.overflow}px`, 'none');
   for (const o of report.outside) add('PAGE-REACH', 'error', o.selector, `"${o.text}" is outside the window`, `box ${o.box.x},${o.box.y} ${o.box.width}x${o.box.height}`, `inside ${report.window.width}x${report.window.height}`);
   for (const u of report.unreachable) add('PAGE-REACH', 'error', u.selector, `"${u.text}" is covered by another element`, 'covered', 'clickable');
   for (const row of report.cardRows) {

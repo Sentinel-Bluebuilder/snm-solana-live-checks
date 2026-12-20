@@ -1,3 +1,4 @@
+import { DataViewport } from '../components/DataViewport';
 import { pricesError, priceToUnit, PRICING_QUOTE, type PricingUnit } from '../lib/price';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -16,20 +17,22 @@ import { NodeUsage } from '../components/NodeUsage';
 import { NodeEarnings } from '../components/NodeEarnings';
 import { ModalLayer } from '../components/ModalLayer';
 import { QRCode } from '../components/QRCode';
+import { InfoTip } from '../components/InfoTip';
 import { MIcon } from '../components/MIcon';
 import { WithdrawIcon } from '../components/WithdrawIcon';
 import { nodeSectionIcons } from '../components/node-section-icons';
 import { CountryFlag } from '../components/CountryFlag';
+import { ReededFlag } from '../components/ReededFlag';
 import { NODE_SECTIONS, useApp, type NodeReportState, type NodeSection, type NodeSetting } from '../store/app';
 import { cameFromNodeReport } from '../lib/report-navigation';
-import { SolanaNodePanel } from '../components/SolanaNodePanel';
+import { providerLeaseRestartNotice, SolanaNodePanel } from '../components/SolanaNodePanel';
 import { HnsResolverControl } from '../components/HnsResolverControl';
 import { HEALTH_CHIP } from './Nodes';
 import { listingState, nodeHealth } from '../../../shared/node-health';
 import { useNodeWay } from '../components/ConnectLine';
-import { NodeNetworkPanel } from '../components/NodeNetworkPanel';
+import { NodeNetworkPanel, UnavailableNodeNetwork } from '../components/NodeNetworkPanel';
 import { rangeText } from '../../../shared/network';
-import { atLeast, fmtBytes, fmtSol, shortAddr, figure, price, fmtFigure } from '../lib/format';
+import { atLeast, fmtBytes, fmtDayTime, fmtSol, shortAddr, figure, price, fmtFigure } from '../lib/format';
 import type {
   DeployedNode,
   EventKind,
@@ -41,8 +44,9 @@ import { dateFormat, intlLocale, msg, numberFormat, rich, t, timeUnit } from '..
 import { countryName } from '../lib/country-name';
 import { hasWithdrawableAmount, revenueUnread, unreadRevenueText } from '../lib/claim';
 import { connectedTo, usersText } from '../lib/users';
-import { HEALTH_SCENARIOS, REMOVAL_SCENARIOS, RECOVERY_SCENARIOS, isSimulationState } from '../../../shared/simulation-states';
 import { copySecret } from '../lib/copy-secret';
+import { ReportCard, Segmented } from './earnings-tabs/parts';
+import type { UsageQuery, UsageSplit } from '../../../shared/usage';
 
 interface Props {
   id: string;
@@ -52,17 +56,13 @@ interface Props {
 }
 
 const settingLabels = { General: msg('General'), Protocols: msg('Protocols') };
-const headerLayouts = {
-  underline: msg('Underline'), compact: msg('Compact'), split: msg('Split header'),
-  centered: msg('Centered'), grid: msg('Tab grid'), icons: msg('Icon tabs'),
-  segmented: msg('Segmented'), full: msg('Full-width tabs'), rail: msg('Accent rail'), classic: msg('Classic'),
-};
-type HeaderLayout = keyof typeof headerLayouts;
+const headerLayouts = ['underline', 'compact', 'split', 'centered', 'grid', 'icons', 'segmented', 'full', 'rail', 'classic'] as const;
+type HeaderLayout = typeof headerLayouts[number];
 const layoutKey = 'nodeDetails.headerLayout';
 function readHeaderLayout(): HeaderLayout {
   try {
     const value = localStorage.getItem(layoutKey);
-    if (value && Object.hasOwn(headerLayouts, value)) return value as HeaderLayout;
+    return headerLayouts.find(layout => layout === value) ?? 'centered';
   } catch (error) {
     console.warn('Could not read node header layout', error);
   }
@@ -72,6 +72,16 @@ const tokenAmount = figure;
 const usdRate = price;
 const leaseDate = dateFormat({ month: 'short', day: 'numeric', year: 'numeric' });
 const logCount = numberFormat({ maximumFractionDigits: 0 });
+
+/** Counts up by itself, so the rest of the page (its charts above all) is not drawn again every second. */
+function Uptime({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const every = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(every);
+  }, []);
+  return <>{formatDuration(Math.max(0, now - since))}</>;
+}
 
 function EmptyRecordRow({ loginRequired, children }: { loginRequired?: boolean; children: ReactNode }) {
   return (
@@ -86,49 +96,99 @@ function EmptyRecordRow({ loginRequired, children }: { loginRequired?: boolean; 
   );
 }
 
+const lastErrorText = (error: NonNullable<DeployedNode['lastError']>) =>
+  ({ what: t(error.what), value: fmtDayTime(error.at), lastError: t(error.message) });
+
+interface HeadNotice { tone: 'bad' | 'warn' | 'calm'; short: string; detail: string }
+
+/** One symbol beside the status, in the colour of its most serious message; the messages open on hover or focus. */
+function StatusNotices({ notices }: { notices: HeadNotice[] }) {
+  if (!notices.length) return null;
+  const tone = (['bad', 'warn', 'calm'] as const).find((one) => notices.some((n) => n.tone === one))!;
+  const errors = notices.filter((n) => n.tone === 'bad');
+  return (
+    <span className="workspace-status-notices" data-tone={tone}>
+      <InfoTip align="left" text={notices.map((n) => <span key={n.detail} className="workspace-status-notice">{n.detail}</span>)}
+        trigger={(bubbleId) => (
+          <button type="button" aria-label={notices.map((n) => n.short).join(' ')} aria-describedby={bubbleId}>
+            <MIcon name={tone === 'bad' ? 'error' : tone === 'warn' ? 'warning' : 'info'} size={18} />
+          </button>
+        )} />
+      {errors.length > 0 && <span className="sr-only" role="alert">{errors.map((n) => n.short).join(' ')}</span>}
+    </span>
+  );
+}
+
 export function NodeDetails(props: Props) {
   // Keyed, so a node's page never opens with the last node's dialogs and records.
   return <NodeDetailView key={props.id} {...props} />;
 }
 
+function WorkspaceTabs({ section, layout, onSelect }: {
+  section: NodeSection; layout: HeaderLayout; onSelect: (section: NodeSection) => void;
+}) {
+  return <nav className="workspace-nav" aria-label={t('Node pages')}>
+    {NODE_SECTIONS.map(name => (
+      <button key={name} aria-current={section === name ? 'page' : undefined} onClick={() => onSelect(name)}>
+        {layout === 'icons' && <MIcon name={nodeSectionIcons[name]} size={16} />}
+        {t(name)}
+      </button>
+    ))}
+  </nav>;
+}
+
+function WorkspaceSettingsTabs({ setting, onSelect }: { setting: NodeSetting; onSelect: (setting: NodeSetting) => void }) {
+  return <nav className="workspace-settings-nav" aria-label={t('Node settings')}>
+    {(['General', 'Protocols'] as const).map(name => (
+      <button type="button" key={name} aria-current={setting === name ? 'page' : undefined}
+        onClick={() => onSelect(name)}>{t(settingLabels[name])}</button>
+    ))}
+  </nav>;
+}
+
+function UnavailableNodeSection({ id, section, setting }: { id: string; section: NodeSection; setting: NodeSetting }) {
+  if (section === 'Activity') return <Activity scopeId={id} unavailable />;
+  if (section === 'Wallet') return <Wallet scope={{ id, unavailable: true }} />;
+
+  const emptyCard = (title: string) => <ReportCard key={title} title={title}>
+    <div className="er-chart-empty">{t('Not available')}</div>
+  </ReportCard>;
+  if (section === 'Network') return <UnavailableNodeNetwork />;
+  if (section === 'Settings') {
+    return setting === 'Protocols' ? emptyCard(t('Protocols')) : <>
+      {emptyCard(t('On chain (Solana devnet)'))}
+      {emptyCard(t('Pricing'))}
+      {emptyCard(t('Runtime'))}
+      {emptyCard(t('Container logs'))}
+    </>;
+  }
+  if (section === 'Overview') {
+    return <>
+      <div className="node-readings">
+        {[t('Ready to withdraw'), t('Listing'), t('Active sessions'), t('Uptime')].map(label => (
+          <div key={label} className="node-reading"><div className="stat-label">{label}</div><div className="stat-value">—</div></div>
+        ))}
+      </div>
+      <div className="report-pair">{emptyCard(t('Earnings over time'))}{emptyCard(t('Traffic recorded over time'))}</div>
+    </>;
+  }
+
+  const earnings = section === 'Earnings';
+  return <div className="report-pair">
+    {emptyCard(earnings ? t('Earnings over time') : t('Traffic recorded over time'))}
+    {emptyCard(earnings ? t('Earnings by payment type') : t('Usage by payment type'))}
+  </div>;
+}
+
 function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, kinds }: Props) {
   const setting = requestedSetting === 'Protocols' ? 'Protocols' : 'General';
   const [pricingUnit, setPricingUnit] = useState<PricingUnit>('tDVPN');
-  const viewOptionsId = useId();
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => { setToolbar(document.getElementById('node-workspace-toolbar')); }, []);
-  const [sampleGroup, setSampleGroup] = useState(0);
-  const [headerLayout, setHeaderLayout] = useState(readHeaderLayout);
-  function chooseLayout(layout: HeaderLayout) {
-    setHeaderLayout(layout);
-    try {
-      localStorage.setItem(layoutKey, layout);
-    } catch (error) {
-      console.warn('Could not save node header layout', error);
-    }
-  }
-  const { route, history: routeHistory, nodes, wallet, walletEpoch, refreshStatus, liveStatuses, refreshNodes, confirm } = useApp();
+  const [headerLayout] = useState(readHeaderLayout);
+  const { route, history: routeHistory, nodes, wallet, walletEpoch, refreshStatus, liveStatuses, refreshNodes, nodesRead, nodesReadFailed, confirm } = useApp();
   const backToReport = cameFromNodeReport(routeHistory.at(-1), id);
   const backLabel = backToReport ? t('Back') : t('Back to nodes');
-  const [changingState, setChangingState] = useState(false);
-  async function selectSampleState(value: string) {
-    if (window.api.simulation?.active !== true || !isSimulationState(value) || changingState) return;
-    setChangingState(true);
-    try {
-      const snapshot = await window.api.simulation.setNodeState(id, value);
-      useApp.setState(s => {
-        if (s.walletEpoch !== walletEpoch) return s;
-        const liveStatuses = { ...s.liveStatuses };
-        if (snapshot.status) liveStatuses[id] = snapshot.status;
-        else delete liveStatuses[id];
-        return { nodes: s.nodes.map(n => n.id === id ? snapshot.node : n), liveStatuses };
-      });
-    } catch (error) {
-      pushToast({ title: t('Simulation'), body: (error as Error).message, tone: 'error' });
-    } finally {
-      setChangingState(false);
-    }
-  }
   const currentWallet = () => useApp.getState().walletEpoch === walletEpoch;
   const pushToast: ReturnType<typeof useApp.getState>['pushToast'] = (toast) =>
     currentWallet() ? useApp.getState().pushToast(toast) : '';
@@ -155,6 +215,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
   const connected = sessionsAvailable ? connectedTo(status) : undefined;
   const leasePager = usePager(leases.length, 'nodeDetails.leases.pageSize');
   const pager = records === 'sessions' ? sessionPager : leasePager;
+  const recordsUnavailable = !sessionsAvailable || (records === 'leases' && status?.uncollectedDVPN === undefined);
   const [closingSession, setClosingSession] = useState<string | null>(null);
   const [range, setRange] = useState<'1h' | '24h' | '7d'>('24h');
   const [historyView, setHistoryView] = useState<'users' | 'usage' | 'peers'>('usage');
@@ -205,13 +266,16 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, hasNode, node?.removalStage]);
 
+  // The samples are read only while their chart is on screen.
+  const peersShown = (section === 'Overview' && historyView === 'peers')
+    || (section === 'Usage' && showSessionHistory && (!reports?.usage?.tab || ['Overview', 'Sessions'].includes(reports.usage.tab)));
   useEffect(() => {
     setHistory(null);
     setHistoryFailed(false);
   }, [id, range]);
 
   useEffect(() => {
-    if (!hasNode) return;
+    if (!hasNode || !peersShown) return;
     let mounted = true;
     let request = 0;
     const load = () => {
@@ -235,7 +299,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
       mounted = false;
       unsubscribe();
     };
-  }, [id, range, historyRetry, hasNode]);
+  }, [id, range, historyRetry, hasNode, peersShown]);
 
   const chartWindowMs = useMemo(
     () =>
@@ -270,6 +334,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
     }).reverse();
   }, [status?.logTail]);
   const logPager = usePager(parsedLogs.length, 'nodeDetails.logs.pageSize');
+  const logStatus = !status ? 'loading' : status.serverDown || status.sshDisconnected || status.dockerUnavailable ? 'unavailable' : undefined;
   const logPageScrollable = logPager.rowEnd - logPager.rowStart > PAGE_SIZES[0];
   const logScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
@@ -287,31 +352,14 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
   // uptime drifts from local wall-clock by network/poll jitter. We only
   // resync when divergence exceeds 5s (e.g. container restart, clock
   // skew, or coming back from sleep).
-  const uptimeAnchorRef = useRef<number | null>(null);
+  const [uptimeSince, setUptimeSince] = useState<number | null>(null);
   const hasUptime = !!(status?.uptimeMs && status.uptimeMs > 0);
   useEffect(() => {
     const ms = status?.uptimeMs ?? 0;
-    if (ms <= 0) {
-      uptimeAnchorRef.current = null;
-      return;
-    }
-    const incomingAnchor = Date.now() - ms;
-    const current = uptimeAnchorRef.current;
-    if (current == null) {
-      uptimeAnchorRef.current = incomingAnchor;
-      return;
-    }
+    const incoming = Date.now() - ms;
     // Resync only on meaningful drift to avoid the visible stutter.
-    if (Math.abs(current - incomingAnchor) > 5_000) {
-      uptimeAnchorRef.current = incomingAnchor;
-    }
+    setUptimeSince(since => (ms <= 0 ? null : since !== null && Math.abs(since - incoming) <= 5_000 ? since : incoming));
   }, [status?.uptimeMs]);
-  const [, setNowTick] = useState(0);
-  useEffect(() => {
-    if (!hasUptime) return;
-    const iv = setInterval(() => setNowTick((n) => n + 1), 1000);
-    return () => clearInterval(iv);
-  }, [hasUptime]);
 
   // One action at a time, from the click itself: the Docker check below takes a moment, and a
   // second click in that moment would otherwise run the action twice.
@@ -320,15 +368,50 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
   // already closed is dropped, so the phrase never appears without a new Reveal.
   const revealRound = useRef(0);
 
-  if (!node || !hasNode) {
+  if (!wallet?.address) {
     return (
-      <div className="empty-state card">
-        <MIcon name="dns" size={40} style={{ color: 'var(--text-muted)' }} />
-        <div className="empty-state-title">{wallet?.address ? t('Node not found') : t('No wallet yet')}</div>
-        {wallet?.address && <div className="empty-state-body">{t('It may have been removed.')}</div>}
-        <button className="btn btn-secondary mt-2" onClick={backFromNode}>
-          {backLabel}
-        </button>
+      <div className="node-detail-page flex flex-col gap-3">
+        {toolbar && createPortal(
+          <div className="workspace-toolbar no-drag">
+            <button type="button" className="btn btn-ghost btn-sm" title={backLabel} aria-label={backLabel} onClick={backFromNode}>
+              <MIcon name="arrow_back" size={16} /><span>{backLabel}</span>
+            </button>
+          </div>, toolbar)}
+        <header className="workspace-head" data-layout={headerLayout}>
+          <div className="workspace-identity">
+            <div className="workspace-title"><h1>{t('Node')}</h1></div>
+            <p className="workspace-meta">{t('No wallet yet')}</p>
+          </div>
+          <div className="workspace-header-tools">
+            <div className="workspace-actions">
+              <button type="button" className="btn btn-primary" onClick={() => navigate({ name: 'wallet-setup' })}>
+                {t('Create or restore a wallet')}
+              </button>
+            </div>
+          </div>
+          <div className="workspace-header-nav">
+            <WorkspaceTabs section={section} layout={headerLayout} onSelect={name => navigate({ name: 'node-details', id, section: name })} />
+          </div>
+        </header>
+        {section === 'Settings' && <WorkspaceSettingsTabs setting={setting}
+          onSelect={name => navigate({ name: 'node-details', id, section, setting: name })} />}
+        <UnavailableNodeSection id={id} section={section} setting={setting} />
+      </div>
+    );
+  }
+
+  if (!node) {
+    return (
+      <div className="data-page">
+        <div className="empty-state card data-panel data-state" role={nodesReadFailed ? 'alert' : 'status'}>
+          <MIcon name="dns" size={40} style={{ color: 'var(--text-muted)' }} />
+          <div className="empty-state-title">{nodesReadFailed ? t('The node list could not be read') : nodesRead ? t('Node not found') : t('Checking the node…')}</div>
+          {nodesRead && !nodesReadFailed && <div className="empty-state-body">{t('It may have been removed.')}</div>}
+          <div className="flex flex-wrap justify-center gap-2">
+            <button type="button" className="btn btn-secondary" onClick={backFromNode}>{backLabel}</button>
+            {nodesReadFailed && <button type="button" className="btn btn-secondary" onClick={() => void refreshNodes()}>{t('Retry')}</button>}
+          </div>
+        </div>
       </div>
     );
   }
@@ -367,7 +450,6 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
     return false;
   };
 
-
   const onStart = async () => {
     if (acting.current) return;
     acting.current = true;
@@ -396,7 +478,8 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
     // Asked like Stop: a restart disconnects everyone using the node (screen audit 2026-12-16, it ran on one click).
     const ok = await confirm({
       title: t('Restart {moniker}?', { moniker: node.moniker }),
-      body: t('Users connected to this node are disconnected while it restarts.'),
+      body: [t('Users connected to this node are disconnected while it restarts.'), providerLeaseRestartNotice(status?.openLeases)]
+        .filter(Boolean).join('\n\n'),
       tone: 'warning',
       confirmLabel: t('Restart node'),
     });
@@ -459,15 +542,14 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
       pushToast({
         title: t('No wallet yet'),
         body: t('Set up a wallet first to receive the tDVPN.'),
-        tone: 'error',
+        tone: 'info',
       });
       return;
     }
     if (!hasWithdrawableAmount(withdrawableDVPN)) {
       pushToast({
         title: t('Nothing to withdraw'),
-        body: t('Nothing to withdraw yet.'),
-        tone: 'warn',
+        tone: 'info',
       });
       return;
     }
@@ -538,9 +620,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
         value: fmtFigure(status?.revenueDVPN ?? 0),
       });
   // hasUptime too: when the start time is lost the anchor is cleared only after this draw.
-  const uptime = !hasUptime || uptimeAnchorRef.current == null
-    ? '—'
-    : formatDuration(Date.now() - uptimeAnchorRef.current);
+  const uptime = !hasUptime || uptimeSince === null ? '—' : <Uptime since={uptimeSince} />;
   // Same words and colours as My Nodes and Overview (shared/node-health.ts).
   const health = nodeHealth(node, status);
   const healthLook = HEALTH_CHIP[health.tone];
@@ -559,27 +639,32 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
   const openReports = () =>
     navigate({ name: 'node-details', id, section: 'Activity', kinds: ['specs-reported', 'specs-publish-failed'], reports });
   const centered = headerLayout === 'centered';
-  const healthStatus = <span className="workspace-health" style={{ color: healthLook.dot }} title={t(health.detail)}>
-    {t(health.label)}
-  </span>;
-  const sampleGroups = [
-    [t('Node status'), HEALTH_SCENARIOS], [t('Removing node'), REMOVAL_SCENARIOS], [t('Recovery'), RECOVERY_SCENARIOS],
-  ] as const;
-  const statePicker = window.api.simulation?.active === true && (
-    <div className="workspace-sample-panel" role="group" aria-label={t('Sample data')}>
-      <div className="workspace-sample-strip">
-        {sampleGroups.map(([label], index) => <button key={label} type="button"
-          aria-pressed={sampleGroup === index} onClick={() => setSampleGroup(index)}>{label}</button>)}
-      </div>
-      <div className="workspace-sample-strip workspace-sample-states">
-        {Object.entries({ default: t('Sample data'), ...sampleGroups[sampleGroup][1] }).map(([value, text]) =>
-          <button key={value} type="button" disabled={changingState} aria-pressed={(node.simulationState ?? 'default') === value}
-            onClick={() => void selectSampleState(value)}>
-            {value.startsWith('cleanup') && t('Server cleanup') + ': '}{t(text)}
-          </button>)}
-      </div>
-    </div>
-  );
+  const sample = window.api.simulation?.active === true;
+  const fixedIdentity = sample && centered;
+  const statusLabel = t(health.label);
+  const statusDetail = t(health.detail);
+  const interruptedChange = node.changePending && !node.removalStage && !busy && status?.answers !== undefined && !status.configChange;
+  const lastError = node.lastError ? lastErrorText(node.lastError) : null;
+  const savedProtocols = node.serviceTypes?.length ? node.serviceTypes : [node.serviceType];
+  const onChain = status?.chainProtocols;
+  const protocolsDiffer = !node.removalStage && onChain && (onChain.length !== savedProtocols.length || savedProtocols.some((one) => !onChain.includes(one)));
+  const protocolNote = protocolsDiffer ? t('On chain: {protocols}. The node applies its protocols at its next start.', { protocols: onChain.join(', ') || '—' }) : undefined;
+  const notices: HeadNotice[] = [
+    ...(lastError ? [{ tone: 'bad' as const, short: t('{what} failed: {lastError}', lastError),
+      detail: node.lastError?.what === 'Status check'
+        ? t('{what} failed at {value}: {lastError} The app keeps retrying.', lastError)
+        : t('{what} failed at {value}: {lastError}', lastError) }] : []),
+    ...(interruptedChange ? [{ tone: 'warn' as const, short: t('Restart the node to apply the last change.'),
+      detail: t('The last change to this node was interrupted. It is saved on the server, but the node may not use it yet. Restart the node to apply it.') }] : []),
+    ...(protocolNote ? [{ tone: 'warn' as const, short: protocolNote, detail: protocolNote }] : []),
+    ...(health.state === 'server-down' ? [{ tone: 'calm' as const, short: t('Server unreachable. The node resumes automatically.'),
+      detail: `${statusDetail} ${t('If you’re retiring the server, remove the node. Its 1 tDVPN bond returns about an hour after the node closes.')}` }] : []),
+  ];
+  const healthStatus = <span className="workspace-status"><span className={fixedIdentity ? 'workspace-health row-text' : 'workspace-health'}
+    style={{ color: healthLook.dot }} title={fixedIdentity ? `${statusLabel}\n${statusDetail}` : statusDetail}
+    tabIndex={fixedIdentity ? 0 : undefined}>
+    {statusLabel}
+  </span><StatusNotices notices={notices} /></span>;
   const headerLinks = (
     <div className="workspace-header-links" aria-hidden={general || undefined}>
       <button type="button" className="btn btn-ghost" onClick={openReports}>
@@ -633,19 +718,11 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
       )}
     </div>
   );
-  const pricing = <NodePricing node={node} status={status} compact={section === 'Overview'} unit={pricingUnit} onUnitChange={setPricingUnit}
+  const pricing = <NodePricing node={node} status={status} unit={pricingUnit} onUnitChange={setPricingUnit}
     onEditPricing={() => setEditingPricing(true)} />;
-  const earnings = (
-    <>
-      <div className="node-history-range" role="group" aria-label={t('Earnings range')}>
-        {periods.map((period) => (
-          <button key={period} aria-pressed={reportRange === period} onClick={() => updateReports({ range: period })}>
-            {period === 'all' ? t('All time') : period}
-          </button>
-        ))}
-      </div>
-      <NodeEarnings key={reportRange} nodeId={id} range={reportRange} />
-    </>
+  const reportRanges = (label: string) => (
+    <Segmented label={label} value={reportRange} onChange={range => updateReports({ range })}
+      options={periods.map(period => [period, period === 'all' ? t('All time') : period] as const)} />
   );
   const peerRangeButtons = (['1h', '24h', '7d'] as const).map(w => (
     <button key={w} aria-pressed={w === range} onClick={() => setRange(w)}>{w}</button>
@@ -653,7 +730,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
   const peerRanges = <div className="node-history-range" role="group" aria-label={t('History range')}>{peerRangeButtons}</div>;
   const historyError = (
     <>
-      <span>{t('Samples unavailable. Check connection.')}</span>
+      <span>{t('Could not load session history. Check the connection.')}</span>
       <button className="er-link" onClick={() => setHistoryRetry(n => n + 1)}>{t('Retry')}</button>
     </>
   );
@@ -664,71 +741,33 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
         samples={chartSamples}
         windowMs={chartWindowMs}
         minStartMs={chartMinStartMs}
-        height={160}
+        height={220}
         minScale={10}
         emptyLabel={historyFailed && !chartSamples.length ? historyError : history === null ? t('Loading…') : undefined}
       />
     </>
   );
-  const usage = (
-    <section className="card node-monitor-chart">
-      <div className="card-header">
-        <div className="node-record-switch" role="group" aria-label={t('Node history chart')}>
-          <button aria-pressed={historyView === 'users'} onClick={() => setHistoryView('users')}>
-            {t('Users')}
-          </button>
-          <button aria-pressed={historyView === 'peers'} onClick={() => setHistoryView('peers')}>
-            {t('Open sessions over time')}
-          </button>
-          <button aria-pressed={historyView === 'usage'} onClick={() => setHistoryView('usage')}>
-            {t('Data served')}
-          </button>
-        </div>
-        <div className="node-history-range" role="group" aria-label={t('History range')}>
-          {historyView !== 'peers'
-            ? periods.map((w) => (
-                <button key={w} aria-pressed={w === reportRange} onClick={() => updateReports({ range: w })}>
-                  {w === 'all' ? t('All time') : w}
-                </button>
-              ))
-            : peerRangeButtons}
-        </div>
+  const reportLink = (label: string, to: NodeSection) => <button type="button" className="er-link" onClick={() => openSection(to)}>{label} ›</button>;
+  const usageControls = <>
+    <Segmented label={t('Node history chart')} value={historyView} onChange={setHistoryView} options={[
+      ['users', t('Users')], ['peers', t('Open sessions over time')], ['usage', t('Data served')],
+    ]} />
+    {historyView === 'peers'
+      ? <Segmented label={t('History range')} value={range} onChange={setRange} options={[['1h', '1h'], ['24h', '24h'], ['7d', '7d']]} />
+      : reportRanges(t('History range'))}
+    {reportLink(t('View usage'), 'Usage')}
+  </>;
+  // Card and tab share one view, so a split chosen on one is the split of the other.
+  const usageView: UsageQuery = { measure: 'data', split: 'payment', filter: { nodeId: [id] }, ...reports?.usage?.view, range: reportRange };
+  const splitUsage = (split: UsageSplit) => updateReports({ usage: { ...reports?.usage,
+    // Connected time has no direction.
+    view: { ...usageView, split, measure: split === 'direction' ? 'data' : usageView.measure } } });
+  const offer = (
+    <div className="workspace-offer">
+      <div className={node.removalStage ? 'workspace-offer-state' : 'card workspace-offer-state'} role="region" aria-label={t('Node status')}>
+        <SolanaNodePanel key={node.simulationState} node={node} status={status} view="overview" />
       </div>
-      <div className="card-body">
-        {historyView === 'users' || historyView === 'usage' ? (
-          <NodeUsage key={reportRange} nodeId={id} range={reportRange} show={historyView === 'users' ? 'users' : 'data'} />
-        ) : (
-          peerChart
-        )}
-      </div>
-    </section>
-  );
-
-  const interruptedChange = node.changePending && !node.removalStage && !busy && status?.answers !== undefined && !status.configChange;
-  const openLeases = status?.openLeases ?? 0;
-  const showLeaseNotice = openLeases > 0 && !node.removalStage;
-  const notices = (node.lastError || interruptedChange || showLeaseNotice) && (
-    <div className="workspace-notices">
-      {node.lastError && (
-        <div className="workspace-notice" role="alert">
-          <MIcon name="error" size={14} />
-          <span>{t('{what} failed at {value}: {lastError} The app keeps retrying.', {
-            what: t(node.lastError.what), value: new Date(node.lastError.at).toLocaleTimeString(intlLocale()), lastError: t(node.lastError.message),
-          })}</span>
-        </div>
-      )}
-      {interruptedChange && (
-        <div className="workspace-notice" role="status">
-          <MIcon name="warning" size={14} />
-          <span>{t('The last change to this node was interrupted. It is saved on the server, but the node may not use it yet. Restart the node to apply it.')}</span>
-        </div>
-      )}
-      {showLeaseNotice && (
-        <div className="workspace-notice" role="note">
-          <MIcon name="warning" size={14} />
-          <span>{t('{count} provider leases pay this node. A price, protocol or address change, and a restart, restart the node: a provider on a version before 0.3.10 then ends its lease.', { count: openLeases })}</span>
-        </div>
-      )}
+      {pricing}
     </div>
   );
 
@@ -739,28 +778,12 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
           <button type="button" className="btn btn-ghost btn-sm" title={backLabel} aria-label={backLabel} onClick={backFromNode}>
             <MIcon name="arrow_back" size={16} /><span>{backLabel}</span>
           </button>
-          <button type="button" className="btn btn-ghost btn-sm" title={t('View')} aria-label={t('View')} {...{ popovertarget: viewOptionsId }}>
-            <MIcon name="tune" size={16} /><span>{t('View')}</span><MIcon name="expand_more" size={14} />
-          </button>
-          <div id={viewOptionsId} {...{ popover: 'auto' }} className="workspace-view-options">
-            <fieldset className="workspace-style-rail">
-              <legend>{t('Header layout')} <strong>{t(headerLayouts[headerLayout])}</strong></legend>
-              <div>{Object.entries(headerLayouts).map(([value, label], index) => (
-                <label key={value} title={t(label)}>
-                  <input type="radio" name={viewOptionsId + '-layout'} value={value}
-                    aria-label={`${index + 1}: ${t(label)}`} checked={headerLayout === value}
-                    onChange={() => chooseLayout(value as HeaderLayout)} />
-                  <span>{index + 1}</span>
-                </label>
-              ))}</div>
-            </fieldset>
-          </div>
         </div>, toolbar)}
-      <header className="workspace-head" data-layout={headerLayout} data-general={general || undefined}>
-        {centered && statePicker && <div className="workspace-header-pickers">{statePicker}</div>}
+      <header className="workspace-head" data-layout={headerLayout} data-general={general || undefined} data-sample={sample || undefined}>
+        <ReededFlag code={node.country} />
         <div className="workspace-identity">
             <div className="workspace-title">
-              <h1>{node.moniker}</h1>
+              <h1 className="node-name-label" dir="auto" title={node.moniker}>{node.moniker}</h1>
               {!centered && healthStatus}
             </div>
             <ul className="workspace-meta">
@@ -770,7 +793,9 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
               </li>
               <li>
                 <MIcon name={node.target === 'remote' ? 'dns' : 'desktop_windows'} size={15} />
-                {node.target === 'remote' ? t('SSH server') : t('Local Docker')}
+                <span className="workspace-hosting" data-alternate={fixedIdentity ? (node.target === 'remote' ? t('Local Docker') : t('SSH server')) : undefined}>
+                  <span>{node.target === 'remote' ? t('SSH server') : t('Local Docker')}</span>
+                </span>
               </li>
               <li>
                 <img src="./brand/solana-mark.svg" alt="" />
@@ -778,13 +803,11 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
               </li>
             </ul>
             {centered && healthStatus}
-            {!centered && statePicker}
-
         </div>
         <div className="workspace-header-tools">
           {centered && headerLinks}
           <div className="workspace-actions" role="group" aria-label={t('Node actions')}>
-            {section !== 'Earnings' && section !== 'Usage' && <button
+            <button
               className="btn btn-secondary workspace-icon-action"
               onClick={() => readAgain(true)}
               disabled={reading}
@@ -793,37 +816,15 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
               aria-label={t('Refresh node')}
             >
               <MIcon name="refresh" size={17} className={reading ? 'ring-spin' : ''} />
-            </button>}
-            {!node.removalStage && (
-              <div className="workspace-header-node-tools" aria-hidden={general || undefined}>{nodeControls}</div>
-            )}
+            </button>
+            {!node.removalStage && nodeControls}
           </div>
         </div>
         <div className="workspace-header-nav">
-          <nav className="workspace-nav" aria-label={t('Node pages')}>
-            {NODE_SECTIONS.map((name) => (
-              <button
-                key={name}
-                aria-current={section === name ? 'page' : undefined}
-                onClick={() => openSection(name)}
-              >
-                {headerLayout === 'icons' && <MIcon name={nodeSectionIcons[name]} size={16} />}
-                {t(name)}
-              </button>
-            ))}
-          </nav>
+          <WorkspaceTabs section={section} layout={headerLayout} onSelect={openSection} />
           {!centered && headerLinks}
         </div>
-        {section === 'Settings' && (
-          <nav className="workspace-settings-nav" aria-label={t('Node settings')}>
-            {(['General', 'Protocols'] as const).map(name => (
-              <button type="button" key={name} aria-current={setting === name ? 'page' : undefined}
-                onClick={() => openSection('Settings', name)}>{t(settingLabels[name])}</button>
-            ))}
-          </nav>
-        )}
       </header>
-      {section !== 'Overview' && notices}
       {section === 'Overview' && (
         <>
           <div className="node-readings">
@@ -836,7 +837,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                   aria-description={balanceDetail}
                   tabIndex={nodeRevenueUnread || cachedRevenue ? 0 : undefined}
                 >
-                  <bdi>{displayBalance}</bdi>
+                  <bdi className="row-text">{displayBalance}</bdi>
                   <span className="node-withdraw-unit">tDVPN</span>
                 </div>
                 <button
@@ -911,37 +912,26 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
               <div className="stat-label">{t('Uptime')}</div>
               <div className="stat-value">{health.state === 'online' ? uptime : '—'}</div>
             </div>
-            {notices}
           </div>
-          <div className="workspace-offer">
-            <SolanaNodePanel node={node} status={status} view="overview" />
-            {pricing}
-          </div>
-          <div className="workspace-pair">
-            <section className="card workspace-chart">
-              <header>
-                <h2>{t('Earnings')}</h2>
-                <button onClick={() => openSection('Earnings')}>{t('View earnings')} ›</button>
-              </header>
-              {earnings}
-            </section>
-            <section className="card workspace-chart">
-              <header>
-                <h2>{t('Usage')}</h2>
-                <button onClick={() => openSection('Usage')}>{t('View usage')} ›</button>
-              </header>
-              {usage}
-            </section>
+          {offer}
+          <div className="report-pair">
+            <NodeEarnings nodeId={id} range={reportRange} split={reports?.earnings?.split ?? 'payment'}
+              onSplit={split => updateReports({ earnings: { ...reports?.earnings, split } })}
+              toolbar={<>{reportRanges(t('Earnings range'))}{reportLink(t('View earnings'), 'Earnings')}</>} />
+            {historyView === 'peers'
+              ? <ReportCard title={t('Open sessions over time')} toolbar={usageControls}>{peerChart}</ReportCard>
+              : <NodeUsage nodeId={id} moniker={node.moniker} range={reportRange} split={usageView.split} onSplit={splitUsage}
+                show={historyView === 'users' ? 'users' : 'data'} toolbar={usageControls} />}
           </div>
         </>
       )}
       {section === 'Earnings' && (
         <Earnings report={{ ...reports?.earnings, name: 'earnings', nodeId: id, moniker: node.moniker, range: reportRange }}
-          onReportChange={({ range, tab, historyView, subscriptionTable }) => updateReports({ range, earnings: { tab, historyView, subscriptionTable } })} />
+          onReportChange={({ range, tab, historyView, subscriptionTable, split }) => updateReports({ range, earnings: { tab, historyView, subscriptionTable, split } })} />
       )}
       {section === 'Usage' && (
         <Usage report={{ ...reports?.usage, name: 'usage', nodeId: id, moniker: node.moniker,
-          view: { measure: 'data', split: 'payment', filter: { nodeId: [id] }, ...reports?.usage?.view, range: reportRange } }}
+          view: usageView }}
           onReportChange={({ view, tab, historyView }) => updateReports({ range: view?.range, usage: { view, tab, historyView } })} />
       )}
       {section === 'Usage' && (!reports?.usage?.tab || ['Overview', 'Sessions'].includes(reports.usage.tab)) && (
@@ -953,7 +943,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
             </div>
             {showSessionHistory && <div className="card-body">{peerChart}</div>}
           </section>
-          <section className="card node-records">
+          <section className="card node-records data-panel">
             <header className="card-header">
               <div className="node-record-switch" role="group" aria-label={t('Node records')}>
                 <button aria-pressed={records === 'sessions'} onClick={() => setRecords('sessions')}>
@@ -983,7 +973,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                 </span>
               )}
             </header>
-            <div className="node-record-list" key={`${records}-${pager.page}-${pager.pageSize}`}>
+            <DataViewport className="node-record-list" empty={pager.total === 0} fullPage={pager.fullPage} key={`${records}-${pager.page}-${pager.pageSize}`}>
               {records === 'sessions' ? (
                 <>
                   <table aria-label={t('Open sessions')}>
@@ -1129,8 +1119,8 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                   </table>
                 </>
               )}
-            </div>
-            {pager.total > PAGE_SIZES[0] && <TablePager pager={pager} allowJump />}
+            </DataViewport>
+            <TablePager pager={pager} status={pager.total ? undefined : !status ? 'loading' : recordsUnavailable ? 'unavailable' : undefined} />
           </section>
         </>
       )}
@@ -1150,10 +1140,11 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
       )}
       {section === 'Settings' && (
         <>
-          {setting === 'Protocols' && <SolanaNodePanel node={node} status={status} view="protocols" />}
+          <WorkspaceSettingsTabs setting={setting} onSelect={name => openSection('Settings', name)} />
+          {setting === 'Protocols' && offer}
           {general && (
             <div className="workspace-general" data-removing={node.removalStage ? true : undefined}>
-              {node.removalStage && <SolanaNodePanel key={node.simulationState} node={node} status={status} view="overview" />}
+              {node.removalStage && <SolanaNodePanel key={node.simulationState} node={node} status={status} view="general" />}
               <GeneralSettings
                 node={node}
                 status={status}
@@ -1175,18 +1166,17 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
               {!node.removalStage && <div className="workspace-listing">
                 <SolanaNodePanel node={node} status={status} view="general" />
               </div>}
-              {!node.removalStage && pricing}
+              {pricing}
               {!node.removalStage && (
                 <section className="card workspace-controls">
                   <header>
-                    <h2>{t('Node controls')}</h2>
+                    <h2>{t('Runtime')}</h2>
                     <span className={`chip ${healthLook.chip}`} title={t(health.detail)}>{t(health.label)}</span>
                   </header>
                   <dl className="workspace-runtime">
                     {node.imageTag && <div><dt>{t('Node image')}</dt><dd><bdi>{node.imageTag}</bdi></dd></div>}
                     <div><dt>{t('Uptime')}</dt><dd>{health.state === 'online' ? uptime : '—'}</dd></div>
                   </dl>
-                  {nodeControls}
                 </section>
               )}
               <section className="card workspace-logs">
@@ -1279,10 +1269,10 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                           {parsedLogs.slice(logPager.rowStart, logPager.rowEnd).map(({ key, line }) => <LogRow key={key} line={line} />)}
                         </>
                       ) : (
-                        <p className="node-log-empty">{t('No log output yet.')}</p>
+                        <p className="node-log-empty" role="status">{logStatus === 'loading' ? t('Loading…') : logStatus === 'unavailable' ? t('Not available') : t('No log output yet.')}</p>
                       )}
                     </div>
-                    {logPager.total > PAGE_SIZES[0] && <TablePager pager={logPager} allowJump />}
+                    <TablePager pager={logPager} status={logPager.total ? undefined : logStatus} />
                   </>}
                 </div>
               </section>
@@ -1307,6 +1297,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
           initialGiga={node.gigabytePriceDVPN}
           initialHour={node.hourlyPriceDVPN}
           initialLease={node.leaseHourlyPriceDVPN ?? node.hourlyPriceDVPN}
+          leaseNotice={providerLeaseRestartNotice(status?.openLeases)}
           unit={pricingUnit}
           onUnitChange={setPricingUnit}
           onCancel={() => setEditingPricing(false)}
@@ -1389,21 +1380,23 @@ function WalletKeyModal({ node, onClose }: { node: DeployedNode; onClose: () => 
   };
   return (
     <ModalLayer label={t('Node key')} onClose={onClose} closeOnBackdrop>
-      <div className="card-elev" style={{ width: 'min(560px, 92vw)', maxHeight: '88vh', overflow: 'auto' }} onClick={(e) => e.stopPropagation()}>
-        <div className="card-header">
-          <div className="card-title flex items-center gap-2"><MIcon name="key" size={14} />{t('Recovered by your wallet phrase')}</div>
-          <button className="btn btn-ghost btn-sm" onClick={onClose} aria-label={t('Close')}><MIcon name="close" size={14} /></button>
-        </div>
-        <div className="card-body flex flex-col gap-3 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-          <p>{own
+      <div className="confirm" data-tone="info" data-wide="" onClick={(e) => e.stopPropagation()}>
+        <header className="confirm-head">
+          <h2 className="confirm-title">{t('Recovered by your wallet phrase')}</h2>
+        </header>
+        <div className="confirm-body">
+          <p className="confirm-lead">{own
             ? t('This node has no words of its own. Enter your wallet phrase on any computer and the node comes back.')
             : t('This node has no words of its own. It comes back with the phrase of the wallet that made it, not the wallet you are signed in with.')}</p>
-          <p>{t('Wallet')}: <span className="mono-inline break-all" style={{ color: 'var(--text)' }}>{source.wallet}</span><br />{t('Key number')}: <span className="mono-inline" style={{ color: 'var(--text)' }}>{source.index}</span></p>
-          <p>{t('You can also save the key of this node alone as a file. Anyone with that file controls the node.')}</p>
-          <div className="flex justify-end gap-2">
-            <button className="btn btn-secondary" onClick={() => void save()}><MIcon name="save" size={14} />{t('Save key file…')}</button>
-            <button className="btn btn-primary" onClick={onClose}>{t('Done')}</button>
-          </div>
+          <dl className="confirm-facts">
+            <div><dt>{t('Wallet')}</dt><dd data-mono=""><bdi>{source.wallet}</bdi></dd></div>
+            <div><dt>{t('Key number')}</dt><dd data-mono=""><bdi>{source.index}</bdi></dd></div>
+          </dl>
+          <p className="confirm-warn"><MIcon name="warning" size={18} /><span>{t('You can also save the key of this node alone as a file. Anyone with that file controls the node.')}</span></p>
+        </div>
+        <div className="confirm-actions">
+          <button className="btn btn-secondary" onClick={() => void save()}><MIcon name="save" size={14} />{t('Save key file…')}</button>
+          <button className="btn btn-primary" onClick={onClose}>{t('Done')}</button>
         </div>
       </div>
     </ModalLayer>
@@ -1425,105 +1418,42 @@ function RevealMnemonicModal({
 }) {
   return (
     <ModalLayer label={t('Show recovery phrase')} onClose={onClose} closeOnBackdrop>
-      <div
-        className="card-elev"
-        style={{ width: 'min(560px, 92vw)', maxHeight: '88vh', overflow: 'auto' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="card-header">
-          <div className="card-title flex items-center gap-2">
-            <MIcon name="key" size={14} />
-            {t('Show recovery phrase')}
-          </div>
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={onClose}
-            aria-label={t('Close')}
-          >
-            <MIcon name="close" size={14} />
-          </button>
-        </div>
-        <div className="card-body flex flex-col gap-3">
-          {!mnemonic ? (
-            <>
-              <div
-                className="text-[12px] leading-relaxed"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('These 24 words control this node. Anyone with them can withdraw its earnings. Reveal them only on a screen you trust.')}
-              </div>
-              <div className="flex justify-end gap-2 mt-1">
-                <button className="btn btn-secondary" onClick={onClose}>
-                  {t('Cancel')}
-                </button>
-                <button
-                  className="btn btn-danger"
-                  onClick={onReveal}
-                  disabled={loading}
-                >
-                  <MIcon name="visibility" size={14} />
-                  {loading ? t('Decrypting…') : t('Reveal')}
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div
-                className="grid"
-                style={{
-                  gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-                  gap: 4,
-                  background: 'var(--bg-input)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 'var(--radius-md)',
-                  padding: '10px 12px',
-                }}
-              >
+      <div className="confirm" data-tone="info" data-wide={mnemonic ? '' : undefined} onClick={(e) => e.stopPropagation()}>
+        <header className="confirm-head">
+          <h2 className="confirm-title">{t('Show recovery phrase')}</h2>
+        </header>
+        {!mnemonic ? (
+          <>
+            <div className="confirm-body">
+              <p className="confirm-warn">
+                <MIcon name="warning" size={18} />
+                <span>{t('These 24 words control this node. Anyone with them can withdraw its earnings. Reveal them only on a screen you trust.')}</span>
+              </p>
+            </div>
+            <div className="confirm-actions">
+              <button className="btn btn-secondary" onClick={onClose}>{t('Cancel')}</button>
+              <button className="btn btn-primary" onClick={onReveal} disabled={loading}>
+                <MIcon name="visibility" size={16} />
+                {loading ? t('Decrypting…') : t('Reveal')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="confirm-body">
+              <ol className="confirm-words">
                 {mnemonic.trim().split(/\s+/).map((word, i) => (
-                  <div
-                    key={i}
-                    className="flex items-center gap-1.5 min-w-0"
-                    style={{ padding: '3px 6px' }}
-                  >
-                    <span
-                      className="tabular-nums flex-shrink-0"
-                      style={{ color: 'var(--text-dim)', fontSize: 11, width: 14 }}
-                    >
-                      {String(i + 1).padStart(2, '0')}
-                    </span>
-                    <span
-                      className="truncate"
-                      style={{
-                        fontFamily: 'var(--font-mono)',
-                        color: 'var(--text)',
-                        fontSize: 12,
-                        fontWeight: 500,
-                      }}
-                      title={word}
-                    >
-                      {word}
-                    </span>
-                  </div>
+                  <li key={i}><span>{String(i + 1).padStart(2, '0')}</span><bdi className="row-text" title={word}>{word}</bdi></li>
                 ))}
-              </div>
-              <div
-                className="text-[11px]"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('The phrase stays encrypted on this device.')}
-              </div>
-              <div className="flex justify-end gap-2 mt-1">
-                <button className="btn btn-ghost" onClick={onCopy}>
-                  <MIcon name="content_copy" size={14} />
-                  {t('Copy')}
-                </button>
-                <button className="btn btn-primary" onClick={onClose}>
-                  {t('Done')}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
+              </ol>
+              <p className="confirm-lead">{t('The phrase stays encrypted on this device.')}</p>
+            </div>
+            <div className="confirm-actions">
+              <button className="btn btn-secondary" onClick={onCopy}><MIcon name="content_copy" size={16} />{t('Copy')}</button>
+              <button className="btn btn-primary" onClick={onClose}>{t('Done')}</button>
+            </div>
+          </>
+        )}
       </div>
     </ModalLayer>
   );
@@ -1608,6 +1538,7 @@ function GeneralSettings({
   onCopy: (label: string, value: string) => void | Promise<void>;
 }) {
   const operatorAddr = node.operatorAddress ?? '';
+  const addressMidpoint = Math.ceil(operatorAddr.length / 2);
   const nodeAddr = status?.chainAddress || node.nodePda;
   const way = useNodeWay(node.remoteUrl);
   const region = node.region ?? '—';
@@ -1673,27 +1604,25 @@ function GeneralSettings({
           </button>
         </header>
         <div className="node-key-identity">
+          {operatorAddr && <div className="node-profile-qr" role="img" aria-label={t('Operator address')}><QRCode value={operatorAddr} size={88} /></div>}
           <div className="node-key-address">
-            <span>{t('Operator address')}</span>
+            <span className="node-key-label">{t('Operator address')}</span>
             {operatorAddr ? (
-              <button
-                type="button"
-                onClick={() => void onCopy(t('Operator address'), operatorAddr)}
-                className="node-profile-copy"
-                aria-label={t('Copy') + ': ' + t('Operator address')}
-                title={t('Copy') + ': ' + t('Operator address')}
-              >
-                <bdi>{operatorAddr}</bdi>
-                <MIcon name="content_copy" size={14} />
-              </button>
-            ) : (
-              <div className="text-[11px]" style={{ color: 'var(--text-dim)' }}>
-                {t('Waiting for the node key')}
+              <bdi dir="ltr" className="node-key-value mono-inline">
+                {operatorAddr.slice(0, addressMidpoint)}<wbr />{operatorAddr.slice(addressMidpoint)}
+              </bdi>
+            ) : <span className="node-key-pending">{t('Waiting for the node key')}</span>}
+            {(operatorAddr || node.keySource) && (
+              <div className="node-key-tools">
+                {operatorAddr && <button type="button" onClick={() => void onCopy(t('Operator address'), operatorAddr)}
+                  aria-label={t('Copy') + ': ' + t('Operator address')}
+                  title={t('Copy') + ': ' + t('Operator address')}>
+                  <MIcon name="content_copy" size={13} />{t('Copy')}
+                </button>}
+                {node.keySource && <small>{t('Key number')} <bdi>{node.keySource.index}</bdi></small>}
               </div>
             )}
-            {node.keySource && <small>{t('Key number')} <bdi>{node.keySource.index}</bdi></small>}
           </div>
-          {operatorAddr && <div className="node-profile-qr" role="img" aria-label={t('Operator address')}><QRCode value={operatorAddr} size={88} /></div>}
         </div>
       </section>
     </>
@@ -1703,14 +1632,12 @@ function GeneralSettings({
 function NodePricing({
   node,
   status,
-  compact,
   unit,
   onUnitChange,
   onEditPricing,
 }: {
   node: DeployedNode;
   status: NodeLiveStatus | null;
-  compact: boolean;
   unit: PricingUnit;
   onUnitChange: (unit: PricingUnit) => void;
   onEditPricing: () => void;
@@ -1721,16 +1648,35 @@ function NodePricing({
     { label: t('Connection time'), value: node.hourlyPriceDVPN, basis: t('hour') },
     { label: t('Node lease'), value: leasePrice, basis: t('hour') },
   ];
+  const chainPrices = status?.chainPrices;
+  const pendingPrices = chainPrices &&
+    (chainPrices.perGb !== node.gigabytePriceDVPN ||
+      chainPrices.perHour !== node.hourlyPriceDVPN ||
+      chainPrices.leasePerHour !== leasePrice) &&
+    t('On chain: {perGb} / {perHour} / {leasePerHour} tDVPN. The node applies new prices at its next start.', {
+      perGb: price.format(chainPrices.perGb),
+      perHour: price.format(chainPrices.perHour),
+      leasePerHour: price.format(chainPrices.leasePerHour),
+    });
   return (
     <section className="card workspace-pricing" aria-label={t('Pricing')}>
       <header>
-        <h3>{t('Pricing')}</h3>
+        <div className="workspace-pricing-title">
+          <h3>{t('Pricing')}</h3>
+          {pendingPrices && <InfoTip text={pendingPrices} align="left" trigger={id => (
+            <button type="button" className="workspace-price-warning" aria-label={t('On chain')} aria-describedby={id}>
+              <MIcon name="warning" size={16} />
+            </button>
+          )} />}
+        </div>
         <div className="workspace-pricing-actions">
-          <PricingCurrency unit={unit} onUnitChange={onUnitChange} showQuote={!compact} />
+          <PricingCurrency unit={unit} onUnitChange={onUnitChange} showQuote={false} />
           {/* A closed account takes no new prices, and before the first chain read it may be closed (screen audit 2026-12-16). */}
           <button type="button" className="btn btn-secondary btn-sm" onClick={onEditPricing}
             disabled={status?.chainStatus === 'not-found' || (!status && !!node.registeredOnChain) || !!node.removalStage}
-            title={status?.chainStatus === 'not-found' ? t('This node account is closed, so its prices cannot change.') : undefined}>
+            title={status?.chainStatus === 'not-found' ? t('This node account is closed, so its prices cannot change.')
+              : node.removalStage ? t('This node is being removed.')
+              : !status && node.registeredOnChain ? t('Reading this node on Solana…') : undefined}>
             <MIcon name="price_change" size={14} /> {t('Edit pricing')}
           </button>
         </div>
@@ -1746,22 +1692,7 @@ function NodePricing({
           </div>
         ))}
       </dl>
-      {compact && <p className="workspace-pricing-quote">{t(PRICING_QUOTE)}</p>}
-      {status?.chainPrices &&
-        (status.chainPrices.perGb !== node.gigabytePriceDVPN ||
-          status.chainPrices.perHour !== node.hourlyPriceDVPN ||
-          status.chainPrices.leasePerHour !== leasePrice) && (
-          <div className="node-profile-price-note text-[11px]" style={{ color: 'var(--yellow)' }}>
-            {t(
-              'On chain: {perGb} / {perHour} / {leasePerHour} tDVPN. The node applies new prices at its next start.',
-              {
-                perGb: price.format(status.chainPrices.perGb),
-                perHour: price.format(status.chainPrices.perHour),
-                leasePerHour: price.format(status.chainPrices.leasePerHour),
-              },
-            )}
-          </div>
-        )}
+      <p className="workspace-pricing-quote">{t(PRICING_QUOTE)}</p>
     </section>
   );
 }
@@ -1880,8 +1811,8 @@ function WithdrawEditor({
       <div className="wl-withdraw-sheet">
         <header className="wl-dialog-head">
           <h2>{t('Withdraw from node')}</h2>
-          <button className="btn btn-ghost btn-sm" disabled={pending} onClick={onCancel}>
-            {t('Cancel')}
+          <button className="btn btn-ghost btn-sm" disabled={pending} onClick={onCancel} aria-label={t('Cancel')} title={t('Cancel')}>
+            <MIcon name="close" size={18} />
           </button>
         </header>
         <div className="wl-dialog-body wl-form">
@@ -1919,6 +1850,7 @@ function PricingEditor({
   initialGiga,
   initialHour,
   initialLease,
+  leaseNotice,
   unit,
   onUnitChange,
   onCancel,
@@ -1927,6 +1859,7 @@ function PricingEditor({
   initialGiga: number;
   initialHour: number;
   initialLease: number;
+  leaseNotice?: string;
   unit: PricingUnit;
   onUnitChange: (unit: PricingUnit) => void;
   onCancel: () => void;
@@ -1940,30 +1873,15 @@ function PricingEditor({
   const priceError = pricesError([giga, hour, lease], unit);
   return (
     <ModalLayer onClose={onCancel}>
-      <div className="card-elev w-[440px] max-w-[92vw]">
-        <div className="card-body">
-          <div className="flex items-start gap-3">
-            <div
-              className="h-10 w-10 grid place-items-center flex-shrink-0"
-              style={{
-                background: 'var(--accent-glow)',
-                color: 'var(--accent)',
-                borderRadius: 'var(--radius-md)',
-              }}
-            >
-              <MIcon name="price_change" size={20} />
-            </div>
-            <div className="flex-1">
-              <div className="text-base font-medium" style={{ color: 'var(--text)' }}>
-                {t('Update node pricing')}
-              </div>
-              <div className="mt-1 text-[13px]" style={{ color: 'var(--text-dim)' }}>
-                {t('Saves the prices and restarts the node, which then updates them on chain.')}
-              </div>
-            </div>
-          </div>
+      <div className="confirm" data-tone="info" data-wide="">
+        <header className="confirm-head">
+          <h2 className="confirm-title">{t('Update node pricing')}</h2>
+        </header>
+        <div className="confirm-body">
+          <p className="confirm-lead">{t('Saves the prices and restarts the node, which then updates them on chain.')}</p>
+          {leaseNotice && <p className="confirm-warn" role="note"><MIcon name="warning" size={18} /><span>{leaseNotice}</span></p>}
 
-          <div className="mt-4">
+          <div className="confirm-form">
             <DeploymentPricing hideTitle disabled={pending} unit={unit} onUnitChange={onUnitChange} rates={[
               { label: t('Per GB'), value: giga, onChange: setGiga },
               { label: t('Per hour'), value: hour, onChange: setHour },
@@ -1971,9 +1889,9 @@ function PricingEditor({
             ]} />
           </div>
 
-          {priceError && <p className="mt-3 text-[12px]" role="alert" style={{ color: 'var(--warn)' }}>{priceError}</p>}
-
-          <div className="mt-6 flex items-center justify-end gap-2">
+          {priceError && <p className="confirm-error" role="alert">{priceError}</p>}
+        </div>
+          <div className="confirm-actions">
             <button className="btn btn-secondary" onClick={onCancel} disabled={pending}>
               {t('Cancel')}
             </button>
@@ -1992,7 +1910,6 @@ function PricingEditor({
               {pending ? t('Updating… (≈30 s)') : t('Update prices')}
             </button>
           </div>
-        </div>
       </div>
     </ModalLayer>
   );
@@ -2196,9 +2113,9 @@ function LogRow({ line }: { line: ParsedLog }) {
       <span className="node-log-time font-mono">{line.time || '—'}</span>
       <span className="node-log-level" style={{ color }}>{line.level || '—'}</span>
       <span className="node-log-content">
-        <span className="node-log-message">{title}</span>
-        {code && <span className="node-log-code" data-ok={code === 'OK'}>{code}</span>}
-        {duration && <span className="node-log-duration">{duration} ms</span>}
+        <span className="node-log-message row-text">{title}</span>
+        {code && <span className="node-log-code row-text" data-ok={code === 'OK'}>{code}</span>}
+        {duration && <span className="node-log-duration row-text">{duration} ms</span>}
       </span>
     </>
   );

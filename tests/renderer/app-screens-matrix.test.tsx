@@ -69,6 +69,32 @@ describe('C1: Activity, every type with every node and with a search', () => {
       }
     });
 
+  it('distinguishes a split day from the current page and jumps to the final events', async () => {
+    window.localStorage.setItem('activity.pageSize', '10');
+    useApp.setState({ route: { name: 'activity' }, nodes: NODES });
+    const bulk = Array.from({ length: 3433 }, (_, i) => ({
+      ...events[0], id: String(i), title: 'Activity event ' + (i + 1),
+      timestamp: new Date(2026, 11, i < 113 ? 16 : 15, 12).toISOString(),
+    }));
+    list.mockResolvedValueOnce(bulk);
+    render(<Activity />);
+    expect(await screen.findByText('10 of 113 events shown')).toBeTruthy();
+    expect(screen.getByText('Showing 1 to 10 of 3,433')).toBeTruthy();
+    const tableViewport = () => screen.getByRole('table', { name: 'Activity' }).closest('.data-viewport');
+    expect(tableViewport()?.hasAttribute('data-full-page')).toBe(true);
+    const page = screen.getByRole('spinbutton', { name: 'Go to page' }) as HTMLInputElement;
+    page.focus();
+    fireEvent.change(page, { target: { value: '344' } });
+    fireEvent.keyDown(page, { key: 'Enter' });
+    expect(document.activeElement).toBe(page);
+    expect(screen.getByText('Showing 3,431 to 3,433 of 3,433')).toBeTruthy();
+    expect(screen.getByText('Activity event 3433')).toBeTruthy();
+    expect(tableViewport()?.hasAttribute('data-full-page')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Next page' })).toHaveProperty('disabled', true);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Rows per page' })).getByRole('button', { name: '50' }));
+    expect(screen.getByText('Showing 1 to 50 of 3,433')).toBeTruthy();
+  });
+
   it('keeps the same headers while loading, empty, populated and filtered', async () => {
     let finishLoad!: (items: AppEvent[]) => void;
     list.mockReturnValueOnce(new Promise<AppEvent[]>((resolve) => { finishLoad = resolve; }));

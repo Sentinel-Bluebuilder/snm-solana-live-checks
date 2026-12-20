@@ -103,8 +103,8 @@ export function nodeHealth(node: HealthNode, live: HealthLive | undefined, now =
   if (node.status === 'offline') return h('stopped', 'Stopped', 'neutral', 'You stopped this node. Press Start to run it again.');
   if (live?.configChange) return h('starting', live.configChange === 'A restart' ? 'Restarting' : 'Starting', 'busy', `${live.configChange} is running. The node comes back by itself.`);
   if (live?.deploying) return h('starting', 'Starting', 'busy', 'The node is starting. This usually takes one to two minutes.');
-  if (node.target === 'local' && live?.dockerUnavailable) return h('node-down', 'Waiting for Docker', 'bad', 'Start Docker Desktop to check this node.');
-  if (live?.publicEndpointDown) return h('node-down', 'Users cannot connect', 'bad', 'The node’s public port refused the connection.');
+  if (node.target === 'local' && live?.dockerUnavailable) return h('node-down', 'Waiting for Docker', 'neutral', 'Start Docker Desktop to check this node.');
+  if (live?.publicEndpointDown) return h('node-down', 'Users cannot connect', 'bad', 'The node’s public port refused the connection. Restart the node, or check that its ports are open.');
   if (!live) {
     if (startupInGrace) return h('starting', 'Starting', 'busy', 'The node is starting. This usually takes one to two minutes.');
     if (node.status !== 'loading') return h('checking', 'Checking', 'neutral', 'Checking whether the node is up.');
@@ -127,12 +127,12 @@ export function nodeHealth(node: HealthNode, live: HealthLive | undefined, now =
     if (justStarted(node.startedAt, now)) return h('starting', 'Starting', 'busy', 'The node is running and is being listed. This usually takes one to two minutes.');
     return h('not-listed', 'Not listed', 'busy', 'The node is running, but users cannot find it because its listing ended. Restart it to list it again.');
   }
-  if (live.serverDown) return h('server-down', 'Server down', 'bad', `${server} does not answer. It may be switched off or deleted. Turn it back on, or remove this node to get its bond back.`);
+  if (live.serverDown) return h('server-down', 'Server off', 'neutral', `${server} is unreachable. The node resumes once the server is online.`);
   if (live.answers === false) {
     if (justStarted(node.startedAt, now)) return h('starting', 'Starting', 'busy', 'The node just started. It usually answers within two minutes.');
     // Docker off on this computer: Restart cannot work, starting Docker does (the container restarts by itself).
     if (node.target === 'local' && live.error?.startsWith('Docker is not running'))
-      return h('node-down', 'Waiting for Docker', 'bad', 'Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.');
+      return h('node-down', 'Waiting for Docker', 'neutral', 'Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.');
     return node.target === 'local'
       ? h('node-down', 'Node down', 'bad', `${live.error ?? 'The node is not running on this computer.'} Press Restart to run it again.`)
       : h('node-down', 'Node down', 'bad', `${server} is on, but this node does not answer. Restart the node, or check that its ports are open.`);
@@ -144,16 +144,16 @@ export function nodeHealth(node: HealthNode, live: HealthLive | undefined, now =
 /** Servers behind a set of nodes, split by what the user can do about them. */
 export interface ServerAttention<N> {
   /** Servers that answer, but the app has no login for: logging in again is the fix. */
-  login: { hosts: string[]; nodes: number };
+  login: { endpoints: Array<{ host: string; port: number; nodes: number }>; nodes: number };
   /** Servers that do not answer: a login cannot help. */
   down: { hosts: string[]; nodes: N[] };
 }
 
 export function serverAttention<N extends HealthNode & { id: string }>(
-  nodes: Array<N & Partial<Pick<DeployedNode, 'serverGone' | 'pendingHostCleanup'>>>,
+  nodes: Array<N & Partial<Pick<DeployedNode, 'serverGone' | 'pendingHostCleanup' | 'sshPort'>>>,
   statuses: Record<string, (HealthLive & Pick<NodeLiveStatus, 'sshDisconnected'>) | undefined>,
 ): ServerAttention<N> {
-  const login = new Set<string>();
+  const login = new Map<string, { host: string; port: number; nodes: number }>();
   const down = new Set<string>();
   let loginNodes = 0;
   const downNodes: N[] = [];
@@ -169,9 +169,13 @@ export function serverAttention<N extends HealthNode & { id: string }>(
       down.add(host);
       downNodes.push(n);
     } else if (live.sshDisconnected) {
-      login.add(host);
+      const port = n.sshPort ?? 22;
+      const key = JSON.stringify([host, port]);
+      const endpoint = login.get(key) ?? { host, port, nodes: 0 };
+      endpoint.nodes += 1;
+      login.set(key, endpoint);
       loginNodes += 1;
     }
   }
-  return { login: { hosts: [...login], nodes: loginNodes }, down: { hosts: [...down], nodes: downNodes } };
+  return { login: { endpoints: [...login.values()], nodes: loginNodes }, down: { hosts: [...down], nodes: downNodes } };
 }

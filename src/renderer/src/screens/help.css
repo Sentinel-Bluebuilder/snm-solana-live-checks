@@ -55,7 +55,7 @@ main:has(.hp-page) { background: var(--bg-base); }
 }
 .hp-categories button:hover, .hp-side-row:hover, .hp-shortcuts summary:hover { color: var(--accent-bright); }
 .hp-categories button[aria-pressed='true'] {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text);
   background: var(--accent-dim);
 }
@@ -87,7 +87,7 @@ main:has(.hp-page) { background: var(--bg-base); }
   background: linear-gradient(90deg, transparent, var(--hp-blue-border), transparent);
 }
 .hp-guide-head h2 {
-  margin: 0; font-size: clamp(21px, 2.6cqi, 27px); font-weight: 550; letter-spacing: -.025em; line-height: 1.2;
+  margin: 0; font-size: clamp(21px, 2.6cqi, 27px); font-weight: 500; letter-spacing: -.025em; line-height: 1.2;
 }
 .hp-guide-head p, .hp-points, .hp-empty p { color: var(--hp-ink-secondary); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .hp-guide-head p { margin-top: 4px; }
@@ -115,7 +115,7 @@ main:has(.hp-page) { background: var(--bg-base); }
   font-size: clamp(16px, 1.6cqi, 19px);
   line-height: 1.25;
   letter-spacing: -.018em;
-  font-weight: 550;
+  font-weight: 500;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SolanaNodePanel } from '../../src/renderer/src/components/SolanaNodePanel';
 import { ChainHostCard } from '../../src/renderer/src/components/ChainHostCard';
 import { SavedLoginsCard } from '../../src/renderer/src/components/SavedLoginsCard';
 import { WalletHistory } from '../../src/renderer/src/screens/WalletHistory';
 import { ManageDocker } from '../../src/renderer/src/screens/ManageDocker';
+import { ConfirmModal } from '../../src/renderer/src/components/ConfirmModal';
 import { useApp } from '../../src/renderer/src/store/app';
 import type { DeployedNode, NodeLiveStatus } from '../../src/shared/types';
 
@@ -14,7 +15,7 @@ const real = useApp.getState();
 const navigate = vi.fn();
 const unhandled = vi.fn();
 type Spies = Record<string, ReturnType<typeof vi.fn>>;
-let api: { platform: string; nodes: Spies; docker: Spies; events: Spies; system: Spies; image: Spies };
+let api: { platform: string; nodes: Spies; docker: Spies; deploy: Spies; events: Spies; system: Spies; image: Spies };
 
 const overview = (over = {}) => ({
   reachable: true, version: '28', os: 'linux', arch: 'x64', totalMemoryMb: 8192, ncpu: 8, desktop: { installed: true, startable: true },
@@ -32,6 +33,7 @@ beforeEach(() => {
   const ok = () => vi.fn().mockResolvedValue({ ok: true });
   api = {
     platform: 'win32',
+    deploy: { capabilities: vi.fn().mockResolvedValue({ multiProtocol: false, imageTag: '' }) },
     nodes: {
       sshConnected: vi.fn().mockResolvedValue(true), forgetServer: ok(), retryRemoval: ok(), withdrawBond: ok(), redeem: ok(), relist: ok(), publishSpecs: ok(),
       setProtocol: ok(), setProtocols: ok(), reconnect: vi.fn().mockResolvedValue({ ok: true, nodes: ['n'] }),
@@ -76,6 +78,71 @@ const node = (over = {}) => ({
 }) as unknown as DeployedNode;
 const live = (over = {}) => ({ nodeId: 'n1', reachable: true, answers: true, chainStatus: 'active', activeSubscriptions: [], linkedPlans: [], logTail: [], ...over }) as unknown as NodeLiveStatus;
 const panel = async (n = node(), s: NodeLiveStatus | null = live()) => { render(<SolanaNodePanel node={n} status={s} />); await settle(); };
+
+it.each([false, true])('warns before applying changed protocols (multi-protocol: %s)', async multiProtocol => {
+  api.deploy.capabilities.mockResolvedValue({ multiProtocol, imageTag: 'node-manager/dvpnd:prebuilt-0.3.14' });
+  let finishRefresh!: () => void;
+  const refreshNodes = vi.fn(() => new Promise<void>(resolve => { finishRefresh = resolve; }));
+  useApp.setState({ refreshNodes });
+  const n = node(multiProtocol ? { serviceTypes: ['wireguard', 'amneziawg'] } : {});
+  const view = (record: DeployedNode) => <><SolanaNodePanel node={record} status={live({ chainProtocols: ['v2ray'], openLeases: 2 })} view="protocols" /><ConfirmModal /></>;
+  const { rerender } = render(view(n));
+  await settle();
+  expect(screen.queryByText(/Solana currently lists V2Ray/)).toBeNull();
+  expect(screen.queryByText(/active provider leases/)).toBeNull();
+  const apply = 'Apply protocols';
+  const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+  expect(button(apply).disabled).toBe(true);
+  expect(cancel.disabled).toBe(true);
+  const selection = multiProtocol ? 'checkbox' : 'radio';
+  await act(async () => fireEvent.click(screen.getByRole(selection, { name: /OpenVPN/i })));
+  expect(button(apply).disabled).toBe(false);
+  expect(cancel.disabled).toBe(false);
+  const operation = multiProtocol ? api.nodes.setProtocols : api.nodes.setProtocol;
+  await press(apply);
+  const dialog = within(screen.getByRole('alertdialog', { name: 'Change VPN protocols?' }));
+  expect(dialog.getByText(/will restart and disconnect active sessions/)).toBeTruthy();
+  expect(dialog.getByText(/2 active provider leases/)).toBeTruthy();
+  expect(dialog.getByText(/Solana currently lists V2Ray/)).toBeTruthy();
+  expect(button(apply).disabled).toBe(true);
+  if (multiProtocol) expect(dialog.getByText(/node image will update to version 0.3.14/)).toBeTruthy();
+  expect(operation).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  await settle();
+  expect(operation).not.toHaveBeenCalled();
+  await press(apply);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Apply and restart' }));
+  await settle();
+  expect(operation.mock.calls).toEqual([[multiProtocol
+    ? { nodeId: 'n1', serviceTypes: ['wireguard', 'amneziawg', 'openvpn'] } : { nodeId: 'n1', serviceType: 'openvpn' }]]);
+  expect(refreshNodes).toHaveBeenCalledTimes(1);
+  expect(button(apply).disabled).toBe(true);
+  rerender(view(multiProtocol ? { ...n, serviceTypes: ['wireguard', 'amneziawg', 'openvpn'] } : { ...n, serviceType: 'openvpn' }));
+  await act(async () => finishRefresh());
+  await waitFor(() => expect(button(apply).hasAttribute('aria-busy')).toBe(false));
+  expect(button(apply).disabled).toBe(true);
+});
+
+it('only enables Apply for changes to the selected protocols or the main protocol', async () => {
+  api.deploy.capabilities.mockResolvedValue({ multiProtocol: true, imageTag: 'node-manager/dvpnd:prebuilt-0.3.14' });
+  const n = node({ serviceTypes: ['wireguard', 'amneziawg', 'openvpn'] });
+  render(<SolanaNodePanel node={n} status={live()} view="overview" />);
+  await settle();
+  const apply = button('Apply protocols');
+  const amnezia = screen.getByRole('checkbox', { name: 'AmneziaWG' });
+  const main = screen.getByRole('combobox', { name: 'Main protocol' }) as HTMLSelectElement;
+  expect(apply.disabled).toBe(true);
+  fireEvent.click(amnezia);
+  expect(apply.disabled).toBe(false);
+  fireEvent.click(amnezia);
+  expect(apply.disabled).toBe(true);
+  fireEvent.change(main, { target: { value: 'openvpn' } });
+  expect(apply.disabled).toBe(false);
+  fireEvent.click(button('Cancel'));
+  expect(main.value).toBe('wireguard');
+  expect(apply.disabled).toBe(true);
+  expect(api.nodes.setProtocols).not.toHaveBeenCalled();
+});
 
 describe('node actions', () => {
   const actions = [['Redeem now', 'redeem'], ['Re-list', 'relist'], ['Publish specs', 'publishSpecs']] as const;
@@ -198,29 +265,32 @@ describe('removal stages', () => {
     await press(/Withdraw bond/);
     expect(api.nodes.withdrawBond.mock.calls).toEqual([['n1']]);
   });
-  it.each([true, false])('Server is gone: answer %s', async (yes) => {
+  it.each([true, false])('Skip server cleanup: answer %s', async (yes) => {
     await panel(node({ removalStage: 'sweep', pendingHostCleanup: { reason: 'no answer' } }));
-    await press(/Server is gone/);
+    await press(/Skip server cleanup/);
     expect(useApp.getState().confirmPrompt?.tone).toBe('danger');
+    expect(useApp.getState().confirmPrompt?.title).toBe('Skip server cleanup?');
+    expect(useApp.getState().confirmPrompt?.body).toMatch(/node files and firewall rules stay on the server/);
     await answer(yes);
     expect(api.nodes.forgetServer).toHaveBeenCalledTimes(yes ? 1 : 0);
   });
-  it.each(['redeem', 'stop', 'close', 'withdraw-bond'])('%s fails because of the server: "Server is gone" goes on without it', async (removalStage) => {
+  it.each(['redeem', 'stop', 'close', 'withdraw-bond'])('%s can continue removal without the server', async (removalStage) => {
     const removalError = { at: '2026-12-13T10:00:00.000Z', message: 'does not answer over SSH' };
     api.nodes.forgetServer.mockResolvedValue({ ok: true, continues: true });
     await panel(node({ removalStage, removalError }));
-    await press(/Server is gone/);
-    expect(useApp.getState().confirmPrompt?.body).toMatch(/bond and funds return/);
+    await press(/Continue without the server/);
+    expect(useApp.getState().confirmPrompt?.title).toBe('Continue removal without the server?');
+    expect(useApp.getState().confirmPrompt?.body).toMatch(/bond and remaining funds return.*Uncollected payments are lost/);
     await answer(true);
     expect(api.nodes.forgetServer).toHaveBeenCalledTimes(1);
     cleanup();
     await panel(node({ removalStage, removalError, serverGone: true }));
-    expect(screen.queryByText(/Server is gone/)).toBeNull();
+    expect(screen.queryByText(/^Continue without the server$/)).toBeNull();
   });
-  it('Server is gone, and it breaks off: told', async () => {
+  it('Skipping server cleanup fails and shows the error', async () => {
     api.nodes.forgetServer.mockRejectedValue(new Error('boom'));
     await panel(node({ removalStage: 'sweep', pendingHostCleanup: { reason: 'no answer' } }));
-    await press(/Server is gone/);
+    await press(/Skip server cleanup/);
     await answer(true);
     told();
   });
@@ -312,7 +382,7 @@ describe('I6: saved logins', () => {
     await screen.findByText('root@server-1.example');
     expect(api.nodes.forgetLogin.mock.calls).toEqual([['server-13.example', 22]]);
     expect(screen.getAllByRole('listitem')).toHaveLength(12);
-    expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
+    expect(button('Next page').disabled).toBe(true);
   });
   it('a refusal keeps it in the list', async () => {
     api.nodes.savedLogins.mockResolvedValue(logins);
@@ -343,7 +413,11 @@ describe('H4: wallet activity', () => {
     expect((await table.findByText('No wallet activity recorded yet.')).closest('td')?.colSpan).toBe(4);
     expect(table.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Activity', 'Date & time', 'Amount', 'Transaction']);
     expect(screen.getByText('0 events')).toBeTruthy();
-    expect(screen.queryByRole('navigation', { name: 'Wallet activity pages' })).toBeNull();
+    const pages = within(screen.getByRole('navigation', { name: 'Wallet activity pages' }));
+    expect(pages.getByText('No results')).toBeTruthy();
+    expect(pages.getByRole('group', { name: 'Rows per page' })).toBeTruthy();
+    expect((pages.getByRole('button', { name: 'Previous page' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((pages.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
   });
   it.each([10, 25, 50, 100])('%i a page: every event exactly once', async (size) => {
     api.events.list.mockResolvedValue(Array.from({ length: 103 }, (_, i) => event(i)));
@@ -465,7 +539,9 @@ describe('J: Docker', () => {
       const table = within(screen.getByRole('table', { name }));
       expect(table.getAllByRole('columnheader')).toHaveLength(3);
       expect(table.getByRole('cell', { name: /^No node/ })).toBeTruthy();
-      expect(screen.queryByRole('navigation', { name })).toBeNull();
+      const pages = within(screen.getByRole('navigation', { name }));
+      expect(pages.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
+      expect((pages.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
     }
   });
 

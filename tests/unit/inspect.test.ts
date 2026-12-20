@@ -9,7 +9,7 @@ const cell = (text: string, start: number, end: number, extra: Partial<CellRepor
 });
 
 const page = (tables: TableReport[], extra: Partial<PageReport> = {}): PageReport => ({
-  at: '', route: '#', window: { width: 1280, height: 720 }, theme: 'dark', language: 'en', scrolls: false, scrollers: [],
+  at: '', route: '#', window: { width: 1280, height: 720 }, theme: 'dark', language: 'en', scrolls: false, scrollers: [], sideways: [],
   outside: [], unreachable: [], cardRows: [], subheadings: [], wrapped: [], tables, ...extra,
 });
 
@@ -53,6 +53,20 @@ describe('design notes (report only)', () => {
     };
     const rules = checkPage(page([bad]), ctx).map(p => p.rule);
     expect(rules).toEqual(expect.arrayContaining(['TH-WRAP', 'TH-UNIT', 'ROW-CUT', 'ROW-HEIGHT']));
+  });
+  it('flags extra scroll: the page, empty space, stray pixels, a scroll in a scroll, sideways', () => {
+    const rules = (extra: Partial<PageReport>) => checkPage(page([], extra), ctx).map(p => p.rule);
+    expect(rules({})).toEqual([]);
+    // Control: a long list that scrolls on its own, for real content, is right.
+    expect(rules({ scrollers: [{ selector: '.list', overflow: 400, height: 300, blank: 0 }] })).toEqual([]);
+    expect(rules({ scrolls: true, scrollers: [{ selector: 'main', overflow: 90, height: 600, blank: 0 }] })).toEqual(['PAGE-SCROLL']);
+    expect(rules({ scrollers: [{ selector: '.list', overflow: 60, height: 300, blank: 40 }] })).toEqual(['SCROLL-BLANK']);
+    expect(rules({ scrollers: [{ selector: '.list', overflow: 9, height: 300, blank: 0 }] })).toEqual(['SCROLL-STRAY']);
+    expect(rules({ scrollers: [{ selector: '.list', overflow: 60, height: 300, blank: 0, inside: 'main' }] })).toEqual(['SCROLL-NESTED']);
+    // A long list keeps its own scroll; a page that nearly fits must fit.
+    expect(rules({ scrollers: [{ selector: '.list', overflow: 800, height: 300, blank: 12, inside: 'main' }] })).toEqual([]);
+    expect(rules({ scrollers: [{ selector: 'main.flex-1', overflow: 36, height: 600, blank: 0 }] })).toEqual(['SCROLL-STRAY']);
+    expect(rules({ sideways: [{ selector: 'document', overflow: 12, page: true }, { selector: '.strip', overflow: 50, page: false }] })).toEqual(['SCROLL-SIDEWAYS']);
   });
   it('reports a moved card after a switch', () => {
     const before = [{ selector: 'section.card#1', box: { x: 0, y: 100, width: 300, height: 200 } }];

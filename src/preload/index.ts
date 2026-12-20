@@ -55,6 +55,8 @@ import {
   type SetProtocolsRequest,
   type SetHandshakeDnsRequest,
   type NodeTestResult,
+  type PhraseWallets,
+  type WalletDraft,
   type WalletState,
   ReachRequest,
 } from '../shared/types';
@@ -197,10 +199,21 @@ const api = {
 
   wallet: {
     get: (): Promise<WalletState> => invoke(IPC.WALLET_GET),
-    create: (expected?: string | null): Promise<{ wallet: WalletState; mnemonic: string }> =>
-      invoke(IPC.WALLET_CREATE, expected),
-    restore: (mnemonic: string, expected?: string | null): Promise<WalletState> =>
-      invoke(IPC.WALLET_RESTORE, mnemonic, expected),
+    /** A new phrase to show. Nothing is saved, and the signed-in wallet stays, until `create`. */
+    draft: (expected?: string | null): Promise<WalletDraft> => invoke(IPC.WALLET_DRAFT, expected),
+    discardDraft: (): Promise<void> => invoke(IPC.WALLET_DRAFT_DISCARD),
+    /** Saves the drafted wallet and signs it in, once its phrase was checked. */
+    create: (address: string, expected?: string | null): Promise<WalletState> =>
+      invoke(IPC.WALLET_CREATE, address, expected),
+    /** `path`: an address of `phraseWallets` other than the standard one. */
+    restore: (mnemonic: string, expected?: string | null, path?: string): Promise<WalletState> =>
+      invoke(IPC.WALLET_RESTORE, mnemonic, expected, path),
+    phraseWallets: (mnemonic: string): Promise<PhraseWallets> => invoke(IPC.WALLET_PHRASE_WALLETS, mnemonic),
+    /** The signed-in wallet's phrase. `password`: needed when an app password is set. */
+    revealPhrase: (password?: string): Promise<string> => invoke(IPC.WALLET_REVEAL_PHRASE, password),
+    phraseChecked: (address: string): Promise<WalletState> => invoke(IPC.WALLET_PHRASE_CHECKED, address),
+    /** Renames a wallet file that does not open. No `path`: it opened after all. */
+    setAsideUnreadable: (): Promise<{ path?: string; wallet: WalletState }> => invoke(IPC.WALLET_SET_ASIDE),
     refreshBalance: (): Promise<WalletState> => invoke(IPC.WALLET_REFRESH_BALANCE),
     send: (req: SendTxRequest): Promise<SendTxResult> => invoke(IPC.WALLET_SEND, req),
     qrSvg: (text: string): Promise<string> => invoke(IPC.WALLET_QR, text),

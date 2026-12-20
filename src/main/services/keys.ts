@@ -54,9 +54,33 @@ export function slip10Derive(seed: Uint8Array, path: string): Buffer {
   return key;
 }
 
-export function keypairFromMnemonic(phrase: string): Keypair {
+/** `solana-keygen` without a path: the first half of the phrase's seed is the key. */
+export const KEYGEN_PATH = 'solana-keygen';
+
+/**
+ * The addresses wallets make from one phrase. This app's own wallets are always the first; the others are for a
+ * phrase that comes from somewhere else, and for the 2nd to 5th account of Phantom and Solflare.
+ */
+export const WALLET_PATHS: { path: string; account?: number }[] = [
+  { path: SOLANA_HD_PATH },
+  { path: "m/44'/501'/0'" },
+  { path: "m/44'/501'" },
+  { path: KEYGEN_PATH },
+  ...[2, 3, 4, 5].map((account) => ({ path: `m/44'/501'/${account - 1}'/0'`, account })),
+];
+
+const atPath = (seed: Uint8Array, path: string): Keypair =>
+  Keypair.fromSeed(path === KEYGEN_PATH ? seed.slice(0, 32) : slip10Derive(seed, path));
+
+export function keypairFromMnemonic(phrase: string, path = SOLANA_HD_PATH): Keypair {
+  if (!WALLET_PATHS.some((p) => p.path === path)) throw new Error('Unknown kind of address for a recovery phrase.');
+  return atPath(mnemonicToSeedSync(normalizeMnemonic(phrase), ''), path);
+}
+
+/** Every address of WALLET_PATHS for one phrase (the slow phrase step runs once). */
+export function phraseAddresses(phrase: string): { path: string; account?: number; address: string }[] {
   const seed = mnemonicToSeedSync(normalizeMnemonic(phrase), '');
-  return Keypair.fromSeed(slip10Derive(seed, SOLANA_HD_PATH));
+  return WALLET_PATHS.map((p) => ({ ...p, address: atPath(seed, p.path).publicKey.toBase58() }));
 }
 
 // ─── Node keys from the wallet phrase ───

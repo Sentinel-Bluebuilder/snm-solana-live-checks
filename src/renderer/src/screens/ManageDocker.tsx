@@ -1,3 +1,4 @@
+import { DataViewport } from '../components/DataViewport';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useKeptState } from '../lib/kept-answers';
 import { PageHeader } from '../components/PageHeader';
@@ -183,7 +184,7 @@ export function ManageDocker() {
 
   if (loaded && !reachable) {
     return (
-      <div className="sy-page docker-page">
+      <div className="sy-page docker-page data-page">
         <PageHeader title={t('Manage Docker')} subtitle={t('Docker runs the nodes on this computer.')} right={refresh} />
         <DockerOff
           overview={overview}
@@ -198,7 +199,7 @@ export function ManageDocker() {
   }
 
   return (
-    <div className="sy-page docker-console">
+    <div className="sy-page docker-console data-page">
       <PageHeader title={t('Manage Docker')} subtitle={t('Docker runs the nodes on this computer.')} right={<>
         {canForceQuit && <ForceQuitButton busy={busy} onForceQuit={onForceQuit} />}
         {refresh}
@@ -207,10 +208,7 @@ export function ManageDocker() {
       <StatusCard overview={overview} loaded={loaded} />
 
       {!loaded || !overview ? (
-        <div className="sy-cols">
-          <div className="card skeleton loading-region" style={{ height: 220 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-          <div className="card skeleton loading-region" style={{ height: 220 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
-        </div>
+        <div className="card skeleton loading-region data-panel" role="status" aria-busy="true" aria-label={t('Loading…')} />
       ) : (
         <>
           <StorageCard revision={storageRevision} />
@@ -352,7 +350,7 @@ function DockerOff({
         )}
       </section>
 
-      <section className="card docker-nodes">
+      <section className="card docker-nodes data-panel">
         <header>
           <h2>{rich('Local nodes <0/>', undefined, [<span className="docker-count">{nodes.length}</span>])}</h2>
           <button className="btn btn-ghost btn-sm" onClick={() => navigate({ name: 'nodes' })}>
@@ -472,7 +470,7 @@ function InventoryTable({ headingId, columns, empty, pager, children }: {
 }) {
   return (
     <>
-      <div className="docker-inventory-scroll" key={`${pager.page}:${pager.pageSize}`}>
+      <DataViewport className="docker-inventory-scroll" empty={pager.total === 0} fullPage={pager.fullPage} key={`${pager.page}:${pager.pageSize}`}>
         <table className="tbl docker-inventory-table" aria-labelledby={headingId}>
           <thead>
             <tr>{columns.map(column => <th key={column} scope="col">{column}</th>)}</tr>
@@ -483,12 +481,10 @@ function InventoryTable({ headingId, columns, empty, pager, children }: {
             )}
           </tbody>
         </table>
-      </div>
-      {pager.total > 0 && (
-        <nav className="docker-inventory-pages" aria-labelledby={headingId}>
-          <TablePager pager={pager} compact allowJump />
-        </nav>
-      )}
+      </DataViewport>
+      <nav className="docker-inventory-pages" aria-labelledby={headingId}>
+        <TablePager pager={pager} compact />
+      </nav>
     </>
   );
 }

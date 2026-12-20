@@ -128,7 +128,7 @@ describe('B1: Earned on the Overview', () => {
     useApp.setState({ nodes: [node('a'), node('b')], nodesRead: true, liveStatuses: { a: live('a', 2), b: live('b', 0.16) } });
     render(<Overview />);
     await settle();
-    expect(screen.getByRole('button', { name: /Earned/ }).textContent).toContain(shows);
+    expect(screen.getByRole('button', { name: /^All time earnings/ }).textContent).toContain(shows);
     expect(unhandled).not.toHaveBeenCalled();
   });
 });
@@ -254,7 +254,9 @@ describe('C4: On-chain specs', () => {
     render(<OnChainSpecs />);
     await settle();
     expect(document.querySelectorAll('.sy-post')).toHaveLength(1);
-    expect(screen.queryByRole('navigation', { name: 'On-chain specs feed' })).toBeNull();
+    const pages = within(screen.getByRole('navigation', { name: 'On-chain specs feed' }));
+    expect(pages.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
+    expect((pages.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
     const flag = screen.getByRole('img', { name: 'Germany' });
     expect(flag.querySelector('img')?.getAttribute('src')).toContain('/de.svg');
     fireEvent.click(screen.getByRole('button', { name: 'Open node', description: 'alpha' }));

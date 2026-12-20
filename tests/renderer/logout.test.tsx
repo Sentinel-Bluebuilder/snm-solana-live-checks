@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from '../../src/renderer/src/App';
 import { useApp, type Route } from '../../src/renderer/src/store/app';
 import { useBatch } from '../../src/renderer/src/store/batch';
@@ -45,7 +45,10 @@ const open = (known: Record<string, unknown>) =>
 
 const api = open({
   platform: 'win32',
-  wallet: open({ get: async () => connected, refreshBalance: async () => connected, logout, onChanged: on('wallet') }),
+  wallet: open({
+    get: async () => connected ?? { address: null, balanceDVPN: 0, balanceSOL: 0, createdAt: null, hasMnemonic: false },
+    refreshBalance: async () => connected, logout, onChanged: on('wallet'),
+  }),
   nodes: open({ list, status: nodeStatus, history: nodeHistory, onChanged: on('nodes'), onLiveStatus: on('live') }),
   events: open({ list: () => connected ? events() : Promise.resolve([]), onChanged: on('events') }),
   settings: open({ get: async () => settings, chainHealth: async () => [] }),
@@ -84,7 +87,7 @@ function expectWalletCleared() {
     expect(nav.some((item) => item?.includes(label)), label).toBe(true);
   }
   expect(screen.queryByTitle('Refresh balance')).toBeNull();
-  expect(screen.getByRole('button', { name: /balance/i }).getAttribute('title')).toBe('Create or restore a wallet');
+  expect(screen.getByRole('button', { name: 'Wallet setup' }).getAttribute('title')).toBe('Create or restore a wallet');
 }
 
 beforeEach(async () => {
@@ -167,6 +170,22 @@ describe('logging out', () => {
     expect(screen.getByRole('button', { name: 'Servers' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('keeps report and inventory headers visible after logout', async () => {
+    act(() => s().navigate({ name: 'earnings' }));
+    await send('wallet', null);
+    expect(await screen.findByRole('heading', { name: 'Earnings over time' })).toBeTruthy();
+    const leaders = within(screen.getByRole('table', { name: 'Top nodes (tDVPN)' }));
+    expect(leaders.getByRole('columnheader', { name: 'Node' })).toBeTruthy();
+    expect(leaders.getByRole('cell', { name: 'No nodes yet.' })).toBeTruthy();
+    expect(screen.queryByText('secret-node')).toBeNull();
+
+    act(() => s().navigate({ name: 'nodes' }));
+    expect(screen.getByRole('group', { name: 'Time range' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Fleet actions' })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Recover nodes' }).disabled).toBe(true);
+    expect(screen.getByRole('columnheader', { name: 'Moniker' })).toBeTruthy();
+  });
+
   it('keeps the Activity page and its search in place while removing the records', async () => {
     act(() => s().navigate({ name: 'activity' }));
     await screen.findByText('secret-event');
@@ -184,6 +203,12 @@ describe('logging out', () => {
     nodeHistory.mockClear();
     act(() => s().navigate({ name: 'node-details', id: 'n1' }));
     expect(screen.getAllByText('No wallet yet').length).toBeGreaterThan(0);
+    const nodeTabs = within(screen.getByRole('navigation', { name: 'Node pages' }));
+    for (const tab of ['Earnings', 'Usage', 'Network', 'Activity', 'Wallet', 'Settings', 'Overview']) {
+      fireEvent.click(nodeTabs.getByRole('button', { name: tab }));
+      expect(nodeTabs.getByRole('button', { name: tab }).getAttribute('aria-current')).toBe('page');
+      expect(screen.queryByText('secret-node')).toBeNull();
+    }
     expect(nodeStatus).not.toHaveBeenCalled();
     expect(nodeHistory).not.toHaveBeenCalled();
 
@@ -303,7 +328,7 @@ describe('logging out', () => {
 
   it('offers wallet setup from the top bar and stays there after connecting a wallet', async () => {
     await send('wallet', null);
-    fireEvent.click(screen.getByRole('button', { name: /balance/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Wallet setup' }));
     expect(s().route).toEqual({ name: 'wallet-setup' });
     await send('wallet', wallet);
     await settle();

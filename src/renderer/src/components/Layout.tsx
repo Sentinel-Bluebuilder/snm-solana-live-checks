@@ -32,7 +32,7 @@ export function Layout({ children }: PropsWithChildren) {
           className={`flex-1 min-h-0 overflow-y-auto${animate ? ' page-transition' : ''}`}
           style={{ padding: '18px 32px var(--page-bottom-padding, 24px)' }}
         >
-          <div className={`mx-auto flex flex-col ${route.name === 'system' || route.name === 'on-chain-specs' ? 'max-w-[1520px] min-h-full' : 'max-w-[1280px]'}`}>
+          <div className={`page-body mx-auto flex flex-col ${route.name === 'system' || route.name === 'on-chain-specs' ? 'max-w-[1520px] min-h-full' : 'max-w-[1280px]'}`}>
             {children}
           </div>
         </main>

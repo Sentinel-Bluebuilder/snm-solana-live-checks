@@ -1,4 +1,8 @@
-import { numberFormat, t } from '../i18n';
+import { dateFormat, numberFormat, t } from '../i18n';
+
+const dayTime = dateFormat({ dateStyle: 'medium', timeStyle: 'short' });
+/** Day and time of something that may be older than today: a time alone makes last week's failure look like today's. */
+export const fmtDayTime = (at: number): string => (Number.isFinite(at) ? dayTime.format(at) : t('Unknown'));
 /**
  * UI-side formatters. tDVPN is the Token-2022 mint on Solana devnet (6 decimals):
  * chain amounts are base units, the UI shows display units. `fmtDVPN` renders the

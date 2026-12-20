@@ -454,7 +454,7 @@ async function start() {
     const sampleStatus = overrides.get(id)?.status;
     if (node.target === 'remote' && sampleStatus?.sshDisconnected) return {
       place: 'server', address: node.host, code: 'unknown', facts: { route: [], ownRoute: [], dns: [], missing: [], checkedAt: new Date().toISOString(), online: !sampleStatus.serverDown },
-      problem: { code: sampleStatus.serverDown ? 'failed' : 'login', message: sampleStatus.serverDown ? 'Server down' : 'SSH login required' },
+      problem: { code: sampleStatus.serverDown ? 'failed' : 'login', message: sampleStatus.serverDown ? 'Server off' : 'SSH login required' },
     } satisfies NodeNetwork;
     if (node.target === 'local') {
       const status = networkStatus();

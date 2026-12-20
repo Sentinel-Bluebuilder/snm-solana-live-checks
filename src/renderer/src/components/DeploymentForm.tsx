@@ -1,5 +1,5 @@
 import { priceProblem } from '../../../shared/price';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { keepAnswer, keptAnswer } from '../lib/kept-answers';
 import type { HostCapacity, VpnServiceType } from '../../../shared/types';
 import { fmtSpendable } from '../lib/format';
@@ -23,12 +23,13 @@ interface CapacityProps {
   dockerReachable?: boolean;
 }
 
-export function DeploymentCapacity({ capacity, pending, dockerReachable }: CapacityProps) {
+export function DeploymentCapacity({ capacity, pending, dockerReachable, modelClassName }: CapacityProps & { modelClassName?: string }) {
   return (
     <section className="dl-capacity" aria-label={t('Host capacity')}>
       <div className="cap-summary">
         <div className="cap-identity">
-          <ProcessorIdentity heading={t('Host capacity')} model={capacity.cpuModel || (pending ? t('Detecting processor…') : t('Processor unknown'))} />
+          <ProcessorIdentity heading={t('Host capacity')} model={capacity.cpuModel || (pending ? t('Detecting processor…') : t('Processor unknown'))}
+            modelClassName={modelClassName} />
         </div>
         <CapacityTable capacity={capacity} pending={pending} dockerReachable={dockerReachable} />
       </div>
@@ -83,9 +84,9 @@ export const PROTOCOL_OPTIONS: ProtocolOption[] = [
   { id: 'hysteria2', label: 'Hysteria2', logo: './brand/protocols/hysteria2.svg', caption: msg('QUIC transport'), blurb: msg('QUIC; built for lossy, long links.') },
 ];
 
-export function DeploymentProtocolPicker({ value, onChange, values, onChangeValues, compact = false, headingExtra }: {
+export function DeploymentProtocolPicker({ value, onChange, values, onChangeValues, compact = false, disabled = false }: {
   compact?: boolean;
-  headingExtra?: ReactNode;
+  disabled?: boolean;
   value: VpnServiceType;
   onChange: (next: VpnServiceType) => void;
   /**
@@ -128,11 +129,10 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
     </label>
   );
   return (
-    <fieldset className="dl-protocols" aria-labelledby={`${group}-title`}>
+    <fieldset className="dl-protocols" aria-labelledby={`${group}-title`} disabled={disabled}>
       <legend className="dl-section-title">
         <span className="dl-protocol-heading">
           <b id={`${group}-title`} className="font-medium">{multi ? t('VPN protocols') : t('VPN protocol')}</b>
-          {headingExtra}
         </span>
         {compact ? mainPicker : multi && <span>{t('one or more, one bond for all')}</span>}
       </legend>

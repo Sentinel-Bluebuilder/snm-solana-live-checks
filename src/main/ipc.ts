@@ -45,7 +45,7 @@ import { vUUID, validateSSHCredentials, validateHostPort, clampEventLimit } from
 import { forgetLogin, listSavedLogins } from './services/ssh-vault';
 import { decodeBackup, keypairFromBackup, noPhraseMessage } from './services/node-backup';
 import { isValidMnemonic, keypairToJson } from './services/keys';
-import { forgetClipboardSoon } from './services/secret-clipboard';
+import { clearSecretClipboard, forgetClipboardSoon } from './services/secret-clipboard';
 import { sealText } from './services/app-password';
 import { registerSecurityIpc } from './services/security';
 import { adoptHost, autoDiscover, recoveryServers } from './services/adopt';
@@ -74,7 +74,13 @@ import {
 } from './services/deploy';
 import {
   getWallet,
-  createWallet,
+  discardWalletDraft,
+  draftWallet,
+  saveDraftedWallet,
+  findPhraseWallets,
+  markPhraseChecked,
+  revealWalletPhrase,
+  setAsideUnreadable,
   restoreWallet,
   refreshWalletBalance,
   sendTokens,
@@ -378,10 +384,26 @@ export function registerIpcHandlers(): void {
 
   // -- Wallet ----------------------------------------------------------------
   ipcMain.handle(IPC.WALLET_GET, () => getWallet());
-  ipcMain.handle(IPC.WALLET_CREATE, (_e, expected?: string | null) => createWallet(expected));
-  ipcMain.handle(IPC.WALLET_RESTORE, async (_e, mnemonic: string, expected?: string | null) => {
+  ipcMain.handle(IPC.WALLET_DRAFT, (_e, expected?: string | null) => draftWallet(expected));
+  ipcMain.handle(IPC.WALLET_DRAFT_DISCARD, () => discardWalletDraft());
+  ipcMain.handle(IPC.WALLET_CREATE, async (_e, address: string, expected?: string | null) => {
+    const saved = await saveDraftedWallet(address, expected);
+    void clearSecretClipboard(); // a phrase copied for the backup has done its work
+    return saved;
+  });
+  ipcMain.handle(IPC.WALLET_REVEAL_PHRASE, (_e, password?: unknown) => {
+    enforceRate('wallet-reveal', 5, 0.2);
+    return revealWalletPhrase(password);
+  });
+  ipcMain.handle(IPC.WALLET_PHRASE_CHECKED, (_e, address: string) => markPhraseChecked(address));
+  ipcMain.handle(IPC.WALLET_SET_ASIDE, () => setAsideUnreadable());
+  ipcMain.handle(IPC.WALLET_PHRASE_WALLETS, (_e, mnemonic: string) => {
     if (typeof mnemonic !== 'string' || mnemonic.length > 4096) throw new Error('Invalid recovery phrase.');
-    const w = await restoreWallet(mnemonic, expected);
+    return findPhraseWallets(mnemonic);
+  });
+  ipcMain.handle(IPC.WALLET_RESTORE, async (_e, mnemonic: string, expected?: string | null, path?: string) => {
+    if (typeof mnemonic !== 'string' || mnemonic.length > 4096) throw new Error('Invalid recovery phrase.');
+    const w = await restoreWallet(mnemonic, expected, { path });
     autoDiscover('wallet restored'); // NM032: a re-imported wallet finds its nodes again
     return w;
   });

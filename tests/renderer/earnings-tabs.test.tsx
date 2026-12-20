@@ -8,7 +8,6 @@ import userEvent from '@testing-library/user-event';
 import type { DeployedNode, EarningsSummary, PaymentsAnswer } from '../../src/shared/types';
 import type { LeaseRow, PaymentRow, PlanRow, SubscriptionsView } from '../../src/shared/payments';
 import { Earnings } from '../../src/renderer/src/screens/Earnings';
-import { NodeEarningsFacts } from '../../src/renderer/src/components/NodeEarnings';
 import { useApp } from '../../src/renderer/src/store/app';
 
 /**
@@ -70,7 +69,7 @@ function setup(f: Fixture = {}) {
   (globalThis as unknown as { window: { api: unknown } }).window.api = {
     earnings: api,
     events: { onChanged: () => () => undefined },
-    nodes: { list: vi.fn().mockResolvedValue([]), status: vi.fn().mockRejectedValue(new Error('offline')) },
+    nodes: { list: vi.fn().mockResolvedValue([]), status: vi.fn().mockRejectedValue(new Error('offline')), onLiveStatus: () => () => undefined },
   };
   const node = { id: 'n1', name: 'paris-1', moniker: 'paris-1', target: 'remote', status: 'online', createdAt: new Date(NOW - 40 * DAY).toISOString(), registeredOnChain: true } as DeployedNode;
   useApp.setState({
@@ -107,6 +106,17 @@ it('keeps the Earnings header and tab focus when switching from Nodes to Direct 
 });
 
 describe('P2P payments tab', () => {
+  it.each([
+    ['p2p', 'p2p', 'P2P earnings over time'],
+    ['subscriptions', 'subscription', 'Subscription earnings over time'],
+  ] as const)('keeps the chart controls on a scoped %s report', async (tab, payment, heading) => {
+    const api = setup();
+    render(<Earnings report={{ name: 'earnings', tab, range: '30d', nodeId: 'n1' }} />);
+    const chart = within(await screen.findByRole('region', { name: heading }));
+    await userEvent.click(chart.getByRole('button', { name: 'Hosting' }));
+    expect(api.summary).toHaveBeenCalledWith({ range: '30d', payment, split: 'hosting', nodeId: 'n1' });
+  });
+
   it('ranks nodes by direct earnings and keeps chart splits scoped to P2P', async () => {
     const api = setup();
     api.nodes.mockResolvedValue([
@@ -355,22 +365,5 @@ describe('Subscriptions tab', () => {
   it('offers a retry when nothing could be read', async () => {
     await open('Subscriptions', { view: new Error('offline') });
     expect(await screen.findByRole('button', { name: /Retry|Try again/ })).toBeTruthy();
-  });
-});
-
-describe('Node page', () => {
-  it('names the plans of the node and the income to expect', async () => {
-    setup();
-    render(<NodeEarningsFacts nodeId="n1" />);
-    expect(await screen.findByText('In these plans')).toBeTruthy();
-    expect(screen.getByTitle(PLAN_A)).toBeTruthy();
-    expect(screen.getByText('70.56 tDVPN')).toBeTruthy();
-  });
-
-  it('shows no plans for a node that is in none', async () => {
-    const api = setup();
-    render(<NodeEarningsFacts nodeId="other" />);
-    await vi.waitFor(() => expect(api.subscriptions).toHaveBeenCalled());
-    expect(screen.queryByText('In these plans')).toBeNull();
   });
 });

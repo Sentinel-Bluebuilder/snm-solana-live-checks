@@ -106,25 +106,27 @@ describe('the Network tab of a node', () => {
     expect(card.getByText('Reachable')).toBeTruthy();
   });
 
-  it('without a login keeps every field in place, warns, and offers to reconnect', async () => {
+  it('offers reconnection in the Connection card when there is no login', async () => {
     const { card } = mount({}, server({ problem: { code: 'login' }, facts: facts({ adapter: undefined, details: undefined, localIp: undefined, latencyMs: undefined, dns: [] }) }));
-    const warning = within(await card.findByRole('alert'));
-    expect(warning.getByRole('heading', { name: 'This server is not connected' })).toBeTruthy();
+    const connection = within(card.getByRole('region', { name: 'Connection' }));
+    const reconnect = await connection.findByRole('button', { name: /Reconnect server/ });
+    expect(card.queryByRole('alert')).toBeNull();
     expect(card.getByText('Example Cloud, DE')).toBeTruthy();
     expect(FIELDS.map((label) => field(card, label))).toEqual(FIELDS.map(() => 'Not known'));
-    await userEvent.click(warning.getByRole('button', { name: /Reconnect server/ }));
+    expect(within(card.getByRole('region', { name: 'Node ports' })).getByRole('button', { name: 'Test public port' })).toBeTruthy();
+    await userEvent.click(reconnect);
     // The window opens with this server selected, also when the app does not list it.
     expect(within(await card.findByRole('dialog')).getByRole('button', { name: 'Connect' })).toBeTruthy();
   });
 
   it('reads the server as soon as it is reconnected', async () => {
     const { api, card, sshConnected, nodeChanged } = mount({}, server({ problem: { code: 'login' } }));
-    await card.findByText('This server is not connected');
+    await card.findByRole('button', { name: /Reconnect server/ });
     expect(api.node).toHaveBeenCalledTimes(1);
     sshConnected.mockResolvedValue(true);
     api.node.mockResolvedValue(server());
     nodeChanged();
-    await waitFor(() => expect(card.queryByText('This server is not connected')).toBeNull());
+    await waitFor(() => expect(card.queryByRole('button', { name: /Reconnect server/ })).toBeNull());
     expect(api.node).toHaveBeenCalledTimes(2);
   });
 

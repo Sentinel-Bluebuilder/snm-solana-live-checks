@@ -4,6 +4,7 @@ import { sampleChainHealth, sampleRpcUsage, sampleSystemReport, sampleSystemStat
 import { sampleRecovery } from '../../tools/report-simulation/recovery';
 import { sampleNodeState } from '../../tools/report-simulation/node-state';
 import type { SimulationState } from '../../src/shared/simulation-states';
+import { serverAttention } from '../../src/shared/node-health';
 import type { DeployedNode, NodeLiveStatus } from '../../src/shared/types';
 
 describe('sample server recovery', () => {
@@ -78,6 +79,47 @@ describe('sample server recovery', () => {
     expect(sample('normal').connect('203.0.113.76', 22).outcome).toBe('host-key-changed');
   });
 
+  it.each(['normal', 'large'] as const)('starts %s with wallet recovery and a connected managed server', variant => {
+    const managed = { ...node, host: '192.0.2.80', sshPort: 22 };
+    const fleet = sampleRecovery(variant, now, identity, identity, {
+      nodes: [managed], statuses: new Map([[managed.id, status]]), overrides: new Map(), changed: vi.fn(),
+    });
+    expect(fleet.discovered()).toHaveLength(51);
+    expect(fleet.statusAt(managed.id)?.sshDisconnected).toBeUndefined();
+    expect(fleet.sshConnected(managed.id)).toBe(true);
+    expect(fleet.servers()).toContainEqual(expect.objectContaining({ host: managed.host, listedWaiting: 0, connected: true }));
+  });
+
+  it.each(['normal', 'large'] as const)('seeds wallet recovery, login and offline warnings together in %s Simulation', variant => {
+    const hosts = [2, 3, 4, 5, 6, 7, 8, 2, 2, 3];
+    const nodes = hosts.map((host, i) => ({
+      ...node, id: String(i), moniker: `Managed ${i}`, host: `192.0.2.${host}`, sshPort: host === 2 ? 2222 : 22,
+    }));
+    const statuses = new Map(nodes.map(node => [node.id, { ...status, nodeId: node.id }]));
+    const fleet = sampleRecovery(variant, now, identity, identity, { nodes, statuses, overrides: new Map(), changed: vi.fn() });
+    const attention = () => serverAttention(fleet.displayed(), Object.fromEntries(nodes.map(node => [node.id, fleet.statusAt(node.id)])));
+
+    expect(fleet.discovered()).toHaveLength(51);
+    expect(attention().login.endpoints).toEqual([
+      { host: nodes[0].host, port: 2222, nodes: 3 },
+      { host: nodes[1].host, port: 22, nodes: 2 },
+    ]);
+    expect(attention().down.hosts).toEqual(nodes.slice(2, 6).map(node => node.host));
+    expect(fleet.sshConnected(nodes[6].id)).toBe(true);
+    expect(fleet.connect(nodes[2].host, 22).outcome).toBe('not-answering');
+    expect(fleet.connect(nodes[0].host, 22).outcome).toBe('not-answering');
+    expect(fleet.connect(nodes[0].host, 2222)).toMatchObject({
+      outcome: 'reconnected', alreadyListed: ['Managed 0', 'Managed 7', 'Managed 8'],
+    });
+    expect(attention().login.nodes).toBe(2);
+    expect(fleet.connect(nodes[1].host, 22)).toMatchObject({
+      outcome: 'reconnected', alreadyListed: ['Managed 1', 'Managed 9'],
+    });
+    expect(attention().login.nodes).toBe(0);
+    expect(attention().down.hosts).toHaveLength(4);
+    expect(fleet.discovered()).toHaveLength(51);
+  });
+
   it('restores a listed node in place and sends its new status', () => {
     const fleet = sample('normal', 'sshLogin');
     expect(fleet.sshConnected('unknown')).toBe(false);
@@ -107,7 +149,7 @@ describe('sample server recovery', () => {
     expect(retry.retryRemoval(node.id)).toEqual({ ok: true });
     expect(retry.nodeAt(node.id)).toBeUndefined();
     const down = sample('normal', 'cleanupDown');
-    expect(down.retryRemoval(node.id)).toMatchObject({ ok: false, error: 'Server down' });
+    expect(down.retryRemoval(node.id)).toMatchObject({ ok: false, error: 'Server off' });
     expect(down.forgetServer(node.id)).toEqual({ ok: true });
     expect(down.nodeAt(node.id)).toBeUndefined();
   });

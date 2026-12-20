@@ -3,7 +3,7 @@ import { useKeptState } from '../lib/kept-answers';
 import { MIcon } from './MIcon';
 import { InfoTip } from './InfoTip';
 import { useApp } from '../store/app';
-import { fmtDVPNExact } from '../lib/format';
+import { fmtDayTime, fmtDVPNExact } from '../lib/format';
 import { intlLocale, msg, t } from '../i18n';
 
 type Status = Awaited<ReturnType<typeof window.api.nodes.testEscrow>>;
@@ -70,7 +70,7 @@ export function TestEscrowCard() {
         </div>
         {st.lastError && (
           <div role="alert" style={{ color: 'var(--red)' }}>
-            {t('Last try ({value}) failed: {lastError}', { value: new Date(st.lastError.at).toLocaleTimeString(intlLocale()), lastError: t(st.lastError.message) })}
+            {t('Last try ({value}) failed: {lastError}', { value: fmtDayTime(st.lastError.at), lastError: t(st.lastError.message) })}
           </div>
         )}
       </div>

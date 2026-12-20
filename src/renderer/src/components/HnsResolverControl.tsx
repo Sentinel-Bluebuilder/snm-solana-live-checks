@@ -48,7 +48,7 @@ export function hnsState(node: DeployedNode, status: NodeLiveStatus | null): {
   }
   if (status?.hnsdRunning === true) return { label: t('Running, users not routed (Restart to update the node image)'), tone: 'warn' };
   if (status?.hnsdRunning === false) return { label: t('Not running'), tone: 'err' };
-  return { label: t('On'), tone: 'warn' }; // enabled, not probed yet (node stopped or first poll)
+  return { label: t('On'), tone: 'muted' }; // enabled, not probed yet (node stopped or first poll)
 }
 
 const CHIP: Record<'ok' | 'warn' | 'err' | 'muted', string> = {
@@ -101,7 +101,7 @@ export function HnsResolverControl({ node, status }: { node: DeployedNode; statu
     try {
       const r = await window.api.nodes.setHandshakeDns({ nodeId: node.id, enabled: next });
       if (!r.ok) throw new Error(r.error);
-      pushToast({ title: (next ? t('HNS resolver on') : t('HNS resolver off')), body: next ? t('The resolver is running.') : t('The resolver is stopped.'), tone: 'success' });
+      pushToast({ title: (next ? t('HNS resolver on') : t('HNS resolver off')), body: node.status === 'offline' ? t('The node starts with the new setting.') : next ? t('The resolver is running.') : t('The resolver is stopped.'), tone: 'success' });
     } catch (e) {
       pushToast({ title: t('HNS resolver change failed'), body: (e as Error).message, tone: 'error' });
     } finally {

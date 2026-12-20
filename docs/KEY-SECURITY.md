@@ -31,6 +31,10 @@ Sources: [Electron security checklist](https://github.com/electron/electron/blob
 | A node cannot lead the app to other files of its server | `node-home-files.ts`: the node container writes to its own folder as root, so it can put a link there. Root steps on a server go into the folder first, check that it is the real one, and refuse a link; a file is checked after it is opened |
 | Router forwards close with their node | `router-ports.ts`: at most 31 ports per request, only forwards to this computer are removed, the ranges opened are written down and closed when the node is removed |
 | Provider keys stay out of logs | `redactUrlKeys`: keys in a URL path (`…/v2/<key>`) are hidden like keys in a query |
+| A new wallet counts only once its phrase was checked | `wallet.ts` `draftWallet` / `saveDraftedWallet`: until the words typed back are right, the phrase is only in memory and the wallet signed in before stays. The CLI's `wallet.create` has no check and saves at once |
+| The wallet phrase can be shown again | Wallet page, `revealWalletPhrase`: needs the app password when one is set, window only, never the CLI. A wallet whose copy was never checked (`phraseChecked`) shows a notice there |
+| A wallet file that does not open is never deleted | `setAsideUnreadable` renames it to `wallet.secret.unreadable-…`, only when it really does not open; a new file must open again before it replaces the old one |
+| A phrase from another wallet opens the right address | `keys.ts` `WALLET_PATHS`: the restore page asks when another address of the phrase has funds, or when Solana cannot be read |
 | A wallet is never replaced silently | `wallet.create`, `restore` and `importKey` refuse while another wallet is signed in |
 
 ## Known limits

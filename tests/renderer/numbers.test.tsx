@@ -73,7 +73,11 @@ const show = async (page: React.ReactElement): Promise<string> => {
   await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
   return document.body.textContent ?? '';
 };
-const rowOf = (id: string) => screen.getAllByText(`name-${id}`)[0]!.closest('tr, button')!.textContent ?? '';
+// The whole table row first: a node's name inside it is a button of its own.
+const rowOf = (id: string) => {
+  const name = screen.getAllByText(`name-${id}`)[0]!;
+  return (name.closest('tr') ?? name.closest('button'))!.textContent ?? '';
+};
 const reading = (label: string) => screen.getByText(label).parentElement!.textContent ?? '';
 
 describe('revenue that was not read is not 0', () => {

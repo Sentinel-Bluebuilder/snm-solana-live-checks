@@ -26,7 +26,7 @@ export type SubscriptionTableView = 'provider' | 'node' | 'unleased' | 'payments
 
 export interface NodeReportState {
   range?: import('../../../shared/types').EarningsRange;
-  earnings?: Pick<Extract<Route, { name: 'earnings' }>, 'tab' | 'historyView' | 'subscriptionTable'>;
+  earnings?: Pick<Extract<Route, { name: 'earnings' }>, 'tab' | 'historyView' | 'subscriptionTable' | 'split'>;
   usage?: Pick<Extract<Route, { name: 'usage' }>, 'tab' | 'view' | 'historyView'>;
 }
 
@@ -51,7 +51,7 @@ export type Route =
   | { name: 'deploy-ssh-batch' }
   | { name: 'progress'; jobId: string; moniker: string; origin?: 'local' | 'ssh' }
   | ReportReturn<'all'|'local'|'cloud'|'removed', 'moniker'|'users'|'bytes'|'tx'|'rx'|'seconds'|'sessions'|'lastUsedAt'> & { name: 'usage'; nodeId?:string; moniker?:string; tab?:'Overview'|'Nodes'|'Users'|'Sessions'|'History'; view?:import('../../../shared/usage').UsageQuery }
-  | ReportReturn<'all'|'local'|'cloud'|'removed'|'unknown'|'idle', 'moniker'|'earned'|'p2p'|'subscription'|'bytes'|'perGb'|'waiting'|'ready'> & { name: 'earnings'; nodeId?:string; moniker?:string; tab?:'all'|'nodes'|'p2p'|'subscriptions'|'withdrawals'|'history'|'fees'|'details'; range?:import('../../../shared/types').EarningsRange; subscriptionTable?: SubscriptionTableView; feeNodes?: ReportListState<'moniker'|'paid'|'fee'|'net'|'count'|'rate'> }
+  | ReportReturn<'all'|'local'|'cloud'|'removed'|'unknown'|'idle', 'moniker'|'earned'|'p2p'|'subscription'|'bytes'|'perGb'|'waiting'|'ready'> & { name: 'earnings'; nodeId?:string; moniker?:string; tab?:'all'|'nodes'|'p2p'|'subscriptions'|'withdrawals'|'history'|'fees'|'details'; range?:import('../../../shared/types').EarningsRange; split?:import('../../../shared/types').EarningsSplit; subscriptionTable?: SubscriptionTableView; feeNodes?: ReportListState<'moniker'|'paid'|'fee'|'net'|'count'|'rate'> }
   | { name: 'wallet' }
   | { name: 'settings'; section?: 'network' | 'runtime' | 'app' | 'servers' }
   | { name: 'manage-docker' }
@@ -69,14 +69,29 @@ export interface Toast {
   body?: string;
   tone?: 'success' | 'error' | 'warn' | 'info';
   durationMs?: number;
+  /** A path, an address or a command, set in mono under the detail. Never translated. */
+  data?: string;
+  /** Work in progress: a spinner stands in place of the icon. */
+  busy?: boolean;
+  /** One next step, as a small button. Pressing it also closes the toast. */
+  action?: { label: string; onClick: () => void };
 }
 
 export interface ConfirmPrompt {
+  variant?: 'wallet-logout';
   withdrawalAmount?: string;
   id: string;
   title: string;
   body?: string;
   tone?: 'info' | 'warning' | 'danger';
+  /** Icon of the red tile beside the title. Destructive prompts only; defaults to the bin. */
+  icon?: string;
+  /** The things acted on, by name, under the title. */
+  names?: string;
+  /** What happens, as label and value rows. A third entry of 'mono' sets the value in mono. */
+  facts?: Array<[label: string, value: string, mono?: 'mono']>;
+  /** The one thing that is lost or cannot be undone. Yellow, one line. */
+  warn?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   /** When set, user must type this string to enable the confirm button. */
@@ -146,6 +161,7 @@ interface AppState {
   nodes: DeployedNode[];
   /** True once this wallet's node list has been read: before that, an empty list means "not read", not "no nodes". */
   nodesRead: boolean;
+  nodesReadFailed: boolean;
   /** Nodes of other wallets on this computer: what a new local node must keep clear of. */
   otherLocal: Array<Pick<DeployedNode, 'port' | 'portCount' | 'removalStage'>>;
   refreshNodes: () => Promise<void>;
@@ -307,6 +323,8 @@ function showCompletedDeploy(progress: DeployProgress): void {
   useApp.setState({ liveStatuses: { ...state.liveStatuses, [nodeId]: status } });
 }
 
+let latestNodeListRead = 0;
+
 export const useApp = create<AppState>((set, get) => ({
   route: { name: 'wallet-setup' },
   history: [],
@@ -345,7 +363,7 @@ export const useApp = create<AppState>((set, get) => ({
     waitingStatuses = {};
     cliPendingPollBySource.clear();
     set({
-      wallet, walletEpoch: get().walletEpoch + 1, nodes: [], nodesRead: false, otherLocal: [], events: [], liveStatuses: {}, nodeHistory: {},
+      wallet, walletEpoch: get().walletEpoch + 1, nodes: [], nodesRead: false, nodesReadFailed: false, otherLocal: [], events: [], liveStatuses: {}, nodeHistory: {},
       cliOutput: [INITIAL_CLI_ENTRY], cliHistory: [], progress: null, progressAt: null, deployLogs: {},
       seedAck: {}, seedShowRequested: null,
       toasts: [], confirmPrompt: null, history: [],
@@ -382,22 +400,26 @@ export const useApp = create<AppState>((set, get) => ({
 
   nodes: [],
   nodesRead: false,
+  nodesReadFailed: false,
   otherLocal: [],
   refreshNodes: async () => {
     const { wallet, walletEpoch } = get();
     if (!wallet?.address) return;
+    const readId = ++latestNodeListRead;
     try {
       const nodes = await window.api.nodes.list();
-      if (get().walletEpoch !== walletEpoch) return;
+      if (get().walletEpoch !== walletEpoch || readId !== latestNodeListRead) return;
       const ids = new Set(nodes.map((n) => n.id));
       set((s) => ({
         nodes,
         nodesRead: true,
+        nodesReadFailed: false,
         liveStatuses: Object.fromEntries(Object.entries(s.liveStatuses).filter(([id]) => ids.has(id))),
       }));
     } catch (e) {
       // eslint-disable-next-line no-console
       console.warn('[refreshNodes]', e);
+      if (get().walletEpoch === walletEpoch && readId === latestNodeListRead) set({ nodesReadFailed: true });
     }
     // Not waited for: the list does not need it, and the deploy itself checks ports and slots again before paying.
     void (async () => {

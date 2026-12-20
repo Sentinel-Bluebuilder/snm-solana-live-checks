@@ -5,7 +5,7 @@ import { CountryFlag } from '../components/CountryFlag';
 import { ProcessorIdentity, NodeShare } from '../components/HardwareSnapshot';
 import { MIcon } from '../components/MIcon';
 import { PageHeader } from '../components/PageHeader';
-import { PAGE_SIZES, TablePager, usePager } from '../components/TablePager';
+import { TablePager, usePager } from '../components/TablePager';
 import { useApp } from '../store/app';
 import { KIND_ICON } from '../lib/events';
 import { countryName } from '../lib/country-name';
@@ -26,10 +26,14 @@ export function OnChainSpecs() {
   const nodes = useApp((s) => s.nodes);
   const navigate = useApp((s) => s.navigate);
 
-  // Last answers show at once after a reload or a return here, and are read again underneath (screen audit 2026-12-16).
-  const [report, setReport] = useKeptState<LocalSystemReport | null>('system:report', null);
-  const [docker, setDocker] = useKeptState<DockerOverview | null>('system:docker', null);
+  // The last answers show at once after a reload or a return here, and are read again underneath (screen audit
+  // 2026-12-16). Kept as one pair: what is published depends on both (Docker's limits when it answers), and a
+  // report kept without its Docker answer showed this computer's 16 cores and then Docker's 8 (god mode, 2026-12-17).
+  const [read, setRead] = useKeptState<{ report: LocalSystemReport; docker: DockerOverview | null } | null>('specs:system', null);
+  const report = read?.report ?? null;
+  const docker = read?.docker ?? null;
   const [refreshing, setRefreshing] = useState(false);
+  const [systemFailed, setSystemFailed] = useState(false);
 
   const [events, setEvents] = useKeptState<AppEvent[]>('events:all', []);
   const [loadingEvents, setLoadingEvents] = useState(() => keptAnswer('events:all') === undefined);
@@ -43,9 +47,10 @@ export function OnChainSpecs() {
         window.api.system.report(),
         window.api.docker.overview().catch(() => null),
       ]);
-      setReport(r);
-      setDocker(d);
+      setRead({ report: r, docker: d });
+      setSystemFailed(false);
     } catch (e) {
+      setSystemFailed(true);
       pushToast({
         title: t('Could not read this computer'),
         body: e instanceof Error ? e.message : String(e),
@@ -54,7 +59,7 @@ export function OnChainSpecs() {
     } finally {
       setRefreshing(false);
     }
-  }, [pushToast]);
+  }, [pushToast, setRead]);
 
   const [eventsFailed, setEventsFailed] = useState(false);
   const loadEvents = useCallback(async () => {
@@ -135,6 +140,11 @@ export function OnChainSpecs() {
 
       {report ? (
         <SnapshotCard report={report} docker={docker} />
+      ) : systemFailed ? (
+        <div className="card empty-state" role="alert">
+          <div className="empty-state-title">{t('Could not read this computer')}</div>
+          <button type="button" className="btn btn-secondary" disabled={refreshing} onClick={() => void loadSystem()}>{t('Retry')}</button>
+        </div>
       ) : (
         <div className="card skeleton loading-region" style={{ minHeight: 150 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
       )}
@@ -150,25 +160,25 @@ export function OnChainSpecs() {
               <h2 className="card-title" id="specs-feed-title">{t('On-chain specs feed')}</h2>
             </div>
             <div className="sy-caption">
-              {pager.total === 0
+              {loadingEvents ? t('Loading…') : eventsFailed ? t('Not available') : pager.total === 0
                 ? t('No posts yet')
                 : pager.total === 1
                   ? t('{specsEvents} post', { specsEvents: formattedTotal })
                   : t('{specsEvents} posts', { specsEvents: formattedTotal })}
             </div>
           </div>
-          <div className="sy-scroll flex-1" ref={feedScroll}>
-            {loadingEvents && events.length === 0 ? (
-              <div className="loading-state">{t('Loading…')}</div>
-            ) : eventsFailed && events.length === 0 ? (
-              <div className="sy-empty" role="alert">
+          <div className="sy-scroll data-viewport flex-1" data-empty={pager.total === 0 || undefined} data-full-page={pager.fullPage || undefined} ref={feedScroll}>
+            {loadingEvents && pager.total === 0 ? (
+              <div className="loading-state data-state" role="status">{t('Loading…')}</div>
+            ) : eventsFailed && pager.total === 0 ? (
+              <div className="sy-empty data-state" role="alert">
                 <div className="empty-state-title">{t('The activity record could not be read')}</div>
                 <button type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 8 }} onClick={() => void loadEvents()}>
                   {t('Retry')}
                 </button>
               </div>
             ) : specsEvents.length === 0 ? (
-              <div className="sy-empty">
+              <div className="sy-empty data-state" role="status">
                 <div className="empty-state-title">{t('No specs posted yet')}</div>
                 <div className="sy-text" style={{ color: 'var(--text-dim)' }}>
                   {t('Deploy a node and its specs post appears here.')}
@@ -194,11 +204,9 @@ export function OnChainSpecs() {
               </ul>
             )}
           </div>
-          {pager.total > PAGE_SIZES[0] && (
-            <nav className="shrink-0" aria-label={t('On-chain specs feed')}>
-              <TablePager pager={pager} compact />
-            </nav>
-          )}
+          <nav className="shrink-0" aria-label={t('On-chain specs feed')}>
+              <TablePager pager={pager} compact status={pager.total > 0 ? undefined : eventsFailed ? 'unavailable' : loadingEvents ? 'loading' : undefined} />
+          </nav>
         </section>
       </div>
     </div>
@@ -219,14 +227,14 @@ function SpecsPost({ event, node, onOpen }: { event: AppEvent; node?: DeployedNo
 
   return (
     <li className="sy-post">
-      <div className="sy-post-icon" aria-hidden="true"><Icon size={16} weight="regular" /></div>
+      <div className="sy-post-icon" aria-hidden="true"><Icon size={22} weight="light" /></div>
       <div className="sy-post-content">
         <div className="sy-row-title">{t('Hardware specs published')}</div>
         <div className="sy-post-node sy-caption">
           <span className="sy-post-flag" role="img" aria-label={location} title={location}>
             <CountryFlag code={code} />
           </span>
-          <bdi id={nameId} dir="auto">{name}</bdi>
+          <bdi id={nameId} className="node-name-label" dir="auto" title={name}>{name}</bdi>
         </div>
         {detail && <div className="sy-caption">{detail}</div>}
         <div className="sy-post-meta">
@@ -286,7 +294,7 @@ function Fact({ icon, title, text }: { icon: string; title: string; text: React.
   return (
     <div className="sy-fact">
       <dt className="sy-row-title">
-        <span className="sy-post-icon" aria-hidden="true"><MIcon name={icon} size={16} /></span>
+        <span className="sy-post-icon" aria-hidden="true"><MIcon name={icon} size={22} weight={300} /></span>
         <span>{title}</span>
       </dt>
       <dd className="sy-caption">{text}</dd>
@@ -355,6 +363,7 @@ function MemoCard({
       setTimeout(() => setCopied(false), 1400);
     } catch (err) {
       console.warn('[specs] clipboard unavailable', (err as Error).message);
+      useApp.getState().pushToast({ tone: 'error', title: t('Could not copy'), body: t('Select the text to copy it manually.') });
     }
   };
   return (
@@ -369,7 +378,7 @@ function MemoCard({
       </div>
       <div className="sy-section">
         <div className="sy-memo-code">
-          <pre className="sy-code" dir="ltr"><code>{memo}</code></pre>
+          <pre className="sy-code" dir="ltr" tabIndex={0}><code>{memo}</code></pre>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
@@ -395,7 +404,7 @@ function Field({ k, desc, v }: { k: string; desc: string; v: string }) {
   return (
     <div className="sy-field">
       <dt><code className="sy-field-key">{k}</code><span>{desc}</span></dt>
-      <dd className="sy-text sy-num sy-field-val">{v}</dd>
+      <dd className="sy-text sy-num sy-field-val"><span className="row-text" title={v} dir="auto">{v}</span></dd>
     </div>
   );
 }

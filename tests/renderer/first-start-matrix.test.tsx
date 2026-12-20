@@ -30,7 +30,8 @@ beforeEach(() => {
   unhandled.mockReset();
   process.on('unhandledRejection', unhandled);
   api.wallet = {
-    create: vi.fn().mockResolvedValue({ wallet, mnemonic: PHRASE }), restore: vi.fn().mockResolvedValue(wallet), importKey: vi.fn().mockResolvedValue(wallet),
+    get: vi.fn().mockResolvedValue({ address: null }), phraseWallets: vi.fn().mockResolvedValue({ read: true, wallets: [] }),
+    draft: vi.fn().mockResolvedValue({ address: ADDRESS, mnemonic: PHRASE }), discardDraft: vi.fn().mockResolvedValue(undefined), create: vi.fn().mockResolvedValue(wallet), restore: vi.fn().mockResolvedValue(wallet), importKey: vi.fn().mockResolvedValue(wallet),
     refreshBalance: vi.fn().mockResolvedValue(wallet), logout: vi.fn().mockResolvedValue(undefined), qrSvg: vi.fn().mockResolvedValue('<svg></svg>'), history: vi.fn().mockResolvedValue([]),
   };
   api.docker = { overview: vi.fn().mockResolvedValue({ reachable: true }), start: vi.fn().mockResolvedValue(undefined) };
@@ -108,7 +109,7 @@ describe('A2: create a wallet', () => {
   });
 
   it('a failure is shown, and no phrase screen appears', async () => {
-    api.wallet.create.mockRejectedValue(new Error('This computer cannot safely save your wallet key.'));
+    api.wallet.draft.mockRejectedValue(new Error('This computer cannot safely save your wallet key.'));
     render(<WalletSetup />);
     click(/Create wallet/);
     expect(await screen.findByText(/cannot safely save/)).toBeTruthy();
@@ -122,7 +123,8 @@ describe('A2: create a wallet', () => {
     expect(useApp.getState().confirmPrompt?.requireType).toBe('REPLACE');
     act(() => useApp.getState().resolveConfirm(yes));
     await settle();
-    expect(api.wallet.create).toHaveBeenCalledTimes(yes ? 1 : 0);
+    expect(api.wallet.draft).toHaveBeenCalledTimes(yes ? 1 : 0);
+    expect(api.wallet.create).not.toHaveBeenCalled();
   });
 });
 
@@ -184,7 +186,7 @@ describe('A3 and A4: restore', () => {
   it('a key file is imported; a refused, a too large and no file are not', async () => {
     render(<WalletSetup />);
     click(/Use key file/);
-    expect(screen.getByText(/without the file it cannot be restored/)).toBeTruthy();
+    expect(screen.getByText(/Keep a secure copy of the file to restore this wallet/)).toBeTruthy();
     fireEvent.change(document.querySelector('input[type=file]') as HTMLInputElement, { target: { files: [] } });
     file('1'.repeat(5000));
     expect(await screen.findByText(/too large/)).toBeTruthy();
@@ -341,6 +343,22 @@ describe('B6: messages', () => {
     click('Dismiss');
     expect(screen.queryByText('second')).toBeNull();
   });
+  it('a failure stays longer, and nothing leaves while it is being read', () => {
+    vi.useFakeTimers();
+    render(<ToastStack />);
+    act(() => void useApp.getState().pushToast({ title: 'plain', tone: 'info' }));
+    act(() => void useApp.getState().pushToast({ title: 'failure', tone: 'error' }));
+    act(() => { vi.advanceTimersByTime(4000); });
+    const stack = screen.getByText('plain').closest('.toast')!.parentElement as HTMLElement;
+    fireEvent.mouseEnter(stack);
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(screen.queryByText('plain')).toBeTruthy();
+    fireEvent.mouseLeave(stack);
+    act(() => { vi.advanceTimersByTime(1001); });
+    expect([screen.queryByText('plain'), Boolean(screen.queryByText('failure'))]).toEqual([null, true]);
+    act(() => { vi.advanceTimersByTime(7000); });
+    expect(screen.queryByText('failure')).toBeNull();
+  });
   it('a burst does not push an error away', () => {
     render(<ToastStack />);
     act(() => {
@@ -352,9 +370,9 @@ describe('B6: messages', () => {
 });
 
 describe('B7: pages of a table', () => {
-  function Table({ rows, jump }: { rows: number; jump?: boolean }) {
+  function Table({ rows }: { rows: number }) {
     const pager = usePager(rows, 'matrix-pager');
-    return <><output>{pager.rowStart}-{pager.rowEnd}</output><TablePager pager={pager} allowJump={jump} /></>;
+    return <><output>{pager.rowStart}-{pager.rowEnd}</output><TablePager pager={pager} /></>;
   }
   const shown = () => screen.getByRole('status').textContent;
 
@@ -373,20 +391,30 @@ describe('B7: pages of a table', () => {
     expect(window.localStorage.getItem('matrix-pager')).toBe(String(size));
   });
   it.each([['1', '0-10'], ['10', '90-100'], ['0', '0-10'], ['11', '0-10'], ['2.5', '0-10'], ['-3', '0-10'], ['', '0-10']])('jump to "%s"', (page, want) => {
-    render(<Table rows={100} jump />);
+    render(<Table rows={100} />);
     const box = screen.getByRole('spinbutton', { name: 'Go to page' }) as HTMLInputElement;
     fireEvent.change(box, { target: { value: page } });
-    fireEvent.submit(box.closest('form') as HTMLFormElement);
+    fireEvent.keyDown(box, { key: 'Enter' });
     expect(shown()).toBe(want);
   });
+  it('jumps inside a parent form without submitting that form', () => {
+    const submit = vi.fn();
+    render(<form onSubmit={submit}><Table rows={100} /></form>);
+    const box = screen.getByRole('spinbutton', { name: 'Go to page' });
+    fireEvent.change(box, { target: { value: '8' } });
+    expect(fireEvent.keyDown(box, { key: 'Enter' })).toBe(false);
+    expect(shown()).toBe('70-80');
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('a list that gets shorter shows its new last page', () => {
-    const view = render(<Table rows={100} jump />);
+    const view = render(<Table rows={100} />);
     const box = screen.getByRole('spinbutton', { name: 'Go to page' });
     fireEvent.change(box, { target: { value: '10' } });
-    fireEvent.submit(box.closest('form') as HTMLFormElement);
-    view.rerender(<Table rows={33} jump />);
+    fireEvent.keyDown(box, { key: 'Enter' });
+    view.rerender(<Table rows={33} />);
     expect(shown()).toBe('30-33');
-    view.rerender(<Table rows={0} jump />);
+    view.rerender(<Table rows={0} />);
     expect(shown()).toBe('0-0');
   });
 });

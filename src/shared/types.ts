@@ -240,6 +240,12 @@ export interface SetHandshakeDnsRequest {
   enabled: boolean;
 }
 
+/** A new wallet that is not saved yet: its phrase is on screen and still has to be checked. */
+export interface WalletDraft {
+  address: string;
+  mnemonic: string;
+}
+
 export interface WalletState {
   address: string | null;
   /** tDVPN (display units). */
@@ -255,6 +261,17 @@ export interface WalletState {
   hasMnemonic: boolean;
   /** How the wallet was created: a 24-word phrase, or an imported key file. */
   secretKind?: 'mnemonic' | 'keyfile';
+  /** The person has shown that they hold the phrase: typed it in, or typed some of its words back. */
+  phraseChecked?: boolean;
+  /** No wallet is signed in, and a wallet file that does not open is in the way of a new one. */
+  vaultUnreadable?: boolean;
+}
+
+/** The addresses one recovery phrase can open (keys.ts WALLET_PATHS). */
+export interface PhraseWallets {
+  /** False: Solana did not answer, so the balances are unknown. */
+  read: boolean;
+  wallets: { path: string; account?: number; address: string; standard: boolean; balanceSOL: number; balanceDVPN: number }[];
 }
 
 /** Result of the in-app "Test node" paid session. */
@@ -1214,7 +1231,13 @@ export const IPC = {
 
   // Wallet
   WALLET_GET: 'wallet:get',
+  WALLET_DRAFT: 'wallet:draft',
+  WALLET_DRAFT_DISCARD: 'wallet:draft-discard',
   WALLET_CREATE: 'wallet:create',
+  WALLET_REVEAL_PHRASE: 'wallet:reveal-phrase',
+  WALLET_PHRASE_CHECKED: 'wallet:phrase-checked',
+  WALLET_PHRASE_WALLETS: 'wallet:phrase-wallets',
+  WALLET_SET_ASIDE: 'wallet:set-aside',
   WALLET_RESTORE: 'wallet:restore',
   WALLET_REFRESH_BALANCE: 'wallet:refresh-balance',
   WALLET_SEND: 'wallet:send',

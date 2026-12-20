@@ -1,3 +1,4 @@
+import { DataViewport } from '../components/DataViewport';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { keptAnswer, useKeptState } from '../lib/kept-answers';
 import { PageHeader } from '../components/PageHeader';
@@ -9,9 +10,10 @@ import { TablePager, usePager } from '../components/TablePager';
 import type { AppEvent, EventKind } from '../../../shared/types';
 import './nodes.css';
 import './activity.css';
-import { type Msg, intlLocale, msg, rich, t } from '../i18n';
+import { type Msg, intlLocale, msg, numberFormat, rich, t } from '../i18n';
 
 const PAGE_SIZE_KEY = 'activity.pageSize';
+const count = numberFormat({ maximumFractionDigits: 0 });
 
 const compactTable = () => window.matchMedia('(max-width: 1200px)');
 
@@ -105,8 +107,10 @@ const TONE_COLOR: Record<'ok' | 'err' | 'warn' | 'accent', string> = {
   accent: 'var(--accent)',
 };
 
-export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKind[] } = {}) {
-  const { nodes, navigate, route } = useApp();
+const emptyEvents: AppEvent[] = [];
+
+export function Activity({ scopeId, kinds, unavailable = false }: { scopeId?: string; kinds?: EventKind[]; unavailable?: boolean } = {}) {
+  const { nodes, navigate, route, walletEpoch } = useApp();
   const showType = useSyncExternalStore(subscribeToTableWidth, showTypeColumn);
   const columnCount = showType ? 6 : 5;
   const initial =
@@ -115,8 +119,9 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
       : { kinds, nodeId: undefined };
   // The last list shows at once after a reload or a return here, and is read again underneath (screen audit 2026-12-16).
   const eventsKey = `events:${scopeId ?? 'all'}`;
-  const [events, setEvents] = useKeptState<AppEvent[]>(eventsKey, []);
-  const [loading, setLoading] = useState(() => keptAnswer(eventsKey) === undefined);
+  const [records, setEvents] = useKeptState<AppEvent[]>(eventsKey, []);
+  const events = unavailable ? emptyEvents : records;
+  const [loading, setLoading] = useState(() => !unavailable && keptAnswer(eventsKey) === undefined);
   const [search, setSearch] = useState('');
   const [nodeId, setNodeId] = useState<'all' | string>(initial.nodeId ?? 'all');
   const [enabledKinds, setEnabledKinds] = useState<Set<EventKind>>(
@@ -128,29 +133,31 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
       ),
   );
 
-  const firstLoadRef = useRef(keptAnswer(eventsKey) === undefined);
-  const cancelledRef = useRef(false);
+  const hasRead = useRef(keptAnswer(eventsKey) !== undefined);
+  const latestRead = useRef(0);
   const [failed, setFailed] = useState(false);
   const load = useCallback(async () => {
-    if (firstLoadRef.current) setLoading(true);
+    if (unavailable) return;
+    const request = ++latestRead.current;
+    const current = () => latestRead.current === request && useApp.getState().walletEpoch === walletEpoch;
+    if (!hasRead.current) setLoading(true);
     try {
       const next = await window.api.events.list(5000);
-      if (!cancelledRef.current) {
+      if (current()) {
+        hasRead.current = true;
         setEvents(scopeId ? next.filter((event) => event.relatedNodeId === scopeId) : next);
         setFailed(false);
       }
     } catch (err) {
-      // Said on the page: an unreadable record must not look like "No activity yet".
       console.warn('activity could not be read', err);
-      if (!cancelledRef.current) setFailed(true);
+      if (current()) setFailed(true);
     } finally {
-      if (firstLoadRef.current && !cancelledRef.current) setLoading(false);
-      firstLoadRef.current = false;
+      if (current()) setLoading(false);
     }
-  }, [scopeId]);
+  }, [scopeId, unavailable, walletEpoch, setEvents]);
 
   useEffect(() => {
-    cancelledRef.current = false;
+    if (unavailable) return;
     void load();
     // A batch deploy adds events many times a second: reload at most once a second, not per event.
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -162,11 +169,11 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
       }, 1000);
     });
     return () => {
-      cancelledRef.current = true;
+      latestRead.current++;
       if (timer) clearTimeout(timer);
       off();
     };
-  }, [load]);
+  }, [load, unavailable]);
 
   const nodeNameById = useMemo(() => {
     const m = new Map<string, string>();
@@ -235,7 +242,10 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
     : (KIND_GROUPS.find(
         (g) => g.kinds.length === enabledKinds.size && g.kinds.every((k) => enabledKinds.has(k)),
       )?.id ?? 'custom');
-  const groupCount = (kinds: EventKind[]) => kinds.reduce((n, k) => n + (kindCounts.get(k) ?? 0), 0);
+  // Until the first list arrives a count is unknown: the chips said 0 and then 120 / 3072 (god mode
+  // VISIBLE_VALUE_REWRITTEN, 2026-12-17).
+  const groupCount = (kinds: EventKind[]) => loading || (!hasRead.current && failed) ? '—'
+    : count.format(kinds.reduce((n, k) => n + (kindCounts.get(k) ?? 0), 0));
   const filtersOn = search.trim() !== '' || nodeId !== 'all' || !allOn;
   const clearFilters = () => {
     setSearch('');
@@ -251,13 +261,12 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
   }, [search, nodeId, enabledKinds, setPage]);
   const pageDays = groupByDay(filtered.slice(pager.rowStart, pager.rowEnd));
   const fitTen = !scopeId && pager.pageSize === 10;
-  const fullPage = fitTen && pager.rowEnd - pager.rowStart === 10;
   // The count beside a day is the whole day's, also when its events go on on the next page.
   const perDay = useMemo(() => new Map(groupByDay(filtered).map(([day, list]) => [day, list.length])), [filtered]);
   const openNode = (id: string) => navigate({ name: 'node-details', id });
 
   return (
-    <div className={scopeId ? 'flex flex-col gap-3' : 'ac-page flex flex-col gap-3'}>
+    <div className={scopeId ? 'data-page data-page-fit gap-3' : 'ac-page data-page data-page-fit gap-3'}>
       {!scopeId && <PageHeader
         title={t('Activity')}
         subtitle={t('Everything this app has done: deploys, nodes, wallet and tests.')}
@@ -269,7 +278,7 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
         }
       />}
 
-      <div className="ac-card card overflow-hidden">
+      <div className="ac-card card data-panel overflow-hidden" aria-busy={loading || undefined}>
         <div className="ac-query-row">
           <div className="act-search ac-search">
             <span className="act-search-ic" aria-hidden>
@@ -288,12 +297,12 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
               </button>
             )}
           </div>
-          {scopeId ? <button className="btn btn-secondary" onClick={() => void load()} disabled={loading}>
+          {scopeId ? <button className="btn btn-secondary" onClick={() => void load()} disabled={unavailable || loading}>
             <MIcon name="refresh" size={14} />
             {loading ? t('Loading…') : t('Refresh')}
           </button> : <label className="nd-protocol">
             <span>{t('Node')}</span>
-            <select className="field-input" value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
+            <select className="field-input name-select" title={nodeNameById.get(nodeId) ?? t('All nodes')} value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
               <option value="all">{t('All nodes')}</option>
               {nodes.map((n) => (
                 <option key={n.id} value={n.id}>
@@ -304,7 +313,6 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
           </label>}
         </div>
         <div className="nd-filters">
-          <span className="sr-only" role="status">{t('{totalShown} of {totalAll} events shown', { totalShown, totalAll })}</span>
           <div className="nd-hosting ac-types" role="group" aria-label={t('Filter by event type')}>
             <button type="button" aria-pressed={activeGroup === 'all'} onClick={() => setAll(true)}>
               {rich('All<0/>', undefined, [<span>{groupCount(allKinds)}</span>])}
@@ -327,8 +335,14 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
           )}
         </div>
 
-        <div key={pager.page} className="ac-scroll overflow-auto">
-          <table aria-label={t('Activity')} className={`tbl tbl-tall ac-table ${fitTen ? 'ac-ten' : ''} ${fullPage ? 'ac-full-ten' : ''} ${pageDays.length > 1 ? 'ac-multiple-days' : ''}`}>
+        {failed && totalAll > 0 && (
+          <div className="card-body flex items-center gap-2" role="status">
+            {t('The activity record could not be read')}
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>{t('Retry')}</button>
+          </div>
+        )}
+        <DataViewport key={pager.page + ':' + pager.pageSize} className="ac-scroll overflow-auto" empty={totalShown === 0} fullPage={pager.fullPage}>
+          <table aria-label={t('Activity')} className={`tbl tbl-tall ac-table${fitTen ? ' ac-ten' : ''}${pageDays.length > 1 ? ' ac-multiple-days' : ''}`}>
             <thead>
               <tr>
                 <th scope="col" className="ac-time-col">{t('Time')}</th>
@@ -354,7 +368,7 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
                     ) : (
                       <div className="empty-state" role="status">
                         <MIcon name={totalAll === 0 ? 'history' : 'filter_alt'} size={24} />
-                        <div className="empty-state-title">{totalAll === 0 ? t('No activity yet') : t('No matching events')}</div>
+                        <div className="empty-state-title">{unavailable ? t('No wallet yet') : totalAll === 0 ? t('No activity yet') : t('No matching events')}</div>
                         <div className="empty-state-body">
                           {totalAll === 0
                             ? t('Deploys, restarts, payouts and withdrawals show up here.')
@@ -377,8 +391,8 @@ export function Activity({ scopeId, kinds }: { scopeId?: string; kinds?: EventKi
               ))}
             </tbody>
           </table>
-        </div>
-        {totalShown > 0 && <TablePager pager={pager} />}
+        </DataViewport>
+        <TablePager pager={pager} status={totalShown > 0 ? undefined : unavailable || failed ? 'unavailable' : loading ? 'loading' : undefined} />
       </div>
     </div>
   );
@@ -402,19 +416,22 @@ function DayRows({
   openNode: (id: string) => void;
   showType: boolean;
 }) {
+  const details = list.length < total
+    ? t('{totalShown} of {totalAll} events shown', { totalShown: count.format(list.length), totalAll: count.format(total) })
+    : count.format(total) + ' ' + t(total === 1 ? 'event' : 'events');
   return (
     <>
       <tr className="ac-day tbl-group">
         <td colSpan={showType ? 6 : 5}>
           {label}
-          <span>{total} {total === 1 ? t('event') : t('events')}</span>
+          <span>{details}</span>
         </td>
       </tr>
       {list.map((e) => (
         <EventRow
           key={e.id}
           e={e}
-          daySummary={`${label}, ${total} ${total === 1 ? t('event') : t('events')}`}
+          daySummary={label + ', ' + details}
           moniker={e.relatedNodeId ? nodeNameById.get(e.relatedNodeId) ?? null : null}
           openNode={openNode}
           showType={showType}

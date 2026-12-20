@@ -2019,7 +2019,7 @@ async function runRemovalStage(node: DeployedNode, stage: RemovalStage, force = 
       const serverDown = await serverIsGone(node);
       await updateNode(node.id, {
         pendingHostCleanup: {
-          reason: serverDown ? 'Server down' : hostErr.message,
+          reason: serverDown ? 'Server off' : hostErr.message,
           serverDown: serverDown || undefined,
           at: Date.now(),
           ports: firewallStillOpen ? nodePorts(node) : undefined,
@@ -2155,7 +2155,7 @@ export async function forgetServerNow(id: string): Promise<{ ok: boolean; contin
       // A daemon that still runs would keep serving a closed node. Only its own certificate counts:
       // the address may belong to someone else by now.
       if (node.host && node.tlsSha256 && (await nodePageLoads(node.host, node.port, undefined, node.tlsSha256))) {
-        throw new Error(`This node still answers at ${node.host}:${node.port}, so its server is not gone. Reconnect to it, or switch the server off at your provider and try again.`);
+        throw new Error(`The node is still responding at ${node.host}:${node.port}. Reconnect to the server to finish removal. If you are retiring the server, turn it off at your provider before trying again.`);
       }
       log.warn('removal continues without the server (user: server is gone)', { id, host: node.host, stage: node.removalStage });
       await updateNode(id, { serverGone: true, removalError: undefined });
@@ -2167,7 +2167,7 @@ export async function forgetServerNow(id: string): Promise<{ ok: boolean; contin
     await addEvent({
       kind: 'node-removed',
       title: `Node ${node.moniker} removed`,
-      subtitle: `Bond and node key were already back in your wallet; server cleanup skipped (${node.host ?? 'server'} is gone)`,
+      subtitle: `Funds were already returned to your wallet. Server cleanup was skipped (${node.host ?? 'server'})`,
       relatedNodeId: id,
     });
     await removeNode(id, { forget: true });

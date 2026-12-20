@@ -6,7 +6,7 @@ import { t } from '../i18n';
 import { isAway } from '../lib/presence';
 
 // ─── Get started ───
-// First-node checklist on the Overview screen, shown until the first node exists. Every step
+// First-node checklist. NOT shown anywhere: the owner took it off the homepage (2026-12-21). Kept with its tests. Every step
 // reads live state (wallet balance, Docker), so the user always sees the one thing left to do.
 
 /** Per node: 0.05 SOL on the node key + fees, and the 1 tDVPN bond (Onboarding slide 4). */
@@ -64,6 +64,7 @@ export function GetStarted() {
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.warn('get-started: copy address failed', err);
+      useApp.getState().pushToast({ tone: 'error', title: t('Could not copy'), body: t('Select the text to copy it manually.') });
     }
   };
 

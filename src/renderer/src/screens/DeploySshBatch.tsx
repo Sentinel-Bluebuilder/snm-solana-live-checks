@@ -333,7 +333,7 @@ export function DeploySshBatch() {
   }, [credsRowId]);
 
   return (
-    <div className="flex flex-col gap-2 relative">
+    <div className="batch-page data-page gap-2 relative">
       <PageHeader
         title={t('Many cloud servers')}
         subtitle={t('Deploy to up to 1,000 servers in one batch. Several servers deploy at the same time, and it keeps going if you leave this page.')}
@@ -365,12 +365,12 @@ export function DeploySshBatch() {
 
           <button type="button" className="batch-settings-summary" onClick={() => setParamsOpen(true)}
             title={t('Open shared settings')}>
-            <span><small>{t('Protocol')}</small><strong title={protocolNames.join(' + ')}>
+            <span><small>{t('Protocol')}</small><strong className="row-text" title={protocolNames.join(' + ')}>
               {protocolNames[0]}{protocolNames.length > 1 && ` +${protocolNames.length - 1}`}
             </strong></span>
-            <span><small>tDVPN / GB</small><strong>{gigabytePrice || '—'}</strong></span>
-            <span><small>{t('tDVPN / hr')}</small><strong>{hourlyPrice || '—'}</strong></span>
-            <span><small>{t('Public URL')}</small><code title={remoteUrlPattern}>{remoteUrlPattern || '—'}</code></span>
+            <span><small>tDVPN / GB</small><strong className="row-text">{gigabytePrice || '—'}</strong></span>
+            <span><small>{t('tDVPN / hr')}</small><strong className="row-text">{hourlyPrice || '—'}</strong></span>
+            <span><small>{t('Public URL')}</small><code className="row-text" dir="ltr" title={remoteUrlPattern}>{remoteUrlPattern || '—'}</code></span>
           </button>
 
           <div className="batch-toolbar-actions">
@@ -449,7 +449,7 @@ export function DeploySshBatch() {
       )}
 
       {/* DOMINANT: hosts table */}
-      <div className="card flex flex-col overflow-hidden">
+      <div className="card data-panel overflow-hidden">
         <div className="card-header flex items-center justify-between py-2">
           <div className="card-title flex items-center gap-2">
             <MIcon name="cloud" size={14} />
@@ -462,17 +462,17 @@ export function DeploySshBatch() {
             <span>{rich('<0>{failed}</0> failed', { failed: counts.failed }, [<b style={{ color: 'var(--red)' }} />])}</span>
           </div>
         </div>
-        <div className="list-scroll overflow-auto" style={{ maxHeight: 560 }}>
+        <div className="list-scroll data-viewport overflow-auto" style={{ maxHeight: 560 }} key={pager.page + ":" + pager.pageSize}>
           <div className="list-sticky-header grid text-[11px] uppercase tracking-wider px-2 py-1.5"
             style={{ gridTemplateColumns: 'minmax(0,1.5fr) 80px minmax(0,0.9fr) minmax(0,1.2fr) 80px minmax(0,1.4fr) 96px 76px 28px', gap: '4px', color: 'var(--text-muted)', borderBottom: '1px solid var(--border)' }}>
-            <div className="truncate">{t('Host')}</div>
-            <div className="truncate">{t('SSH port')}</div>
-            <div className="truncate">{t('SSH user')}</div>
-            <div className="truncate">{t('Moniker')}</div>
-            <div className="truncate" title={t('Node listen port (dvpn service public port)')}>{t('Port')}</div>
-            <div className="truncate">{t('Public URL')}</div>
-            <div className="text-center truncate">{t('Credentials')}</div>
-            <div className="text-center truncate">{t('Status')}</div>
+            <div className="row-text">{t('Host')}</div>
+            <div className="row-text">{t('SSH port')}</div>
+            <div className="row-text">{t('SSH user')}</div>
+            <div className="row-text">{t('Moniker')}</div>
+            <div className="row-text" title={t('Node listen port (dvpn service public port)')}>{t('Port')}</div>
+            <div className="row-text">{t('Public URL')}</div>
+            <div className="text-center row-text">{t('Credentials')}</div>
+            <div className="text-center row-text">{t('Status')}</div>
             <div />
           </div>
           {rows.slice(pager.rowStart, pager.rowEnd).map((r) => {
@@ -532,12 +532,12 @@ export function DeploySshBatch() {
                   </span>
                 </button>
                 <div className="text-[11px] flex flex-col self-center text-center" style={{ minWidth: 0, overflow: 'hidden' }}>
-                  <span style={{ color: tone.color, fontWeight: 500 }}>{r.status === 'test-fail' && r.portsClosed ? t('Ports closed') : t(tone.label)}</span>
+                  <span className="row-text" style={{ color: tone.color, fontWeight: 500 }}>{r.status === 'test-fail' && r.portsClosed ? t('Ports closed') : t(tone.label)}</span>
                   {r.status === 'deploying' && (
-                    <span style={{ color: 'var(--text-muted)' }}>{r.percent ?? 0}% {r.phase ?? ''}</span>
+                    <span className="row-text" style={{ color: 'var(--text-muted)' }}>{r.percent ?? 0}% {r.phase ?? ''}</span>
                   )}
                   {r.testMessage && r.status === 'test-ok' && (
-                    <span className="truncate" title={t(r.testMessage)} style={{ color: 'var(--text-muted)' }}>{t(r.testMessage)}</span>
+                    <span className="row-text" title={t(r.testMessage)} style={{ color: 'var(--text-muted)' }}>{t(r.testMessage)}</span>
                   )}
                   {r.status === 'test-fail' && serverKeyChanged(r.testMessage) && (
                     <span className="mt-1"><TrustServerKey host={r.host.trim()} port={Number(credsForRow(r).port) || 22} disabled={running}
@@ -799,7 +799,7 @@ export function DeploySshBatch() {
               >
                 <div className="flex items-center gap-2">
                   <MIcon name="vpn_key" size={16} />
-                  <div className="card-title">{t('Credentials for {host}', { host: row.host || t('this host') })}</div>
+                  <div className="card-title row-text">{t('Credentials for {host}', { host: row.host || t('this host') })}</div>
                 </div>
                 <button className="btn btn-ghost btn-sm" onClick={onClose} title={t('Close')}>
                   <MIcon name="close" size={16} />

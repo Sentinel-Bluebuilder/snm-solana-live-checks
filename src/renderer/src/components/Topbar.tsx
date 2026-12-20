@@ -58,6 +58,7 @@ export function Topbar() {
   }, [progress]);
 
   const loggedIn = Boolean(wallet?.address);
+  const balance = wallet?.address && wallet.balanceReadAt !== undefined ? fmtSpendable(wallet.balanceDVPN) : null;
   const deployActive =
     loggedIn &&
     progress &&
@@ -109,9 +110,9 @@ export function Topbar() {
       )}
 
       {deployActive && (
-        <div className="no-drag flex items-center gap-1">
+        <div className="no-drag flex min-w-0 items-center gap-1">
           <button
-            className="flex items-center gap-2 px-3 py-1.5"
+            className="flex min-w-0 items-center gap-2 px-3 py-1.5"
             onClick={() =>
               navigate({
                 name: 'progress',
@@ -138,23 +139,23 @@ export function Topbar() {
             }}
           >
             <span
-              className="h-1.5 w-1.5 rounded-full"
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
               style={{
                 background: isStuck ? 'var(--yellow)' : 'var(--accent)',
                 animation: isStuck ? 'none' : 'pulse-dot 1.4s ease-in-out infinite',
               }}
             />
             <span
-              className="text-[11px] uppercase tracking-wider"
+              className="shrink-0 text-[11px] uppercase tracking-wider"
               style={{ color: 'var(--text-dim)' }}
             >
               {isStuck ? t('Stuck') : t('Deploying')}
             </span>
-            <span className="text-[12px] font-medium truncate max-w-[140px]">
+            <span className="text-[12px] font-medium node-name-label w-[140px] text-start" dir="auto" title={deployMoniker}>
               {deployMoniker}
             </span>
             <span
-              className="tabular-nums text-[12px] font-medium"
+              className="shrink-0 tabular-nums text-[12px] font-medium"
               style={{
                 color: isStuck ? 'var(--yellow)' : 'var(--accent-bright, var(--accent))',
               }}
@@ -188,22 +189,17 @@ export function Topbar() {
       )}
 
       <button
-        className="no-drag flex items-center gap-2 px-3 py-2 text-xs"
+        type="button"
+        className="no-drag topbar-wallet"
         onClick={() => { if (loggedIn) { startRefresh(); void refreshWallet(true); } else navigate({ name: 'wallet-setup' }); }}
-        aria-busy={refreshing || undefined}
+        aria-busy={(loggedIn && refreshing) || undefined}
+        aria-label={balance !== null ? `${t('Refresh balance')} · ${balance} tDVPN` : undefined}
         title={loggedIn ? t('Refresh balance') : t('Create or restore a wallet')}
-        style={{
-          background: 'var(--bg-card)',
-          border: '1px solid var(--border)',
-          borderRadius: 'var(--radius-md)',
-          color: 'var(--text-dim)',
-        }}
       >
-        <MIcon name="refresh" size={14} className={refreshing ? 'ring-spin' : ''} />
-        <span className="uppercase tracking-wider">{t('Balance')}</span>
-        <span className="font-medium text-[13px]" style={{ color: 'var(--text)' }}>
-          {wallet?.address && wallet.balanceReadAt !== undefined ? `${fmtSpendable(wallet.balanceDVPN)} tDVPN` : '—'}
-        </span>
+        <MIcon name="account_balance_wallet" size={16} className="topbar-wallet-icon" />
+        {balance !== null ? <bdi className="topbar-wallet-value">{balance} <small>tDVPN</small></bdi>
+          : <span>{loggedIn ? t('Refresh balance') : t('Wallet setup')}</span>}
+        <MIcon name={loggedIn ? 'refresh' : 'arrow_forward'} size={13} className={loggedIn && refreshing ? 'ring-spin' : ''} />
       </button>
 
       <div

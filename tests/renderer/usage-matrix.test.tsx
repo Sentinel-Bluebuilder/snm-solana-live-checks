@@ -146,7 +146,7 @@ const seriesName = (split: UsageSplit, key: string): string => {
   if (split === 'node') return item(key).name;
   if (split === 'hosting') return key === 'cloud' ? 'Cloud' : 'Local';
   if (split === 'country') return COUNTRY_NAME[key] ?? 'Unknown';
-  return key === 'tx' ? 'Downloaded by users' : 'Uploaded by users';
+  return key === 'tx' ? 'Downloaded' : 'Uploaded';
 };
 
 function summaryOf(q: UsageQuery): UsageSummary {
@@ -574,7 +574,7 @@ describe('A5: the pagers', () => {
     await shown(0, 10);
     const jump = within(card).getByRole('spinbutton', { name: 'Go to page' }) as HTMLInputElement;
     jump.value = '7';
-    fireEvent.submit(jump.form!);
+    fireEvent.keyDown(jump, { key: 'Enter' });
     await shown(60, 63);
     expect((within(card).getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(within(card).getByRole('group', { name: 'Filter by hosting' })).getByRole('button', { name: /^Local/ }));
@@ -584,6 +584,27 @@ describe('A5: the pagers', () => {
       fireEvent.click(within(within(card).getByRole('group', { name: 'Rows per page' })).getByRole('button', { name: String(size) }));
       await shown(0, Math.min(size, many.length));
     }
+  });
+
+  it('clears the old session rows while loading the next page and retries that same page', async () => {
+    mount();
+    await tableOf();
+    selectTab('Sessions');
+    await screen.findByText('Showing 1 to 10 of 23');
+    let reject!: (error: Error) => void;
+    api.sessions.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    const table = document.querySelector('.us-sessions') as HTMLElement;
+    const card = within(table);
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(0);
+    expect(card.getByRole('button', { name: 'Next page' })).toHaveProperty('disabled', true);
+    expect(card.getByRole('group', { name: 'Rows per page' })).toBeTruthy();
+    await act(async () => reject(new Error('Read failed')));
+    expect(await card.findByText('The sessions could not be read.')).toBeTruthy();
+    fireEvent.click(card.getByRole('button', { name: 'Retry' }));
+    await card.findByText('Showing 11 to 20 of 23');
+    expect(api.sessions.mock.lastCall?.[1]).toMatchObject({ offset: 10, limit: 10 });
+    expect(table.querySelectorAll('tbody tr')).toHaveLength(10);
   });
 
   it('the full Sessions page keeps its own pager', async () => {
@@ -788,11 +809,11 @@ describe('words and figures agree', () => {
     press('Split the chart by', 'Direction');
     await waitFor(() => {
       expect(within(chart).queryByText('Subscriptions')).toBeNull();
-      expect(within(chart).getAllByText('Downloaded by users')).toHaveLength(1);
+      expect(within(chart).getAllByText('Downloaded')).toHaveLength(1);
     });
     const details = await historyDetails();
     expect(terms(details).map(([name]) => name)).toEqual(expect.arrayContaining([
-      'Downloaded by users', 'Uploaded by users', 'Average per day', 'Previous period', 'Best day',
+      'Downloaded', 'Uploaded', 'Average per day', 'Previous period', 'Peak day',
     ]));
     const history = await region('By month');
     expect(within(history).getByText('2 nodes reported partial session history. Usage totals may be low.')).toBeTruthy();
@@ -847,8 +868,9 @@ describe('words and figures agree', () => {
     expect(api.summary).toHaveBeenCalledTimes(1);
     expect(api.summary).toHaveBeenCalledWith(expect.objectContaining({ filter: expect.objectContaining({ nodeId: [destination.nodeId] }) }));
     const chart = await region('Traffic recorded over time');
-    expect(Array.from(chart.querySelectorAll('.us-chart-facts dt'), term => term.textContent)).toEqual([
-      'Downloaded by users', 'Uploaded by users', 'Average per day', 'Previous period', 'Average per session', 'Provider leases',
+    expect(chart.querySelector('.us-chart-facts')).toBeNull();
+    expect(Array.from(document.querySelectorAll('.us-facts-strip dt'), term => term.textContent)).toEqual([
+      'Downloaded', 'Uploaded', 'Previous period', 'Sessions', 'Average per session', 'Provider leases',
     ]);
     expect(screen.queryByRole('region', { name: 'Sessions' })).toBeNull();
     expect(api.sessions).not.toHaveBeenCalled();
@@ -1147,7 +1169,7 @@ describe('the page in German and Arabic has the figures of the English page', ()
   /** Every figure of every card as digits only: the marks for thousands and decimals differ by language. */
   const figures = (): Record<string, string[]> => Object.fromEntries(CARDS.map((name) => {
     selectTab(name.startsWith('Users ')?'Users':name==='Usage by node'?'Nodes':'Overview');
-    const card=name==='Data and time'?document.getElementById('us-chart-title')!.closest('section')!:screen.getByRole('region',{name:t(name==='How it is paid'?'Usage by payment type':name)});
+    const card=name==='Data and time'?document.querySelector<HTMLElement>('.us-chart-header')!.closest('section')!:screen.getByRole('region',{name:t(name==='How it is paid'?'Usage by payment type':name)});
     const out: string[] = [];
     const walk = document.createTreeWalker(card, NodeFilter.SHOW_TEXT);
     while (walk.nextNode()) {

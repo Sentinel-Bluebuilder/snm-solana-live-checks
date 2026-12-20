@@ -26,7 +26,6 @@ export function SavedLoginsCard() {
     } catch (err) {
       // Not "No saved logins": the list was not read, and saying it is empty would be wrong.
       console.warn('saved logins unavailable', err);
-      setLogins([]);
       setUnread(true);
     }
   };
@@ -49,7 +48,7 @@ export function SavedLoginsCard() {
   };
 
   return (
-    <section className="card sy-card saved-logins-card" aria-labelledby={titleId}>
+    <section className="card sy-card saved-logins-card data-panel" aria-labelledby={titleId}>
       <header className="card-header sy-head saved-logins-header">
         <div className="sy-head-main">
           <MIcon name="lock" size={16} />
@@ -60,7 +59,12 @@ export function SavedLoginsCard() {
         </div>
         <p className="sy-caption">{t('Encrypted on this device.')}</p>
       </header>
-      <div className="card-body">
+      <div className="card-body data-viewport" data-empty={pager.total === 0 || undefined} data-full-page={pager.fullPage && !unread || undefined}>
+        {unread && !!logins?.length && <div className="saved-logins-status" role="status">
+          <MIcon name="error" size={16} />
+          <p>{t('The saved logins could not be read.')}</p>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>{t('Retry')}</button>
+        </div>}
         {logins && logins.length > 0 ? (
           <ul className="saved-logins-list" role="list">
             {logins.slice(pager.rowStart, pager.rowEnd).map((login, index) => {
@@ -94,12 +98,13 @@ export function SavedLoginsCard() {
             <MIcon name={unread ? 'error' : 'info'} size={16} />
             <div>
               <p>{unread ? t('The saved logins could not be read.') : logins ? t('No saved logins.') : t('Loading…')}</p>
+              {unread && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>{t('Retry')}</button>}
               {logins && !unread && <p className="sy-caption">{t('Select Remember login on this computer to reconnect automatically after you restart the app.')}</p>}
             </div>
           </div>
         )}
       </div>
-      {pager.total > LOGIN_PAGE_SIZES[0] && <TablePager pager={pager} compact allowJump />}
+      <TablePager pager={pager} compact status={pager.total ? undefined : unread ? 'unavailable' : !logins ? 'loading' : undefined} />
     </section>
   );
 }

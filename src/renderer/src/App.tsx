@@ -23,6 +23,7 @@ import { GitHubVerify } from './screens/GitHubVerify';
 import { OnChainSpecs } from './screens/OnChainSpecs';
 import { t, useLocale } from './i18n';
 import { BootPending } from './components/BootPending';
+import { warmAnswers } from './lib/warm-answers';
 
 export default function App() {
   useLocale(); // every screen is drawn again when the language changes
@@ -31,6 +32,10 @@ export default function App() {
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
+
+  // Every page opens with its figures: the first view of each is read right after start-up, per wallet.
+  const hasWallet = useApp((s) => s.wallet !== null && s.wallet !== undefined);
+  useEffect(() => (walletBootstrapped && hasWallet ? warmAnswers() : undefined), [walletBootstrapped, hasWallet, walletEpoch]);
 
   if (bootError) {
     return (

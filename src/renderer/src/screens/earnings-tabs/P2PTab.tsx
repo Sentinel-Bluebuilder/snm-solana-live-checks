@@ -1,9 +1,10 @@
 import { type ReactNode, useCallback, useState } from 'react';
 import type { EarningsExport, EarningsRange, EarningsSplit } from '../../../../shared/types';
 import { fmtDVPNExact } from '../../lib/format';
+import { TablePagerPlaceholder } from '../../components/TablePager';
 import { t } from '../../i18n';
 import { PaymentsCard } from './PaymentsCard';
-import { ChartCard, Figure, ReadFailed, Segmented, Skeleton, StaleLine, useRead, useTypeSummary } from './parts';
+import { ChartCard, Figure, hoursComplete, ReadFailed, reportGrid, Segmented, Skeleton, StaleLine, useRead, useTypeSummary } from './parts';
 
 /** What is at the nodes now, after the fee; undefined when no node could be asked. */
 export interface NowFigures {
@@ -31,12 +32,13 @@ export function P2PTab({ range, nodeId, refresh, now, breakdown, onExport }: { r
     payments.reload();
   };
   if (!summary.data || !payments.data) {
-    if (summary.failed || payments.failed) return <ReadFailed onRetry={retry} error={summary.error ?? payments.error} />;
-    return <><Skeleton height={104} /><Skeleton height={240} /><Skeleton height={240} /></>;
+    const failed = summary.failed || payments.failed;
+    return <div className="data-panel card">
+      {failed ? <ReadFailed onRetry={retry} error={summary.error ?? payments.error} embedded /> : <Skeleton height={320} />}
+      <TablePagerPlaceholder storageKey="earnings.p2p.pageSize" status={failed ? 'unavailable' : 'loading'} />
+    </div>;
   }
   const s = summary.data;
-  // Older day buckets can retain P2P totals without retaining their hours.
-  const completeHours = Math.round(s.hours.reduce((sum, value) => sum + value, 0) * 1e6) === Math.round(s.earned * 1e6);
   const { total } = payments.data;
   return (
     <>
@@ -47,8 +49,8 @@ export function P2PTab({ range, nodeId, refresh, now, breakdown, onExport }: { r
         <Figure label={t('Payments')} unit={null} value={String(total)} hint={t('Collected in this range')} />
         <Figure label={t('Users')} unit={null} value={now.payers === undefined ? '—' : String(now.payers)} hint={[t('With an open payment channel'), now.coverage].filter(Boolean).join(', ')} />
       </section>
-      <div className="er-grid report-direct-grid">
-        <ChartCard title={t('P2P earnings over time')} summary={s} showHours={completeHours} controls={!nodeId &&
+      <div className={reportGrid(nodeId, 'er-grid report-direct-grid')}>
+        <ChartCard title={t('P2P earnings over time')} summary={s} showHours={hoursComplete(s)} controls={
           <Segmented label={t('Split the chart by')} value={split} onChange={setSplit}
             options={[['payment', t('Total')], ['hosting', t('Hosting')], ['country', t('Country')]]} />
         } />

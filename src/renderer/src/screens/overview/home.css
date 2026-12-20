@@ -15,6 +15,9 @@
   gap: 16px;
   min-height: 0;
 }
+@media (max-height: 680px) {
+  .hz-page { grid-template-rows: minmax(188px, 1fr) auto; gap: 10px; }
+}
 /* One three-column grid: a figure per column, nodes under the first two, activity under the third. */
 .hz-lower {
   display: grid;

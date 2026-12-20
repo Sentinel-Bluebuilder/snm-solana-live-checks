@@ -59,7 +59,7 @@ export function sampleNodeState(base: DeployedNode, live: NodeLiveStatus, state:
       node.removalStage = 'sweep';
       status.serverDown = state === 'cleanupDown';
       status.sshDisconnected = state !== 'cleanupRetry';
-      node.pendingHostCleanup = { reason: status.serverDown ? 'Server down' : status.sshDisconnected ? 'SSH login required' : 'Could not be read just now', at: now, serverDown: status.serverDown };
+      node.pendingHostCleanup = { reason: status.serverDown ? 'Server off' : status.sshDisconnected ? 'SSH login required' : 'Could not be read just now', at: now, serverDown: status.serverDown };
       break;
   }
   node.status = statusWhileRemoving(node.removalStage, node.status);

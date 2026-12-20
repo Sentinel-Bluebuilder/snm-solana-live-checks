@@ -162,7 +162,7 @@ export function RelaySetup({ relay: given, onClose, onChanged }: { relay?: Relay
             <fieldset className="nw-form" disabled={busy}>
               {saved.length > 0 && !relay && (
                 <label className="nw-wide"><span className="field-label">{t('Saved login')}</span>
-                  <select className="field-input" value={useSaved ? `${host}:${port}` : ''} onChange={(e) => {
+                  <select className="field-input name-select" title={useSaved ? `${user}@${host}` : t('Enter a new login')} value={useSaved ? `${host}:${port}` : ''} onChange={(e) => {
                     const l = saved.find((x) => `${x.host}:${x.port}` === e.target.value);
                     if (!l) return setUseSaved(false);
                     setHost(l.host); setPort(String(l.port)); setUser(l.username); setUseSaved(true);

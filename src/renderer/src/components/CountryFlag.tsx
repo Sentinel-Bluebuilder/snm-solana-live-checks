@@ -32,9 +32,13 @@ const BOX: CSSProperties = {
   verticalAlign: 'middle',
 };
 
-export function CountryFlag({ code, className }: Props) {
+export function countryFlagUrl(code?: string) {
   const cc = (code ?? '').trim().toUpperCase();
-  const src = /^[A-Z]{2}$/.test(cc) ? byCode.get(cc) : undefined;
+  return /^[A-Z]{2}$/.test(cc) ? byCode.get(cc) : undefined;
+}
+
+export function CountryFlag({ code, className }: Props) {
+  const src = countryFlagUrl(code);
   if (!src) {
     return (
       <span

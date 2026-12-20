@@ -8,9 +8,14 @@
 }
 
 /* Reserve the scrollbar space even when the active Earnings tab fits on screen. */
-main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
+main:has(> div > .er-page) { scrollbar-gutter: stable; }
 .er-page.er-earnings-page { gap: 8px; }
 .er-page-heading { display: flex; flex: none; flex-direction: column; gap: 8px; }
+.er-earnings-period > select { display: none; }
+@media (max-width: 1120px) {
+  .er-earnings-period > .nd-hosting { display: none; }
+  .er-earnings-period > select { display: block; width: auto; min-height: 30px; padding-block: 4px; }
+}
 
 /* ─── Shared summary strip for Usage, Earnings and My Nodes ─── */
 .er-strip {
@@ -145,13 +150,10 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
   color: var(--accent-bright);
 }
 .er-skeleton {
-  border-radius: var(--radius);
-  border: 1px solid var(--border);
-  background: var(--bg-card);
   display: grid;
   place-items: center;
 }
-/* The spinner shows the wait; the card itself does not pulse, so the label stays readable. */
+/* No card around a wait (owner, 2026-12-19): an empty box reads as a broken page. */
 .er-skeleton-label {
   display: inline-flex;
   align-items: center;
@@ -194,8 +196,7 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
   min-block-size: 54px;
   --report-legend-series-height: 90px;
 }
-.report-direct-grid .er-chart-caption,
-.report-direct-grid .er-hours { flex: none; }
+.report-direct-grid .er-chart-caption { flex: none; }
 .report-direct-grid > .report-overview-side { container: report-side / size; }
 .report-direct-grid > .report-overview-side > :first-child { flex: 1; min-height: 0; }
 .report-direct-grid .report-overview-side .er-card-b {
@@ -250,6 +251,7 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
 .report-direct-grid .er-leaders tbody tr { height: 30px; }
 .report-top-nodes tbody tr:is(:hover, :focus-within) { background: var(--bg-card-hover); }
 .report-top-nodes tbody button {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -259,16 +261,20 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
   font-weight: 500;
 }
 .report-top-scroll { flex: 1; min-block-size: 0; overflow: auto; }
+.report-top-scroll .report-empty-row td { text-align: center; padding: 12px; }
+.report-start { justify-items: center; gap: 10px; min-block-size: 180px; }
+.report-start p { margin: 0; }
 .subscription-plan-card { --table-pager-padding: 6px 12px; }
 .subscription-plan-card .er-none { margin-block: auto; }
 .report-direct-grid .er-leaders[data-subscriptions] col:nth-child(2) { width: 32%; }
-@media (max-height: 760px) {
-  .er-grid.report-direct-grid { --report-card-height: clamp(384px, 52vh, 400px); }
+.er-payouts { --tbl-row-tall: 52px; }
+.tbl.er-payouts tbody td { padding-block: 4px; }
+@media (max-height: 860px) {
+  .er-none-pad { padding-block: 14px; }
+  .report-direct-grid .er-leaders tbody tr { height: 27px; }
+  .er-grid.report-direct-grid { --report-card-height: 384px; }
   .report-direct-grid .er-card-h { min-height: 36px; padding-block: 5px; }
   .report-direct-grid .report-overview-side .er-card-b { padding-block: 2px; }
-  .report-direct-grid .er-hours { grid-template-columns: auto minmax(0, 1fr); padding: 6px 12px; }
-  .report-direct-grid :is(.er-hours-cells, .er-hours-axis) { grid-column: 1 / -1; }
-  .report-direct-grid .er-hours-note { grid-column: 2; grid-row: 1; text-align: end; }
   .subscription-plan-card { --table-pager-padding: 2px 12px; }
   .subscription-plan-card .er-shares tbody .report-share-meter > td { padding-block: 0 2px; }
   .report-direct-grid .er-leaders[data-subscriptions] .er-leader-node { width: 49%; }
@@ -378,7 +384,8 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
 .er-shares tbody .report-share-meter > td { padding: 3px 0 8px; border-bottom: 1px solid var(--border); }
 .er-shares tbody:last-child .report-share-meter:last-child > td { border-bottom: 0; }
 .er-payment-breakdown .report-share-detail {
-  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
   margin-block-start: 5px;
   color: var(--text-dim);
   font-size: 12px;
@@ -449,26 +456,13 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
 }
 
 /* ─── Busiest hours: 24 cells, midnight first ─── */
-.er-hours {
-  display: grid;
-  gap: 4px;
-  margin-block-start: auto;
-  padding: 14px 16px 16px;
-  border-block-start: 1px solid var(--border);
-}
-.er-hours-title {
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--text);
-}
 .er-hours-cells, .er-hours-axis {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   gap: 2px;
 }
 .er-hours-cells i, .er-hours-cells button {
-  height: 16px;
+  height: 14px;
   border-radius: 2px;
   background: var(--series-2);
 }
@@ -485,11 +479,6 @@ main:has(> div > .er-earnings-page) { scrollbar-gutter: stable; }
   inline-size: 1px;
   block-size: 3px;
   background: var(--border-hover);
-}
-.er-hours-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text);
 }
 .er-chart-note { margin-inline-start: auto; }
 /* The plot keeps its left-to-right time axis in every language; only the texts around it follow the page. */
@@ -573,10 +562,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   align-items: center;
   gap: 8px;
 }
-.er-where > span:not(.node-name-label) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.er-where > span { min-inline-size: 0; }
 .er-amount .tbl-line { color: var(--text); }
 .er-amount .er-share-track { margin-block-start: 4px; }
 .er-amount .er-share-track { max-width: 96px; margin-inline: auto; }
@@ -655,11 +641,6 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   max-width: 100%;
   margin-inline: auto;
   text-align: center;
-}
-.er-name-open:not(.node-name-label) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .er-name-open:hover { text-decoration: underline; }
 
@@ -801,6 +782,9 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   .er-inventory .er-search { grid-area: search; justify-self: end; }
   .er-inventory .er-tools .nd-hosting button { min-height: 24px; padding-block: 3px; }
 }
+@media (min-width: 980px) and (max-height: 760px) {
+  .tbl.er-inventory-table tbody td { padding-block: 1px; }
+}
 @media (min-width: 980px) and (max-height: 700px) {
   .er-inventory-page { --table-pager-padding: 4px 12px; }
   .er-inventory .er-attention { padding-block: 2px; }
@@ -858,7 +842,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 .er-provider-list .er-provider > :is(.er-provider-date, .er-provider-amount) { text-align: center; }
 .er-provider-date time { color: var(--text-dim); font-size: 12px; }
 .er-provider-list .er-provider > :last-child { text-align: center; }
-.er-provider > .er-provider-earned { font-weight: 600; }
+.er-provider > .er-provider-earned { font-weight: 500; }
 .er-provider-account {
   display: grid;
   grid-template-columns: [address] minmax(0, 1fr) [copy] 24px [filter] 24px;
@@ -887,7 +871,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 .er-provider-filter:hover { color: var(--accent-bright); }
 .er-provider-details { gap: 3px; }
 #er-provider-detail { padding: 4px 14px 14px; background: var(--bg-input); }
-#er-provider-detail h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; }
+#er-provider-detail h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 500; }
 .tbl.er-unleased-table :is(th, td):not([colspan]) { padding-inline: clamp(10px, 1.2vw, 16px); }
 .tbl.er-unleased-table > thead th:first-child { inline-size: 32%; }
 .tbl.er-unleased-table > thead th:nth-child(2) { inline-size: 26%; }
@@ -950,14 +934,14 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 @media (max-width: 1220px) {
   .er-grid { grid-template-columns: minmax(0, 1fr); }
   .er-c-waiting { display: none; }
-  .er-tools .er-select { width: 140px; }
+  .er-tools .er-select { --name-select-width: 140px; width: 140px; }
   .er-tools .er-search { flex-basis: 200px; }
 }
 
 /* Give the fleet dashboard the space left by the header, tabs and summary. The
    chart can grow with the window, and all five ranked rows reserve their space. */
 @media (min-width: 980px) {
-  main > div:has(> .report-overview-page) { block-size: 100%; }
+  main > div:has(> .report-overview-page:not(.er-node-report)) { block-size: 100%; }
   .report-overview-page { flex: 1; min-block-size: 0; gap: 10px; }
   .report-overview-page > :not(.report-overview-grid) { flex-shrink: 0; }
   .er-grid.report-overview-grid {
@@ -967,8 +951,13 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
     grid-template-rows: minmax(0, 1fr);
     gap: 12px;
   }
-  .er-page-heading > :is(.page-header, .workspace-report-tools) .nd-hosting button { padding-inline: 7px; }
-  .er-page-heading > :is(.page-header, .workspace-report-tools) .btn { padding-inline: 8px; }
+  .er-page-heading > .page-header > :first-child { flex: 1 0 96px; min-inline-size: 0; }
+  .er-page-heading .page-title {
+    display: block;
+    min-block-size: 0;
+  }
+  .er-page-heading > .page-header .nd-hosting button { padding-inline: 7px; }
+  .er-page-heading > .page-header .btn { padding-inline: 8px; }
   .report-overview-grid .er-card-h { flex: none; min-height: 36px; padding: 6px 12px; gap: 6px 8px; }
   .report-overview-grid .er-card-h .nd-hosting { flex-wrap: wrap; }
   .report-overview-grid .er-card-h .nd-hosting button { min-height: 24px; padding: 2px 6px; }
@@ -979,22 +968,16 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   .report-overview-grid .er-chart-empty { flex: 1 1 0; min-block-size: 112px; }
   .report-overview-grid .er-chart > .er-chart-summary { max-block-size: 80px; overflow: auto; gap: 4px 16px; }
   .report-overview-grid .er-chart-caption { flex-shrink: 0; }
-  .report-overview-grid .er-hours {
-    flex: none;
-    margin-block-start: 0;
-    padding: 8px 12px;
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .report-overview-grid :is(.er-hours-cells, .er-hours-axis) { grid-column: 1 / -1; }
-  .report-overview-grid .er-hours-note { grid-column: 2; grid-row: 1; text-align: end; }
-  .report-overview-grid .er-hours-cells :is(i, button) { height: 14px; }
   .report-overview-grid > .report-overview-side { container: report-side / size; min-height: 0; }
   .report-overview-side > .er-card { min-height: 0; }
   .report-overview-grid .report-top-nodes { flex: 1 1 auto; min-block-size: 96px; }
   .report-overview-grid .report-overview-side .er-card-b { min-height: 0; overflow-y: auto; }
   .report-overview-grid .report-top-nodes tbody tr { height: 24px; }
-  .report-overview-grid .report-top-scroll table:has(tbody tr) { height: 100%; }
+  .report-overview-grid .report-top-scroll table:has(tbody tr:not(.report-empty-row)) { height: 100%; }
   .report-overview-grid .report-top-scroll thead { height: 1px; }
+}
+@media (min-width: 980px) and (max-width: 1120px) {
+  .er-page-heading .page-heading-action-label { display: none; }
 }
 @media (min-width: 980px) and (max-height: 680px) {
   .report-overview-page { gap: 8px; }
@@ -1004,12 +987,41 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   .report-overview-grid .report-top-nodes :is(th, td) { padding-block: 2px; }
   .report-overview-grid .report-top-nodes tbody tr { height: 22px; }
 }
+/* Both lists of the side card fit: each used to scroll by 2-42 px. On a very low window the page scrolls instead. */
+@media (min-width: 980px) and (max-height: 760px) {
+  .er-earnings-page:not(.er-node-report) .er-grid.report-overview-grid { flex-basis: 424px; min-block-size: 424px; }
+  .er-earnings-page .report-overview-grid .report-top-nodes tbody tr { height: 21px; }
+  .er-earnings-page .report-overview-grid .report-top-nodes :is(th, td) { padding-block: 2px; }
+  .er-earnings-page .report-overview-grid .report-overview-side .er-card-b { padding-block: 2px; gap: 4px; }
+}
+/* The node count stands beside its bar instead of under it, so the page fits the smallest window. */
+@media (min-width: 980px) and (max-height: 680px) {
+  .er-earnings-page.report-overview-page { gap: 5px; }
+  .er-earnings-page.report-overview-page .er-figure { padding-block-end: 3px; }
+  .er-earnings-page:not(.er-node-report) .er-grid.report-overview-grid { flex-basis: 385px; min-block-size: 385px; }
+  .er-earnings-page .report-overview-grid .er-payment-breakdown > tbody > tr.report-share-meter > td { position: relative; block-size: 14px; padding-block: 0; vertical-align: middle; }
+  .er-earnings-page .report-overview-grid .report-share-meter:has(.report-share-detail) .report-share-bar { margin-inline-end: 92px; }
+  .er-earnings-page .report-overview-grid .report-share-detail {
+    position: absolute;
+    inset-inline-end: 0;
+    inset-block-start: 50%;
+    max-inline-size: 88px;
+    margin: 0;
+    font-size: 10px;
+    line-height: 13px;
+    white-space: nowrap;
+    transform: translateY(-50%);
+  }
+}
 @media (min-width: 1221px) {
   .er-grid.report-overview-grid { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
 }
 
 .report-nav { display:flex; width:100%; align-items:center; }
 .report-history { min-width:0; }
+@media (max-height: 680px) {
+  .report-history .tbl { --tbl-row: 42px; }
+}
 .report-history .er-card-h { flex-wrap:wrap; gap:10px; }
 .report-history .er-card-h h2 { margin-inline-end:auto; }
 .report-tools,.report-tools form,.report-actions { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
@@ -1053,10 +1065,16 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 }
 .er-fee-grid .er-card-h { min-block-size: 50px; padding-block: 8px; }
 .er-fee-grid .er-chart { flex: 1; }
+.er-fee-grid .er-chart-empty.er-fee-plot { flex: 1; height: auto; }
+@media (min-width: 1121px) {
+  .er-fee-grid { min-block-size: 360px; }
+}
+@media (max-width: 1120px) {
+  .er-fee-grid > .er-card:has(.er-fee-plot) { min-block-size: 352px; }
+}
 .er-fee-grid .er-chart > .er-fee-plot { flex: 1 0 180px; }
 .er-fee-grid > .er-card:has(.er-fee-payments:not([data-layout="Overview"])):not(:has(.er-fee-method)) { align-self: start; }
 .er-payment-report-grid { grid-auto-rows: 380px; }
-.er-payment-report-grid > .er-skeleton { min-block-size: 0; min-inline-size: 0; }
 .er-fee-breakdown .nd-hosting { flex-wrap: wrap; max-inline-size: 100%; }
 .er-fee-breakdown .nd-hosting button { padding-inline: 8px; white-space: normal; overflow-wrap: anywhere; }
 .er-fee-breakdown-table tr > :not(:first-child) { text-align: end; }
@@ -1078,7 +1096,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 }
 .er-fee-breakdown-table tbody + tbody { border-block-start: 1px solid var(--border); }
 .er-fee-breakdown-table .er-fee-parent > :is(th, td) { line-height: 20px; }
-.er-fee-breakdown-table .er-fee-parent :is(.er-share-name, .er-share-amount) { font-weight: 600; }
+.er-fee-breakdown-table .er-fee-parent :is(.er-share-name, .er-share-amount) { font-weight: 500; }
 .er-fee-payments .er-fee-parent .er-link { min-height: 0; font: inherit; text-align: start; }
 .er-fee-facts {
   display: flex;
@@ -1109,7 +1127,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 .er-fee-payments[data-layout="Overview"] thead th { white-space: normal; }
 .er-fee-payments[data-layout="Overview"] .er-fee-parent > :is(th, td),
 .er-fee-payments[data-layout="Overview"] .er-fee-method > :is(th, td) { vertical-align: bottom; }
-.er-fee-payments[data-layout="Overview"] .er-fee-parent .er-share-amount { font-weight: 600; }
+.er-fee-payments[data-layout="Overview"] .er-fee-parent .er-share-amount { font-weight: 500; }
 .er-fee-payments[data-layout="Overview"] .er-fee-parent .er-share-name { overflow-wrap: anywhere; }
 .er-fee-payments[data-layout="Overview"] .er-fee-parent .er-link { white-space: normal; text-align: start; }
 .er-fee-payments[data-layout="Overview"] .er-fee-method + .report-share-meter td { padding-inline-start: 12px; }
@@ -1125,7 +1143,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
   background: var(--bg-input);
   font-size: 13px;
 }
-.er-fee-total strong { font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.er-fee-total strong { font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .er-fee-total small { color: var(--text-dim); font-size: 11px; font-weight: 400; }
 .er-fee-payments[data-layout="Overview"] .er-fee-parent .er-link { color: inherit; }
 .er-fee-payments[data-layout="Overview"] .er-fee-parent .er-link:hover { color: var(--accent-bright); }
@@ -1174,7 +1192,6 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 }
 .er-report-details .er-tools { flex: 0 1 auto; margin-inline-start: auto; }
 .er-report-details .er-tools .er-provider-search { flex: 0 1 260px; inline-size: 260px; max-inline-size: 100%; }
-.er-report-details > .er-skeleton { border: 0; border-radius: 0; }
 .er-fee-scroll { container: fee-table / inline-size; }
 .er-fee-scroll .er-fee-table {
   --fee-node-label-offset: calc(var(--country-flag-width, 20px) + var(--node-flag-gap, 8px));
@@ -1233,7 +1250,7 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 .er-receipt-check::backdrop { background: rgb(0 0 0 / 58%); backdrop-filter: blur(4px); }
 .er-receipt-check > :is(header, footer) { display: flex; flex: none; align-items: center; gap: 12px; padding: 14px 20px; }
 .er-receipt-check > header { border-block-end: 1px solid var(--border); }
-.er-receipt-check h2 { font-size: 17px; font-weight: 550; line-height: 1.25; }
+.er-receipt-check h2 { font-size: 17px; font-weight: 500; line-height: 1.25; }
 .er-receipt-check > header button { margin-inline-start: auto; }
 .er-receipt-mark { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 9px; color: var(--accent-bright); background: var(--accent-dim); }
 .er-receipt-check > footer { justify-content: space-between; border-block-start: 1px solid var(--border); color: var(--text-dim); font-size: 12px; }

@@ -15,6 +15,39 @@ import { ReconnectServersModal } from './ReconnectServersModal';
 /** Nothing read yet, or nothing to read: every field keeps its place and says so. */
 const NO_FACTS: NetworkFacts = { checkedAt: '', online: false, dns: [], route: [], ownRoute: [], missing: [] };
 
+export function UnavailableNodeNetwork() {
+  return <div className="nw-page nw-node">
+    <section className="card nw-verdict sy-tone-off" role="status">
+      <span className="nw-verdict-icon"><MIcon name="travel_explore" size={17} /></span>
+      <div className="nw-node-verdict-copy"><h2>{t('No wallet yet')}</h2></div>
+    </section>
+    <section className="card sy-card nw-details" aria-label={t('Connection')}>
+      <header className="card-header sy-head">
+        <h2 className="card-title">{t('Connection')}</h2>
+        <button type="button" className="btn btn-secondary btn-sm" disabled>
+          <MIcon name="refresh" size={14} />{t('Check again')}
+        </button>
+      </header>
+      <NetworkFactsView f={NO_FACTS} code="unknown" settled />
+    </section>
+    <div className="sy-grid nw-tools">
+      <section className="card sy-card nw-tool" aria-label={t('Node ports')}>
+        <header className="card-header sy-head"><h2 className="card-title">{t('Node ports')}</h2></header>
+        <p className="nw-empty">{t('Not available')}</p>
+      </section>
+      <section className="card sy-card nw-tool" aria-label={t('Public address')}>
+        <header className="card-header sy-head"><h2 className="card-title">{t('Public address')}</h2></header>
+        <dl className="nw-facts nw-one">
+          <Fact label={t('Address')} mono />
+          <Fact label={t('Provider')} />
+          <Fact label={t('Location')} />
+          <Fact label={t('Network number (ASN)')} />
+        </dl>
+      </section>
+    </div>
+  </div>;
+}
+
 /** The Network tab of a node, here or on a server: the Network page, for the one connection this node uses. */
 export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
   const pushToast = useApp((s) => s.pushToast);
@@ -27,6 +60,7 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
     const live = s.liveStatuses[node.id];
     return live?.serverDown || live?.answers === false ? live.checkedAt ?? Infinity : 0;
   });
+  const serverOff = useApp((s) => s.liveStatuses[node.id]?.serverDown === true);
   // The last reading of this node shows at once after a reload and is read again underneath: the tab said
   // "Reading your network" for ~1.3 s on every visit (screen audit 2026-12-16).
   const keptKey = `node-network:${node.id}:${node.simulationState ?? ''}`;
@@ -109,19 +143,22 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
   const unread = !network || !!network.problem;
 
   const again = <button type="button" className="btn btn-primary" disabled={reading} onClick={() => void read(true)}>{reading ? t('Reading…') : t('Try again')}</button>;
-  const reconnect = <button type="button" className="btn btn-primary" onClick={() => void openReconnect()}><MIcon name="link" size={14} />{t('Reconnect server')}</button>;
+  const reconnect = noLogin && !serverOff && (
+    <button type="button" className="btn btn-primary btn-sm" onClick={() => void openReconnect()}>
+      <MIcon name="link" size={14} />{t('Reconnect server')}
+    </button>
+  );
   const outside = (
     <button type="button" className="btn btn-secondary" disabled={checking !== null} onClick={() => void checkPort()}>
       {checking ? t('Testing port…') : t('Test public port')}
     </button>
   );
-  const banner: { tone: 'green' | 'yellow' | 'red' | 'off'; icon?: string; title: string; body: string; actions?: ReactNode } =
+  const banner: { tone: 'green' | 'yellow' | 'red' | 'off'; icon?: string; title: string; body: string; actions?: ReactNode } | null =
     !network && !failed ? { tone: 'off', title: local ? t('Reading your network') : t('Reading the server’s network'), body: t('This takes a few seconds.') }
+    // Before every other reason: no login, firewall rule or router setting helps while the server is off.
+    : serverOff ? { tone: 'off', icon: 'cloud_off', title: t('This server is off'), body: t('Its network is read again when the server is on.'), actions: again }
     : failed ? { tone: 'yellow', icon: 'signal_disconnected', title: t('The network could not be read'), body: t(failed), actions: again }
-    : noLogin ? {
-      tone: 'yellow', icon: 'link_off', title: t('This server is not connected'),
-      body: t('Only its public address is known. Reconnect the server and the fields below fill in.'), actions: <>{reconnect}{outside}</>,
-    }
+    : noLogin ? null
     : network?.problem ? {
       tone: 'yellow', icon: 'signal_disconnected', title: t('The server’s network could not be read'),
       body: t(network.problem.message ?? ''), actions: <>{again}{outside}</>,
@@ -147,14 +184,14 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
   return (
     // loading-region while busy: a designed, announced wait (aria-busy on the region), not a silent loader.
     <div className={`nw-page nw-node${reading ? ' loading-region' : ''}`} aria-busy={reading}>
-      <section className={`card nw-verdict sy-tone-${banner.tone}`} role={banner.tone === 'yellow' || banner.tone === 'red' ? 'alert' : 'status'}>
-        {banner.icon ? <span className="nw-verdict-icon"><MIcon name={banner.icon} size={22} /></span> : <span className="sy-spin" aria-hidden />}
-        <div>
+      {banner && <section className={`card nw-verdict sy-tone-${banner.tone}`} role={banner.tone === 'yellow' || banner.tone === 'red' ? 'alert' : 'status'}>
+        {banner.icon ? <span className="nw-verdict-icon"><MIcon name={banner.icon} size={17} /></span> : <span className="sy-spin" aria-hidden />}
+        <div className="nw-node-verdict-copy">
           <h2>{banner.title}</h2>
           {banner.body && <p>{banner.body}</p>}
-          {banner.actions && <div className="nw-actions">{banner.actions}</div>}
         </div>
-      </section>
+        {banner.actions && <div className="nw-actions">{banner.actions}</div>}
+      </section>}
 
       <section className={`card sy-card nw-details${unread ? ' is-unread' : ''}`} aria-labelledby="node-network-title">
         <header className="card-header sy-head">
@@ -162,9 +199,12 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
             <h2 className="card-title" id="node-network-title">{t('Connection')}</h2>
             <span className="sy-caption">{local ? way.title : t('Directly to the server')}</span>
           </div>
-          <button type="button" className="btn btn-secondary btn-sm" disabled={reading} onClick={() => void read(true)}>
-            <MIcon name="refresh" size={14} />{reading ? t('Reading…') : t('Check again')}
-          </button>
+          <div className="nw-actions">
+            {reconnect}
+            <button type="button" className="btn btn-secondary btn-sm" disabled={reading} onClick={() => void read(true)}>
+              <MIcon name="refresh" size={14} />{reading ? t('Reading…') : t('Check again')}
+            </button>
+          </div>
         </header>
         <NetworkFactsView f={facts} code={code} server={!local} settled={!reading}
           relay={viaRelay && relay?.relay ? { ip: relay.relay.publicIp, down: relayDown } : undefined} />

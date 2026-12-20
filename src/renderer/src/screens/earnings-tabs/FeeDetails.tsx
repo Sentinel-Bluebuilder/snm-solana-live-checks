@@ -1,3 +1,4 @@
+import { DataViewport } from '../../components/DataViewport';
 import { useCallback, useMemo, useState } from 'react';
 import type { EarningsExport, ReceiptAmounts, ReceiptFeeReport, ReceiptFeeSource } from '../../../../shared/types';
 import type { PaymentType } from '../../../../shared/payments';
@@ -44,18 +45,18 @@ type OnExport = (what: EarningsExport, node?: string, search?: string, endAt?: n
 
 /** The records behind the totals: node by node, or payment by payment with its transaction. */
 export function FeeDetails({ report, scope, nodes, refresh, onExport }: {
-  report: ReceiptFeeReport;
+  report?: ReceiptFeeReport;
   scope: FeeScope;
   nodes: readonly NodePlace[];
   refresh: number;
   onExport: OnExport;
 }) {
   const [chosen, setChosen] = useState<View>();
-  const first: PaymentType = report.keys.includes('p2p') || !report.keys.includes('subscription') ? 'p2p' : 'subscription';
+  const first: PaymentType = report?.keys.includes('subscription') && !report.keys.includes('p2p') ? 'subscription' : 'p2p';
   const view = chosen ?? (scope.nodeId ? first : 'nodes');
   const title = view === 'nodes' ? t('Fees by node') : paymentsTitle(view);
   return (
-    <section className="card er-card er-report-details" aria-label={title}>
+    <section className="card er-card er-report-details data-panel" aria-label={title}>
       <div className="er-report-view-menu">
         <Segmented<View> label={t('Fee details')} value={view} onChange={setChosen} options={[
           ...(scope.nodeId ? [] : [['nodes', t('Nodes')] as const]),
@@ -65,7 +66,10 @@ export function FeeDetails({ report, scope, nodes, refresh, onExport }: {
       </div>
       {view === 'nodes'
         ? <FeesByNode report={report} scope={scope} nodes={nodes} />
-        : <FeePayments key={view} type={view} scope={scope} refresh={refresh} onExport={onExport} />}
+        : report
+          ? <FeePayments key={view} type={view} scope={scope} refresh={refresh} onExport={onExport} />
+          : <PaymentsCard key={view} type={view} range={scope.range} scopeId={scope.nodeId} embedded
+              onExport={(node, search, endAt) => onExport(view, node, search, endAt)} />}
     </section>
   );
 }
@@ -105,15 +109,15 @@ interface Row extends ReceiptAmounts {
 type Sort = NonNullable<NonNullable<Extract<Route, { name: 'earnings' }>['feeNodes']>['sort']>;
 type SortKey = Sort['key'];
 
-function FeesByNode({ report, scope, nodes }: { report: ReceiptFeeReport; scope: FeeScope; nodes: readonly NodePlace[] }) {
+function FeesByNode({ report, scope, nodes }: { report?: ReceiptFeeReport; scope: FeeScope; nodes: readonly NodePlace[] }) {
   const navigate = useApp(state => state.navigate);
   const initial = useApp(({ route }) => route.name === 'earnings' && !route.nodeId ? route.feeNodes : undefined);
   const [search, setSearch] = useState(initial?.search ?? '');
   const [sort, setSort] = useState<Sort>(initial?.sort ?? { key: 'fee', down: true });
-  const total = report.receipts.fee;
+  const total = report?.receipts.fee ?? 0;
   const rows = useMemo(() => {
     const places = new Map(nodes.map(node => [node.nodeId, node]));
-    return report.byNode.map((row): Row => {
+    return (report?.byNode ?? []).map((row): Row => {
       const at = places.get(row.nodeId);
       return {
         ...row,
@@ -189,7 +193,7 @@ function FeesByNode({ report, scope, nodes }: { report: ReceiptFeeReport; scope:
           })} />
         </div>
       </header>
-      <div className="report-scroll er-fee-scroll" ref={tableScroll}>
+      <DataViewport className="report-scroll er-fee-scroll" empty={shown.length === 0} fullPage={pager.fullPage} viewportRef={tableScroll}>
         <table className="tbl er-table er-fee-table" aria-label={title}>
           <colgroup>
             <col className="er-fee-node-col" />
@@ -209,6 +213,9 @@ function FeesByNode({ report, scope, nodes }: { report: ReceiptFeeReport; scope:
             </tr>
           </thead>
           <tbody>
+            {shown.length === 0 && <tr><td colSpan={8} className="er-none">
+              {rows.length ? t('No nodes match.') : report ? t('No fees were recorded in this period.') : t('Payment receipts are unavailable.')}
+            </td></tr>}
             {shown.slice(pager.rowStart, pager.rowEnd).map(row => {
               const open = () => openReport(row);
               return (
@@ -229,9 +236,8 @@ function FeesByNode({ report, scope, nodes }: { report: ReceiptFeeReport; scope:
             })}
           </tbody>
         </table>
-      </div>
-      {shown.length > 0 ? <TablePager pager={pager} allowJump />
-        : <p className="er-none er-none-pad">{rows.length ? t('No nodes match.') : t('No fees were recorded in this period.')}</p>}
+      </DataViewport>
+      <TablePager pager={pager} status={report ? undefined : 'unavailable'} />
     </>
   );
 }

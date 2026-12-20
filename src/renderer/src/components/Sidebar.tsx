@@ -87,6 +87,7 @@ export function Sidebar() {
 
   const onLogout = async () => {
     const ok = await confirm({
+      variant: 'wallet-logout',
       title: t('Log out of this wallet?'),
       body: logoutText(wallet, useApp.getState().nodes),
       tone: 'danger',
