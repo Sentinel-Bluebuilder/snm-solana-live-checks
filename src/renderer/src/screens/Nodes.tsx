@@ -913,7 +913,8 @@ function StatusBadge({ text, detail, chip, report }: {
 
 const reportRemovalDate = dateFormat({ day: 'numeric', month: 'short', year: 'numeric' });
 
-const HEALTH_BADGE_LABELS: Partial<Record<string, Msg>> = {
+/** The shorter word My Nodes shows for a state (docs/ALERTS.md). Same state, same tone as everywhere else. */
+export const HEALTH_BADGE_LABELS: Partial<Record<string, Msg>> = {
   "Can't check": msg('Unknown'),
   'Not listed': msg('Unlisted'),
   'Waiting for Docker': msg('Waiting'),

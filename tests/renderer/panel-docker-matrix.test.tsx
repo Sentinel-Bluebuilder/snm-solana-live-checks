@@ -490,7 +490,7 @@ describe('J: Docker', () => {
     expect(summary.getAllByRole('term').map(label => label.textContent)).toEqual([
       'Nodes running', 'Containers running', 'Engine memory', 'Engine CPU',
     ]);
-    expect(summary.getAllByRole('definition').map(value => value.textContent)).toEqual(['1', '1', '8.37 GB', cpu]);
+    expect(summary.getAllByRole('definition').map(value => value.textContent)).toEqual(['1', '1', '7.80 GiB', cpu]); // 7987 MiB, in 1024s as on System
     expect(summary.queryByText(/Engine 28|of 1 on this computer|of 1 in Docker|Logical cores/i)).toBeNull();
   });
 

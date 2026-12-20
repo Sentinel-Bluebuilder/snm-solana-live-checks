@@ -166,7 +166,9 @@ function Breakdown({ rows, summary, by, setBy, direct }: { direct: boolean; rows
               <ReportShareRow detail={nodeDetail(s.key, s.amount)} key={s.key} amount={s.amount} total={total} color={s.color ?? seriesColor(i)}>
                 <th scope="row">
                   <span className="er-share-name" title={s.label}>
-                    {s.flag !== undefined && <CountryFlag code={s.flag} />}
+                    {s.flag !== undefined ? <CountryFlag code={s.flag} />
+                      // The colour of this row's bar and of its series in the chart, as on Usage.
+                      : <i className="us-dot" aria-hidden="true" style={{ background: s.color ?? seriesColor(i) }} />}
                     <span className="row-text">{s.label}</span>
                   </span>
                 </th>

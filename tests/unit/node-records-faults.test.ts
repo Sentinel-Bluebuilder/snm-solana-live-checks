@@ -104,7 +104,9 @@ describe('the Usage page opened while a copy is being read', () => {
       if (usersOf(await reading)[0] !== 'U1') unnamed.push(warned.join('; '));
     }
     expect({ copies, unnamed }, 'one copy for each of 100 nodes').toEqual({ copies: 100, unnamed: [] });
-  }, 150_000);
+    // A correctness check, not a timing one: 23 s on a Windows laptop, 226 s on the shared Windows runner with the
+    // whole suite running beside it (CI 12-20). Why Windows is 10x slower here is a task of the campaign's Windows agent.
+  }, process.platform === 'win32' ? 450_000 : 150_000);
 });
 
 // ─── Slow connection ───

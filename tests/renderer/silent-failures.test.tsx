@@ -17,7 +17,8 @@ it('wallet activity says why the saved page size and the activity read failed', 
   vi.stubGlobal('api', { events: { list: vi.fn().mockRejectedValue(new Error('ipc closed')), onChanged: () => () => undefined } });
   render(<WalletHistory />);
   await vi.waitFor(() => expect(warn).toHaveBeenCalledWith('[wallet] activity read failed', 'ipc closed'));
-  expect(warn).toHaveBeenCalledWith('[wallet] saved page size unavailable', 'storage blocked');
+  // The page size is read by the shared pager, which names the key and passes the error itself.
+  expect(warn).toHaveBeenCalledWith('wallet.activity.pageSize: saved page size unavailable', expect.objectContaining({ message: 'storage blocked' }));
   expect(screen.queryByText('No records for these dates and filters.')).toBeNull();
 });
 

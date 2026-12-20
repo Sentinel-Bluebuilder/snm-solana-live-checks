@@ -132,12 +132,6 @@ main:has(.us-page) { scrollbar-gutter: stable; }
   color: var(--text);
 }
 .us-filters select { min-inline-size: 0; max-inline-size: 320px; }
-.us-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-}
 .us-payment-columns, .us-payment-body, .us-users, .us-sessions { --us-payment-label-offset: 16px; }
 .us-payment-label {
   display: flex;

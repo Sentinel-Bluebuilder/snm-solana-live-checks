@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, within } from '@testing-library/react';
-import { Nodes } from '../../src/renderer/src/screens/Nodes';
+import { HEALTH_BADGE_LABELS, Nodes } from '../../src/renderer/src/screens/Nodes';
 import { NodeDetails } from '../../src/renderer/src/screens/NodeDetails';
 import { Overview } from '../../src/renderer/src/screens/Overview';
 import { Wallet } from '../../src/renderer/src/screens/Wallet';
@@ -60,7 +60,9 @@ describe('O6: one node state on every screen', () => {
     const health = nodeHealth(one, status);
     useApp.setState({ nodes: [one], liveStatuses: { a: status } });
     await show(<Nodes />);
-    expect(within(within(screen.getByRole('table')).getAllByRole('row')[1]!).getAllByText(health.label).length, 'My Nodes').toBeGreaterThan(0);
+    // My Nodes shows a shorter word for some states (docs/ALERTS.md); it must be the one that belongs to this state.
+    const badge = HEALTH_BADGE_LABELS[health.label] ?? health.label;
+    expect(within(within(screen.getByRole('table')).getAllByRole('row')[1]!).getAllByText(badge).length, 'My Nodes').toBeGreaterThan(0);
     expect(await show(<NodeDetails id="a" />), 'node page').toContain(health.label);
     expect(await show(<Overview />), 'Overview').toContain(`${health.state === 'online' ? 1 : 0}/1`);
   });

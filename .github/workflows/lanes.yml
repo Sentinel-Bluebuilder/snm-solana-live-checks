@@ -204,6 +204,7 @@ jobs:
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
           LANES: ${{ inputs.lanes }}
         run: |
+          set -o pipefail # a failed money check must fail this job, not be hidden by tee (probe2, 12-20)
           lo=$(node -e "console.log(Math.min(...JSON.parse(process.env.LANES)))")
           hi=$(node -e "console.log(Math.max(...JSON.parse(process.env.LANES)))")
           node scripts/campaign/money-check.mjs --since "${{ needs.fund.outputs.since }}" --campaign env:CAMPAIGN_KEYFILE \

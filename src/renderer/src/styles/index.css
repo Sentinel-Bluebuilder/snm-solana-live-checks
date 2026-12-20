@@ -1918,3 +1918,12 @@ select.name-select {
 /* One empty state everywhere: a plain mark in the accent tone, the title, one dim line. */
 .empty-state > .material-symbols-outlined { font-size: 28px !important; color: color-mix(in srgb, var(--accent-bright) 80%, var(--text-dim)); }
 .empty-state { gap: 12px; }
+
+/* The colour key beside a row of a breakdown: the colour of its bar and of its series in the chart.
+   One style for Usage and Earnings. */
+.us-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}

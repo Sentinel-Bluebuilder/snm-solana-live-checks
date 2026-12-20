@@ -297,18 +297,18 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         title: msg('Removing a node from a retired server'),
         points: [
-          msg('Use Continue without the server or Skip server cleanup only if the server has been permanently taken out of service.'),
-          msg('The app signs using local Docker or a reachable Linux helper configured in Settings → Servers.'),
-          msg('Uncollected vouchers are lost, and files and firewall rules on the missing host stay in place.'),
+          msg('Use Continue without the server or Skip server cleanup only if the server is gone for good.'),
+          msg('The app signs using local Docker or a Linux helper set in Settings → Servers.'),
+          msg('Uncollected vouchers are lost. Files and firewall rules on that host stay in place.'),
         ],
         action: { label: msg('Open Settings'), route: { name: 'settings', section: 'servers' } },
       },
       {
         title: msg('Retry server cleanup'),
         points: [
-          msg('Open the node to see why cleanup is pending.'),
+          msg('Open the node in My Nodes to see why server cleanup is still pending.'),
           msg('Use Reconnect to server if a login is required. Otherwise choose Retry cleanup.'),
-          msg('If only server cleanup is left, the funds have already returned to your app wallet.'),
+          msg('If only server cleanup is left, the node is closed and its funds are back in your wallet.'),
         ],
         action: myNodes,
       },

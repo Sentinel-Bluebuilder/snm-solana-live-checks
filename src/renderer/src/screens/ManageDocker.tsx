@@ -420,8 +420,9 @@ function StatusCard({ overview, loaded }: { overview: DockerOverview | null; loa
           />
           <StripCell
             label={t('Engine memory')}
-            value={overview.totalMemoryMb ? fmtAmount(overview.totalMemoryMb * 1024 ** 2 / 1e9, 2) : '—'}
-            unit={overview.totalMemoryMb ? 'GB' : undefined}
+            // Memory counts in 1024s and says so (docs/NUMBERS-SCREENS.md), the same figure as on System.
+            value={overview.totalMemoryMb ? fmtAmount(overview.totalMemoryMb / 1024, 2) : '—'}
+            unit={overview.totalMemoryMb ? 'GiB' : undefined}
             title={t('The memory Docker gives its containers. On Windows this is usually less than the computer has.')}
           />
           <StripCell

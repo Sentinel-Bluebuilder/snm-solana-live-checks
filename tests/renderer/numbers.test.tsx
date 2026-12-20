@@ -286,11 +286,11 @@ describe('Send', () => {
 
 describe('labels', () => {
   it('Docker memory counts in 1024s and says so', async () => {
-    answers['docker.diskSpace'] = { images: { bytes: 999_960 }, containers: {}, volumes: {}, buildCache: {} };
-    answers['docker.overview'] = { reachable: true, totalMemoryMb: 8192, ncpu: 4, containers: { total: 3, running: 1, paused: 0, stopped: 2 }, images: { count: 1, sizeBytes: 999_960 }, sentinelContainers: [], sentinelImages: [] };
+    answers['docker.diskSpace'] = { images: { bytes: 999_996 }, containers: {}, volumes: {}, buildCache: {} };
+    answers['docker.overview'] = { reachable: true, totalMemoryMb: 8192, ncpu: 4, containers: { total: 3, running: 1, paused: 0, stopped: 2 }, images: { count: 1, sizeBytes: 999_996 }, sentinelContainers: [], sentinelImages: [] };
     given([]);
     const text = await show(<ManageDocker />);
-    expect(text).toContain('8.00GiB');
+    expect(text).toMatch(/8\.00\s?GiB/);
     expect(text).toContain('1.00 MB');
   });
   it('Activity counts all events of a day, also when they go on on the next page', async () => {
@@ -359,7 +359,7 @@ describe('the earnings of one node when nothing was read', () => {
     given([node('a')], [live('a')]);
     const text = await show(<NodeDetails id="a" section="Earnings" />);
     expect(text).toContain('The earnings could not be read');
-    expect(text).toContain('Solana could not be read, so plans and leases are missing.');
+    // Plans and leases moved to the node's Subscriptions tab, which carries its own line when Solana cannot be read.
     expect(text).not.toContain('may be old');
   });
 });

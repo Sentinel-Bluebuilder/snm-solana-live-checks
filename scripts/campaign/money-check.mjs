@@ -49,6 +49,26 @@ export function classify({ keys, wallet, solDelta, dvpnDelta, fee, feePayer, kno
   return 'UNEXPLAINED';
 }
 
+const programSigners = new Map();
+/** True when `addr` signed a transaction of the dvpn program (a node's own key does, to bond and list). */
+async function signsForProgram(conn, addr) {
+  if (programSigners.has(addr)) return programSigners.get(addr);
+  let yes = false;
+  const sigs = await conn.getSignaturesForAddress(new PublicKey(addr), { limit: 25 }, 'confirmed');
+  for (const s of sigs) {
+    if (s.err) continue;
+    const tx = await conn.getParsedTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 1 });
+    await sleep(120);
+    const keys = tx?.transaction.message.accountKeys ?? [];
+    if (keys.some((k) => k.pubkey.toBase58() === PROGRAM.toBase58()) && keys.some((k) => k.signer && k.pubkey.toBase58() === addr)) {
+      yes = true;
+      break;
+    }
+  }
+  programSigners.set(addr, yes);
+  return yes;
+}
+
 export async function checkWallet(conn, addr, sinceSec, known) {
   const wallet = addr.toBase58();
   const sigs = await history(conn, addr, sinceSec);
@@ -58,7 +78,7 @@ export async function checkWallet(conn, addr, sinceSec, known) {
   let startDvpn = null;
   for (const s of sigs.slice().reverse()) {
     if (s.err) continue;
-    const tx = await conn.getParsedTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 0 });
+    const tx = await conn.getParsedTransaction(s.signature, { commitment: 'confirmed', maxSupportedTransactionVersion: 1 });
     await sleep(120);
     if (!tx?.meta) throw new Error(`transaction ${s.signature} not readable`);
     const keys = tx.transaction.message.accountKeys.map((k) => k.pubkey.toBase58());
@@ -73,7 +93,19 @@ export async function checkWallet(conn, addr, sinceSec, known) {
     if (startSol === null) startSol = i >= 0 ? tx.meta.preBalances[i] : 0;
     if (startDvpn === null && touched) startDvpn = preTok;
     const kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
-    rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0 });
+    const others = keys.filter((k) => k !== wallet && !k.startsWith('11111111') && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute') && !k.startsWith('Sysvar'));
+    rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0, others });
+  }
+  // A transfer to an address that itself signs dvpn program transactions is the app funding a node's own key
+  // (0.05 SOL + tDVPN for its bond): explained. Any other unknown address stays UNEXPLAINED.
+  const nodeKeys = new Set();
+  for (const r of rows.filter((x) => x.kind === 'UNEXPLAINED')) {
+    for (const k of r.others) {
+      if (nodeKeys.has(k) || (await signsForProgram(conn, k))) {
+        nodeKeys.add(k);
+        r.kind = 'node-key';
+      }
+    }
   }
   if (startSol === null) startSol = now.lamports;
   if (startDvpn === null) startDvpn = now.base; // tDVPN never moved in the window
@@ -88,6 +120,7 @@ export async function checkWallet(conn, addr, sinceSec, known) {
     fees: lamportsToSol(rows.reduce((t, r) => t + r.fee, 0)),
     program: { sol: lamportsToSol(sum('program', 'solDelta')), tdvpn: baseToDvpn(sum('program', 'dvpnDelta')) },
     known: { sol: lamportsToSol(sum('known', 'solDelta')), tdvpn: baseToDvpn(sum('known', 'dvpnDelta')) },
+    nodeKeys: { sol: lamportsToSol(sum('node-key', 'solDelta')), tdvpn: baseToDvpn(sum('node-key', 'dvpnDelta')), keys: [...nodeKeys] },
     unexplained: rows.filter((r) => r.kind === 'UNEXPLAINED').map((r) => r.sig),
     complete: startSol + sumSol === now.lamports && startDvpn + sumDvpn === now.base,
   };

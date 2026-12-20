@@ -184,6 +184,7 @@ function PaymentFeeTable({ report, onPayment, layout, titleId }: {
           <PaymentFeeRow layout={layout} fee={row.fee} total={total} color={color} share={share(row.fee)}
             name={
               <span className="er-share-name">
+                <i className="us-dot" aria-hidden="true" style={{ background: color }} />
                 {key === 'unknown' ? label : (
                   <button type="button" className="er-link" onClick={() => onPayment(key === 'p2p' ? 'p2p' : 'subscriptions')}>{label}</button>
                 )}
@@ -201,7 +202,7 @@ function PaymentFeeTable({ report, onPayment, layout, titleId }: {
             return (
               <PaymentFeeRow key={kind} layout={layout} method fee={fee} total={total}
                 color={PAID_BY_COLOR[kind]} share={share(fee)}
-                name={<span className="er-share-name">{t(PAID_BY_SHORT[kind])}</span>} />
+                name={<span className="er-share-name"><i className="us-dot" aria-hidden="true" style={{ background: PAID_BY_COLOR[kind] }} />{t(PAID_BY_SHORT[kind])}</span>} />
             );
           })}
         </tbody>
@@ -268,7 +269,8 @@ export function FeeBreakdown({ report, scope, nodes, onPayment }: {
                 <ReportShareRow key={share.key} amount={share.amount} total={total} color={seriesColor(i, share.key)}>
                   <th scope="row">
                     <span className="er-share-name" title={share.label}>
-                      {share.flag !== undefined && <CountryFlag code={share.flag} />}
+                      {share.flag !== undefined ? <CountryFlag code={share.flag} />
+                        : <i className="us-dot" aria-hidden="true" style={{ background: seriesColor(i, share.key) }} />}
                       <span className="row-text">{share.label}</span>
                     </span>
                   </th>
