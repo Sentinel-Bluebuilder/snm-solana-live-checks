@@ -5,11 +5,19 @@
 set -euo pipefail
 dir=$(mktemp -d)
 n=0
+missing=0
 for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
   --jq ".jobs[] | select(.status==\"completed\" and .name!=\"${LEAK_SKIP_JOB:-}\") | .id"); do
-  if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" > "$dir/$id.txt"; then n=$((n + 1)); else echo "::warning::no log for job $id"; fi
+  # curl, not gh api: gh refuses a response with terminal colour codes, which every job log has (control run 12-20).
+  if curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" -o "$dir/$id.txt" && [ -s "$dir/$id.txt" ]; then
+    n=$((n + 1))
+  else
+    echo "::error::the log of job $id could not be read"; rm -f "$dir/$id.txt"; missing=1
+  fi
 done
-if [ "$n" -eq 0 ]; then echo "::error::no job log could be read: the scan proves nothing"; exit 1; fi
+# A log not read is a log not scanned: fail, never report clean on what was not seen.
+if [ "$n" -eq 0 ] || [ "$missing" -ne 0 ]; then echo "::error::job logs read: $n, unread: $missing: the scan proves nothing"; exit 2; fi
 bad=0
 if grep -lE '\[ *([0-9]{1,3} *, *){63}[0-9]{1,3} *\]' "$dir"/*.txt; then echo "::error::a key file appears in a log"; bad=1; fi
 key=$(node -e "try { const u = new URL(process.env.DEVNET_RPC_URL || ''); console.log((u.search.split('=')[1] || u.pathname.replace(/\//g, '')).slice(0, 24)) } catch (e) { console.log('') }")

@@ -40,7 +40,7 @@ jobs:
           bash .github/live/leak-scan.sh > out.txt 2>&1
           code=$?
           sed 's/fakefake[0-9a-z]*/<fake>/g' out.txt
-          if [ "$code" -ne 1 ]; then echo "::error::the scan did not fail on a planted key (exit $code)"; exit 1; fi
+          if [ "$code" -ne 1 ]; then echo "::error::the scan did not fail on a planted key with exit 1 (exit $code; 2 = logs unread)"; exit 1; fi
           grep -q "a key file appears" out.txt || { echo "::error::key file not caught"; exit 1; }
           grep -q "the RPC key appears" out.txt || { echo "::error::RPC key not caught"; exit 1; }
           echo "control OK: the scan fails on a planted key file and RPC key"
