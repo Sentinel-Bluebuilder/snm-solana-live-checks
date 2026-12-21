@@ -71,6 +71,18 @@ for i in 1 2 3 4 5; do
   [ "$i" = 5 ] && { echo "::error::SSH to the colima VM through 127.0.0.1:22 failed"; exit 1; }
   sleep 3
 done
+# Make the VM look like a real Ubuntu server (run 50791846988, 2 fails): macOS ssh sends LC_ALL=en_US.UTF-8
+# (SendEnv LC_*), which the VM lacked, so every probe's output carried a bash setlocale warning; and the colima
+# image has no ufw, which the P4 firewall cell needs active (as lanes.yml does on Linux; SSH allowed first).
+ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'set -e
+  export DEBIAN_FRONTEND=noninteractive
+  for i in 1 2 3; do sudo -n -E apt-get update -qq && sudo -n -E apt-get install -y -qq ufw locales >/dev/null && break
+    [ "$i" = 3 ] && exit 1; sleep 10; done
+  sudo -n locale-gen en_US.UTF-8 >/dev/null
+  sudo -n ufw allow 22/tcp >/dev/null && sudo -n ufw --force enable >/dev/null && sudo -n ufw status | head -1' \
+  || { echo "::error::could not install ufw + en_US.UTF-8 in the colima VM"; exit 1; }
+out=$(ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'true' 2>&1)
+[ -z "$out" ] || { echo "::error::a bare SSH command still prints: $out"; exit 1; }
 # What a node needs from its host, asked over the same login the app uses (now inside the VM).
 ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'set -e
   [ "$(uname -s)" = Linux ] && test -r /proc/self/status && command -v sha256sum >/dev/null
