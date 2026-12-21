@@ -710,6 +710,14 @@ async function main() {
   });
   await check('docker.overview + docker.prune', async () => {
     const o = await call('docker.overview', 60_000);
+    if (noLinuxDocker) {
+      // Windows-containers engine (lane 14 Windows): the overview names that reason (Manage Docker shows the switch
+      // advice from it) and prune refuses with the advice, never touching the Windows engine.
+      assert(!o.reachable && o.reason === 'windows-containers', `overview on a Windows-containers engine: ${JSON.stringify({ reachable: o.reachable, reason: o.reason, error: o.error })}`);
+      const err = await callFails('docker.prune');
+      assert(/Switch to Linux containers/.test(err), `prune refusal without switch advice: ${err}`);
+      return 'Windows containers only: overview names the reason, prune refuses with the switch advice';
+    }
     assert(o.reachable && Array.isArray(o.sentinelImages), 'docker overview not reachable');
     const pr = await call('docker.prune', 120_000);
     assert(typeof pr.removed === 'number', 'prune shape');

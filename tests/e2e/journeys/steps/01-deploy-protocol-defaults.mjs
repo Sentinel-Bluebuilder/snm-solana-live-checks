@@ -100,6 +100,9 @@ export async function run(t, ctx) {
   await t.until(`!!document.querySelector('#batch-shared-settings fieldset.dl-protocols')`, 'batch settings', 15000);
   expectDefaults(await picker(t, 'Batch'), 'Batch');
   await t.check('batch protocols default', { keep: true });
+  // The top of the shared settings card in frame: the owner reviews the "Protocol" label above "VPN protocols".
+  await t.page.js(`document.querySelector('#batch-shared-settings').scrollIntoView({ block: 'start' }), true`);
+  await t.check('batch settings top', { keep: true });
   // Batch keeps the server logins by default too (a restart lost them before).
   const remember = await t.page.js(`[...document.querySelectorAll('#batch-shared-settings label')].find((l) => l.textContent.includes('Remember login on this computer'))?.querySelector('input')?.checked ?? null`);
   if (remember !== true) throw new Error('batch: "Remember login on this computer" must be there and ticked, got ' + remember);
