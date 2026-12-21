@@ -4,6 +4,8 @@
 //
 // node scripts/campaign/fund.mjs --from <keyfile|env:NAME> --to <address> [--sol 0.2] [--dvpn 4]
 //      [--memo "snm-campaign rc1 lane-3"] [--cap-sol 0.6] [--cap-dvpn 5] [--step lanes]
+// The memo names the run (lanes.yml adds run-<id>): a retry in the same run finds its own transfer, while a later run
+// tops the lane up again after a sweep (12-21: a memo without the run blocked every later funding of that lane).
 
 import { PublicKey } from '@solana/web3.js';
 import {
