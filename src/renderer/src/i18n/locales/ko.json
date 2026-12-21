@@ -3467,6 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "노드가 방금 시작되었습니다. 보통 2분 안에 응답합니다.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "이 컴퓨터에서 Docker가 실행되고 있지 않아 노드가 꺼져 있습니다. Docker를 시작하면 노드가 스스로 돌아옵니다.",
   "{computer} Press Restart to run it again.": "{computer} 다시 실행하려면 다시 시작을 누르세요.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label}에서 Docker가 실행되고 있지 않습니다. 서버에서 시작한 후(sudo systemctl start docker) 다시 시도하세요."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요."
 }

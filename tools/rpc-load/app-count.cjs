@@ -15,7 +15,7 @@ if (OUT) {
   const counted = {
     since: Date.now(), sqlStatements: 0, sqlCommits: 0, storeWrites: 0, ipcCalls: 0, ipcByChannel: {}, httpOut: 0, httpHosts: {},
     // Who: "<what> <- <first app function on the stack>" (out/main, the app's own bundle; libraries skipped).
-    rpcByCaller: {}, dockerByCaller: {}, timersByCaller: {}, ipcBytes: {}, broadcasts: {}, broadcastBytes: {},
+    rpcByCaller: {}, dockerByCaller: {}, sqlCommitsByCaller: {}, storeWritesByCaller: {}, timersByCaller: {}, ipcBytes: {}, broadcasts: {}, broadcastBytes: {},
   };
   // Deep enough to get past web3, dockerode and promise frames to the app's own function.
   Error.stackTraceLimit = Math.max(Error.stackTraceLimit || 10, 40);
@@ -24,18 +24,23 @@ if (OUT) {
     if (!(label in map) && Object.keys(map).length >= MAX_LABELS) label = '(more labels)';
     map[label] = (map[label] ?? 0) + n;
   };
-  /** The first frame of the app's own code: `function` (or `file:line` when it has no name). */
-  const appFrame = (stack) => {
+  const PLUMBING = /^(RpcGateway\.|Connection\.|withRetry$|withRpcTimeout$|withDockerTimeout$|withDeadline$|rpc$|connection$|send$|request$|sendRequest$|_rpcRequest$|fetch$)/;
+  /** The first `depth` frames of the app's own code, innermost first: `function` (or `file:line` without a name). */
+  const appFrame = (stack, depth = 1) => {
+    const out = [];
     for (const line of String(stack).split('\n').slice(1)) {
       if (!/[\\/]out[\\/]main[\\/]/.test(line) || /node_modules|app-count\.cjs/.test(line)) continue;
       const named = /at (?:async )?([\w$.<>]+) \(/.exec(line);
-      if (named && !/^(Object|Module|Promise)\./.test(named[1])) return named[1];
       const loc = /([\w.-]+\.c?js):(\d+)/.exec(line);
-      return loc ? `${loc[1]}:${loc[2]}` : 'out/main';
+      const label = named && !/^(Object|Module|Promise)\./.test(named[1]) ? named[1] : loc ? `${loc[1]}:${loc[2]}` : 'out/main';
+      // Plumbing every call goes through (gateway, deadlines, retries): it says nothing about who asked.
+      if (PLUMBING.test(label)) continue;
+      if (out[out.length - 1] !== label) out.push(label);
+      if (out.length >= depth) break;
     }
-    return '(not app code)';
+    return out.length ? out.join(' < ') : '(not app code)';
   };
-  const here = () => appFrame(new Error().stack);
+  const here = (depth = 1) => appFrame(new Error().stack, depth);
 
   // ─── Database ───
   try {
@@ -46,7 +51,15 @@ if (OUT) {
       const st = prepare.apply(this, a);
       for (const m of ['run', 'get', 'all', 'iterate']) {
         const f = st[m];
-        if (typeof f === 'function') st[m] = (...b) => { counted.sqlStatements += 1; return f.apply(st, b); };
+        if (typeof f === 'function') st[m] = (...b) => {
+          counted.sqlStatements += 1;
+          // A write outside a transaction is its own commit (and its own disk sync).
+          if (m === 'run' && !st.reader && !st.database?.inTransaction) {
+            counted.sqlCommits += 1;
+            bump(counted.sqlCommitsByCaller, `autocommit <- ${here()}`);
+          }
+          return f.apply(st, b);
+        };
       }
       return st;
     };
@@ -59,7 +72,16 @@ if (OUT) {
     const transaction = proto.transaction;
     proto.transaction = function (...a) {
       const tx = transaction.apply(this, a);
-      const once = (fn) => (...b) => { const r = fn(...b); counted.sqlCommits += 1; return r; };
+      const once = (fn) => (...b) => {
+        // A transaction inside another one commits nothing by itself.
+        const outer = !this.inTransaction;
+        const r = fn(...b);
+        if (outer) {
+          counted.sqlCommits += 1;
+          bump(counted.sqlCommitsByCaller, `transaction <- ${here()}`);
+        }
+        return r;
+      };
       const wrapped = Object.assign(once(tx), tx);
       for (const k of ['deferred', 'immediate', 'exclusive']) if (typeof tx[k] === 'function') wrapped[k] = once(tx[k]);
       return wrapped;
@@ -67,6 +89,50 @@ if (OUT) {
   } catch (err) {
     console.error('[app-count] database not counted:', err.message);
   }
+
+  // ─── RPC by caller: where web3 builds the request, still synchronous from the app's own function ───
+  try {
+    const web3 = require(require.resolve('@solana/web3.js', { paths: [process.cwd()] }));
+    const proto = web3.Connection.prototype;
+    // The constructor assigns both as instance fields (web3 lib: this._rpcRequest = createRpcRequest(...)): an
+    // accessor on the prototype catches each assignment and keeps a wrapped copy on the instance.
+    const label = {
+      _rpcRequest: (fn) => function (method, args) {
+        bump(counted.rpcByCaller, `${method} <- ${here(3)}`);
+        return fn.call(this, method, args);
+      },
+      _rpcBatchRequest: (fn) => function (requests) {
+        const who = here(3);
+        for (const r of requests ?? []) bump(counted.rpcByCaller, `${r?.methodName ?? '?'} <- ${who}`);
+        return fn.call(this, requests);
+      },
+    };
+    for (const [field, wrap] of Object.entries(label)) {
+      Object.defineProperty(proto, field, {
+        configurable: true,
+        set(v) {
+          let held = typeof v === 'function' ? wrap(v) : v;
+          Object.defineProperty(this, field, {
+            configurable: true, enumerable: true,
+            get: () => held,
+            set: (next) => { held = typeof next === 'function' ? wrap(next) : next; },
+          });
+        },
+        get() {
+          return undefined;
+        },
+      });
+    }
+  } catch (err) {
+    console.error('[app-count] RPC callers not counted:', err.message);
+  }
+
+  // ─── Settings-store writes (store.ts: temp file, then rename onto store.json), by who asked ───
+  const rename = fs.promises.rename;
+  fs.promises.rename = function (from, to, ...rest) {
+    if (/store\.json$/.test(String(to))) bump(counted.storeWritesByCaller, here(4));
+    return rename.call(this, from, to, ...rest);
+  };
 
   // ─── Outside HTTP (host only) ───
   const hostOf = (input) => {
@@ -82,19 +148,6 @@ if (OUT) {
       const host = hostOf(input);
       counted.httpOut += 1;
       counted.httpHosts[host] = (counted.httpHosts[host] ?? 0) + 1;
-      // JSON-RPC (the gateway's fetch, rpc-gateway.ts): each method, labelled with its caller.
-      const body = typeof init?.body === 'string' ? init.body : '';
-      if (body.includes('"jsonrpc"')) {
-        let methods = ['?'];
-        try {
-          const parsed = JSON.parse(body);
-          methods = (Array.isArray(parsed) ? parsed : [parsed]).map((r) => r?.method ?? '?');
-        } catch (err) {
-          methods = ['unparsed:' + err.name];
-        }
-        const who = here();
-        for (const m of methods) bump(counted.rpcByCaller, `${m} <- ${who}`);
-      }
       return fetch0(input, init);
     };
   }
@@ -112,7 +165,7 @@ if (OUT) {
       if (first?.socketPath) {
         // Docker Engine API by path family (ids masked), and who asked.
         const path = String(first.path ?? '').split('?')[0].replace(/[0-9a-f]{12,64}/g, '{id}').replace(/\/v1\.\d+/, '');
-        bump(counted.dockerByCaller, `${first.method ?? 'GET'} ${path} <- ${here()}`);
+        bump(counted.dockerByCaller, `${first.method ?? 'GET'} ${path} <- ${here(3)}`);
       }
       return request.apply(this, a);
     };

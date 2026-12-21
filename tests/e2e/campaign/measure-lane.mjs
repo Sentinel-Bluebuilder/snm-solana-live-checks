@@ -269,6 +269,7 @@ async function phase(name, fn) {
     },
     who: {
       rpc: top('rpcByCaller'), docker: top('dockerByCaller'), timers: top('timersByCaller'),
+      sqlCommits: top('sqlCommitsByCaller', 10), storeWrites: top('storeWritesByCaller', 10),
       ipcBytes: top('ipcBytes', 10), broadcasts: top('broadcasts', 10), broadcastBytes: top('broadcastBytes', 10),
     },
     extra: phaseExtra,

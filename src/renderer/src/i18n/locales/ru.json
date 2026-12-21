@@ -3467,6 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "Нода только что запущена. Обычно она отвечает в течение двух минут.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker на этом компьютере не запущен, поэтому нода выключена. Запустите Docker, и нода вернётся сама.",
   "{computer} Press Restart to run it again.": "{computer} Нажмите «Перезапустить», чтобы включить её снова.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker не запущен на {label}. Запустите его на сервере (sudo systemctl start docker) и повторите попытку."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты."
 }

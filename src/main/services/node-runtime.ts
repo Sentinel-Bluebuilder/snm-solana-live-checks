@@ -372,7 +372,6 @@ function udpFree(port: number): Promise<boolean> {
 
 /** The shell of a server without Docker (reinstalled, say): no node container can run there. */
 const NO_DOCKER = /docker: (command )?not found/i;
-const DOCKER_STOPPED = /Cannot connect to the Docker daemon|Is the docker daemon running\?/i;
 
 class RemoteRuntime implements NodeRuntime {
   readonly kind = 'remote' as const;
@@ -439,12 +438,6 @@ class RemoteRuntime implements NodeRuntime {
     if (r.code !== 0 && /No space left on device|ENOSPC/i.test(`${r.stdout}${r.stderr}`)) {
       log.warn('server disk full', { host: this.label, command: command.slice(0, 200), output: `${r.stdout}${r.stderr}`.slice(-300) });
       throw new Error(`${this.label} is out of disk space. Free some space on the server (old Docker images, logs) and try again.`);
-    }
-    // Docker installed but stopped: every docker command says so in Docker's words, which name a socket and not what
-    // to do (phase 4b-B, B1). Said once here, for Stop, Restart, Remove, status and deploy alike.
-    if (r.code !== 0 && DOCKER_STOPPED.test(`${r.stdout}${r.stderr}`)) {
-      log.warn('server docker stopped', { host: this.label, command: command.slice(0, 200) });
-      throw new Error(`Docker is not running on ${this.label}. Start it on the server (sudo systemctl start docker) and try again.`);
     }
     return { exitCode: r.code, output: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr };
   }

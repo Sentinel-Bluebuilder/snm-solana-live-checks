@@ -3203,7 +3203,6 @@
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.",
   "The connection to {label} was lost while a command was running.": "The connection to {label} was lost while a command was running.",
   "{label} is out of disk space. Free some space on the server (old Docker images, logs) and try again.": "{label} is out of disk space. Free some space on the server (old Docker images, logs) and try again.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.",
   "Docker install failed: {slice}": "Docker install failed: {slice}",
   "Node image {prebuilt} is not published yet: its download returned 404 ({PREBUILT_IMAGE_RELEASE_URL}). Load the image on {label} by hand, or use an app version whose node image is published.": "Node image {prebuilt} is not published yet: its download returned 404 ({PREBUILT_IMAGE_RELEASE_URL}). Load the image on {label} by hand, or use an app version whose node image is published.",
   "Loading the node image on {label} failed (exit {exitCode}): {slice}": "Loading the node image on {label} failed (exit {exitCode}): {slice}",

@@ -3467,6 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "O nó acabou de iniciar. Ele costuma responder em até dois minutos.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "O Docker não está em execução neste computador, então o nó está desligado. Inicie o Docker e o nó volta sozinho.",
   "{computer} Press Restart to run it again.": "{computer} Clique em Reiniciar para rodá-lo de novo.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está ligado, mas este nó não responde. Reinicie o nó ou verifique se as portas dele estão abertas.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "O Docker não está em execução em {label}. Inicie-o no servidor (sudo systemctl start docker) e tente novamente."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está ligado, mas este nó não responde. Reinicie o nó ou verifique se as portas dele estão abertas."
 }
