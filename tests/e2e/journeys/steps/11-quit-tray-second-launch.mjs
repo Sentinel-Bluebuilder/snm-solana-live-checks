@@ -3,6 +3,7 @@
 // quit two ways: the title bar's X (WM_DELETE_WINDOW sent to the window over X11, x11-close-window.py; a page's own
 // window.close() would not do: Electron destroys the window without its 'close' event) and a system quit (SIGTERM, what a
 // log-out or shutdown sends; it takes the same app.quit() path as the tray menu's Quit, which no script can click).
+// On Windows: SC_CLOSE for the X and WM_QUERYENDSESSION + WM_ENDSESSION for the system quit (win-close-window.ps1).
 //   Tray on + close: the window hides, the app runs on (5 s later still alive); a second launch of the program on the
 //     same profile exits at once and shows the hidden window again; then a system quit ends it.
 //   Tray off + close: the app ends by itself within 30 s.
@@ -24,11 +25,24 @@ const STOP = 'Stop nodes when the app quits';
 const STOP_LINE = 'stopping nodes before quitting';
 const settings = (t) => t.page.js('window.api.settings.get()', 15000);
 const address = (t) => t.page.js('window.api.wallet.get().then((w) => w?.address ?? null)', 15000);
-const CLOSER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'x11-close-window.py');
+const HERE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TITLE = 'Sentinel Node Manager';
+/** Windows: what Windows sends the window (win-close-window.ps1): the X = SC_CLOSE, a log-off = WM_(QUERY)ENDSESSION. */
+function winSend(how) {
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'win-close-window.ps1'),
+    '-Title', TITLE, '-How', how], { stdio: 'pipe', timeout: 30000 });
+}
 /** The title bar's X: the window manager's close request, sent straight to the app's window (no window manager on xvfb). */
 function closeLikeTheX() {
-  if (process.platform !== 'linux') throw new Error('journey 11 closes the window over X11: Linux only');
-  execFileSync('python3', ['-I', CLOSER, 'Sentinel Node Manager'], { stdio: 'pipe', timeout: 15000 });
+  if (process.platform === 'win32') return winSend('close');
+  if (process.platform !== 'linux') throw new Error('journey 11 closes the window over X11 or Win32: Linux and Windows only');
+  execFileSync('python3', ['-I', path.join(HERE, 'x11-close-window.py'), TITLE], { stdio: 'pipe', timeout: 15000 });
+}
+/** A system quit: SIGTERM on Linux (log-out, shutdown); on Windows a log-off's WM_QUERYENDSESSION + WM_ENDSESSION
+ * (child.kill there is TerminateProcess, which no app can answer). */
+function systemQuit(child) {
+  if (process.platform === 'win32') return winSend('endsession');
+  child.kill('SIGTERM');
 }
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
@@ -121,10 +135,10 @@ export async function run(t, ctx) {
             await t.until(`document.visibilityState === 'visible'`, `${combo}: the second launch shows the window again`, 15000);
             if (exited(child)) throw new Error(`${combo}: the first copy quit on the second launch`);
             await t.check(`${combo} shown by second launch`, { keep: stop });
-            child.kill('SIGTERM');
+            systemQuit(child);
           }
         } else {
-          child.kill('SIGTERM');
+          systemQuit(child);
         }
         const r = await waitExit(child, 30000, combo);
         if (r.code !== 0) failures.push(`${combo}: the app ended with code ${r.code} signal ${r.signal}, want a clean exit (code 0)`);
