@@ -200,6 +200,8 @@
 }
 .dl-main-pick .field-label { margin: 0; }
 .dl-main-pick .dl-main-title { display: inline-flex; align-items: center; gap: 4px; }
+/* The tip sits inside an upper-case label: its text reads as normal sentences (as .dl-key-title's does). */
+.dl-main-title .info-tip-bubble { text-transform: none; letter-spacing: normal; font-weight: 400; }
 .dl-main-pick .field-input { width: auto; min-width: 140px; padding-block: 4px; }
 .dl-main-pick select:disabled { opacity: 0.55; cursor: not-allowed; }
 .dl-main-pick small { font-size: 11px; color: var(--text-dim); }

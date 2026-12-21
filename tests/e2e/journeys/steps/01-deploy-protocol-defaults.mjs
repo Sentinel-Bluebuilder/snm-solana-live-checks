@@ -66,6 +66,19 @@ export async function run(t, ctx) {
   // Deploy locally: defaults, then the main-protocol logic.
   expectDefaults(await picker(t, 'Deploy locally'), 'Deploy locally');
   await t.check('local protocols default', { keep: true });
+  // Owner 12-21: no line of text beside the list, a "?" next to "Main protocol" explains it on hover.
+  if (await t.page.js(`(() => { const f = [...document.querySelectorAll('fieldset.dl-protocols')].filter((e) => e.getClientRects().length).pop();
+    return !!f && !f.querySelector('.dl-main-pick small') && !!f.querySelector('.dl-main-title .info-tip-badge'); })()`) !== true) {
+    throw new Error('Main protocol must carry a ? help tip and no line of text beside the list');
+  }
+  await t.check('local main protocol help', {
+    keep: true,
+    before: `(() => { const f = [...document.querySelectorAll('fieldset.dl-protocols')].filter((e) => e.getClientRects().length).pop();
+      f.querySelector('.dl-main-title .info-tip-badge').focus(); return true; })()`,
+  });
+  if (await t.page.js(`getComputedStyle(document.querySelector('.dl-main-title .info-tip-bubble')).textTransform`) !== 'none') {
+    throw new Error('the Main protocol tip must read as a sentence, not upper case');
+  }
 
   await tile(t, 'WireGuard'); // untick the main one: the next ticked one takes over
   let p = await picker(t, 'local');

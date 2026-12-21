@@ -42,11 +42,7 @@ mkdir -p "$COLIMA_HOME"
 SOCK_PROBE="$COLIMA_HOME/_lima/colima/ssh.sock.1234567890123456"
 [ "${#SOCK_PROBE}" -lt 104 ] || { echo "::error::colima socket path too long: $SOCK_PROBE"; exit 1; }
 if ! docker info >/dev/null 2>&1; then
-  # COLIMA_NETWORK_ADDRESS=1 (lanes.yml driver=measure): a second VM network, lima's vzNAT (no extra software, no
-  # root; colima environment/vm/lima/yaml.go), so the Mac (bridge100, 192.168.64.1) and the VM reach each other on a
-  # private address: the counting proxy listens there and tells the app (the Mac) from the containers (the VM).
-  NETADDR=(); [ "${COLIMA_NETWORK_ADDRESS:-}" != 1 ] || NETADDR=(--network-address)
-  env -u XDG_CONFIG_HOME colima start --vm-type vz --mount-type virtiofs "${NETADDR[@]}" --cpu "${COLIMA_CPU:-3}" \
+  env -u XDG_CONFIG_HOME colima start --vm-type vz --mount-type virtiofs --cpu "${COLIMA_CPU:-3}" \
     --memory "${COLIMA_MEM_GB:-8}" --disk 60
 fi
 [ -S "$COLIMA_HOME/default/docker.sock" ] || { echo "::error::colima socket not under $COLIMA_HOME"; ls -la "$COLIMA_HOME"; exit 1; }
