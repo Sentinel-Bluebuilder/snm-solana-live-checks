@@ -27,7 +27,8 @@ run 'stop the app' bash "$RUNNER_TEMP/app-stop.sh"
 run 'cli-rest lose (app stopped)' node tests/e2e/cli-rest.mjs --phase lose $SSH
 run 'start the app' bash "$RUNNER_TEMP/app-start.sh"; wait_app
 for p in adopt docker client remove; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
-run 'cli-rest coverage' node tests/e2e/cli-rest.mjs --phase coverage $SSH --not-here "$RELAY" --refusal-ok network.openPorts,network.closePorts,network.checkServer
+run 'cli-rest coverage' node tests/e2e/cli-rest.mjs --phase coverage $SSH --not-here "$RELAY" --refusal-ok network.openPorts,network.closePorts,network.checkServer,nodes.retryRemoval \
+  --time-gated nodes.withdrawBond,nodes.forgetServer
 
 echo "━━━━ cli-rest run: ${#failed[@]} step(s) failed${failed:+: ${failed[*]}}"
 [ ${#failed[@]} -eq 0 ]

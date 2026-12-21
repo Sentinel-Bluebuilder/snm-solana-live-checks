@@ -51,6 +51,7 @@ Options:
   --skip-port-check                                    deploy although users cannot reach the server (a CI runner)
   --not-here a.b,c.d                                   coverage: commands proven by another script on a real server
   --refusal-ok a.b,c.d                                 coverage: commands this host must refuse (no router, no inbound)
+  --time-gated a.b,c.d                                 coverage: commands that work only after a bond unlocks (not waited for)
 `;
 const argv = process.argv.slice(2);
 const opt = (n, d) => {
@@ -61,7 +62,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(USAGE);
   process.exit(0);
 }
-const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here', 'refusal-ok'];
+const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here', 'refusal-ok', 'time-gated'];
 const unknown = argv.filter((a) => a.startsWith('--') && !KNOWN.includes(a.slice(2)));
 if (!opt('phase') || unknown.length) {
   process.stderr.write(`${unknown.length ? `Unknown option ${unknown.join(', ')}\n` : ''}${USAGE}`);
@@ -530,8 +531,12 @@ const phases = {
       const s0 = await call('verify.status');
       assert(s0 && 'checkedAt' in s0, JSON.stringify(s0).slice(0, 200));
       const r = await call('verify.run --force', 180_000);
-      assert(r && r.checkedAt && r.app, JSON.stringify(r).slice(0, 200));
-      return `checked ${r.checkedAt}`;
+      // GitHub limits calls without a login per address, and a CI runner shares its address: then every link must say
+      // so (unread, rate-limited), never pass or fail on nothing.
+      const links = Object.values(r?.proofs ?? {});
+      const limited = !r?.checkedAt && links.length > 0 && links.every((x) => x.state === 'unread' && x.code === 'rate-limited');
+      assert(r && r.app && (r.checkedAt || limited), JSON.stringify(r).slice(0, 300));
+      return r.checkedAt ? `checked ${r.checkedAt}` : `GitHub rate-limited this address: ${links.length} links unread, said so`;
     });
     const n = await localNode();
     await check('nodes.setHns off then on, on the kept node', async () => {
@@ -542,6 +547,29 @@ const phases = {
       const on = await call(`nodes.setHns ${n.id} on`, 300_000);
       assert(on.ok, JSON.stringify(on));
       return 'off, on';
+    });
+    await check('nodes.otherLocal, nodes.sshStatus, nodes.exportKey on the kept node', async () => {
+      assert(n, 'no local node kept by cli-e2e --keep');
+      const other = await call('nodes.otherLocal');
+      assert(Array.isArray(other), JSON.stringify(other));
+      const ssh = await call(`nodes.sshStatus ${n.id}`);
+      assert(typeof ssh.connected === 'boolean', JSON.stringify(ssh));
+      const file = path.join(os.tmpdir(), `cli-rest-key-${Date.now()}.json`);
+      try {
+        const k = await call(`nodes.exportKey ${n.id} --file "${file}"`);
+        assert(k.ok && path.resolve(k.path) === path.resolve(file), JSON.stringify(k));
+        const bytes = JSON.parse(await fs.readFile(file, 'utf8'));
+        assert(Array.isArray(bytes) && bytes.length === 64, 'not a 64-byte Solana key file');
+        const again = await refused(`nodes.exportKey ${n.id} --file "${file}"`);
+        assert(again, 'an existing key file was replaced');
+      } finally {
+        await fs.rm(file, { force: true });
+      }
+      return `${other.length} port(s) of other wallets · ssh connected=${ssh.connected} · key file written, not replaced`;
+    });
+    await check('nodes.reapStuck (nothing stuck is fine)', async () => {
+      const r = await call('nodes.reapStuck', 300_000);
+      return JSON.stringify(r ?? null).slice(0, 120);
     });
     await check('nodes.testEscrow', async () => {
       const r = await call('nodes.testEscrow', 120_000);
@@ -840,7 +868,10 @@ const phases = {
       const alive = await docker(['ps', '-q', '--no-trunc', '--filter', `id=${stranger}`]);
       await docker(['rm', '-f', stranger]).catch((err) => console.log(`  (${err.message})`));
       assert(alive === stranger, 'another container was stopped');
-      assert(!(await call('docker.overview')).sentinelContainers.some((c) => c.state === 'running'), 'a node container is still running');
+      // This computer's node containers (named after the node id) are all down; a server node on this same machine runs on.
+      const localIds = list.filter((n) => n.target === 'local').map((n) => n.id);
+      const still = (await call('docker.overview')).sentinelContainers.filter((c) => c.state === 'running' && localIds.some((id) => c.name.includes(id)));
+      assert(!still.length, `a node container of this computer is still running: ${still.map((c) => c.name).join(', ')}`);
       for (const n of list) await call(`nodes.start ${n.id}`, 240_000);
       return `stopped ${r.stopped}, started ${list.length}`;
     });
@@ -928,6 +959,15 @@ const phases = {
       });
       await sleep(TX_GAP_MS);
     }
+    await check('nodes.retryRemoval on a node whose bond is still locked says why it waits', async () => {
+      const n = (await nodes()).find((x) => x.removalStage === 'unbonding');
+      assert(n, 'no node is unbonding');
+      const r = await run(`nodes.retryRemoval ${n.id}`, 120_000);
+      // Nothing to do before the unlock: either a quiet no-op or a clear reason, never a crash or a closed record.
+      assert(r.ok || /unlock|unbond|bond|wait/i.test(r.error ?? ''), r.error);
+      assert((await call(`nodes.get ${n.id}`))?.removalStage, 'the record left removal before its bond unlocked');
+      return r.ok ? 'nothing to do yet' : r.error.slice(0, 120);
+    });
   },
 
   async bond() {
@@ -978,9 +1018,14 @@ const phases = {
       ...String(opt('refusal-ok', '')).split(',').filter(Boolean)]);
     // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.
     const notHere = new Set(String(opt('not-here', '')).split(',').filter(Boolean));
+    const timeGated = new Set(String(opt('time-gated', '')).split(',').filter(Boolean));
     for (const name of names) {
       if (notHere.has(name)) {
         console.log(`  SKIP  coverage: ${name}  - proven by another script on a real server (--not-here)`);
+        continue;
+      }
+      if (timeGated.has(name)) {
+        console.log(`  SKIP  coverage: ${name}  - works only after a bond unlocks; the campaign does not wait (owner rule 12-21; --time-gated)`);
         continue;
       }
       await check(`coverage: ${name}`, async () => {
