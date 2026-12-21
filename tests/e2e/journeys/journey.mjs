@@ -21,7 +21,7 @@ const CHECK_SOURCE = `(() => {
   const text = (e) => (e.textContent || e.value || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
   const clips = (cs, axis) => ['hidden', 'clip'].includes(axis === 'y' ? cs.overflowY : cs.overflowX);
   const SCROLL_TEXT = '.node-name-label, .row-text, .tbl-line, .tbl-sub, .name-select';
-  const dialogs = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true]')].filter(shown);
+  const dialogs = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], dialog[open]')].filter(shown);
   const root = dialogs[dialogs.length - 1] || document.querySelector('main') || document.body;
   const rr = root.getBoundingClientRect();
   if (root !== document.body && (rr.top < -1 || rr.bottom > vh + 1 || rr.left < -1 || rr.right > vw + 1))
