@@ -159,6 +159,10 @@ Hiding the window is not enough: people leave it open and walk away.
 - At the first movement, refresh at once. The user never sees old numbers.
 - **Check the open pages too.** Our first version slowed the background jobs, while the open Settings page and a
   "waiting for money" list kept asking. That was 48 calls in 15 minutes. After the fix it was 2 in 10 minutes.
+- **Check what reacts to events, not only timers.** A screen that reloads "after every node read" works like a timer
+  set by the background job. While nobody is there, mark it out of date and read once on return.
+- **Outside services count too.** A check that asks a public service again every 10 minutes kept running all night.
+  While nobody is there, ask once an hour.
 
 ## Step 6: servers and daemons
 
@@ -214,6 +218,33 @@ Run the old and new versions **at the same time**, each behind its own counter, 
 
 Also write unit tests that **count**: "100 vouchers cause 1 read". They catch waste that ordinary tests let through.
 
+## Read the smallest history that holds the answer
+
+To find a key's token moves, list the signatures of its **token account**, not of the key. Our node keys sign every
+session transaction, so the key's history was 3,000+ transactions against 121 for its token account. Keep each
+finished transaction once, keyed by the address you read it for: the same transaction can mean different things for
+two addresses.
+
+## Measure with a real node
+
+A simulated profile with no node and no paying user cannot show what a real one costs. Run the real app with a real
+node and real paid sessions behind the counting proxy, in phases (looking, paying, serving, nobody there). Count each
+source apart (app, node, client) and run the same tools on the old and the new version. The node is the control: when
+its numbers agree on both sides, the pair is fair.
+
+## How we compare with known practice
+
+| Practice | Source | Here |
+|---|---|---|
+| Join identical requests made at the same moment | Kit request coalescer; SWR `dedupingInterval` | Account reads joined within 40 ms, batches of 100 |
+| Show the last answer, read again underneath | SWR / TanStack stale-while-revalidate | `kept-answers.ts`; every reader states how old an answer may be |
+| No refresh while hidden; refresh on return | SWR `refreshWhenHidden: false`, `revalidateOnFocus` | Background jobs, page timers and event-driven screens; one read on return |
+| Cache by finality | eRPC cache policy | Finished transactions kept for good; accounts by age and slot |
+| Backoff with jitter, honour `Retry-After` | eRPC, Helius SDK | `rpc-gateway.ts` |
+| Evict unused entries | TanStack `gcTime` | Account cache keeps 20,000, oldest out |
+| Conditional requests | GitHub REST (`ETag`, 304 not counted) | GitHub Verify |
+| WAL; durability before speed | better-sqlite3 docs | WAL and mmap; `synchronous` FULL on purpose |
+
 ## Mistakes we made
 
 - Our counting proxy did not pass on WebSockets at first, so programs failed for a reason that had nothing to do with them.
@@ -244,6 +275,9 @@ Also write unit tests that **count**: "100 vouchers cause 1 read". They catch wa
 - [ ] Same signed bytes sent again, never a new signature before expiry
 - [ ] No API keys in errors or logs
 - [ ] Old and new measured side by side, then tested with faults
+- [ ] Measured once with a real node and real paying users, each source counted apart
+- [ ] Event-driven reloads and outside services slow down when nobody is there too
+- [ ] Histories read from the narrowest address (token account, not wallet)
 
 ## Sources
 

@@ -108,3 +108,70 @@ How to do the same in another project: `RPC-EFFICIENCY-GUIDE.md`.
 | Electron ends without `before-quit` when Windows shuts down | [Electron docs](https://www.electronjs.org/docs/latest/api/app#event-before-quit) | Confirmed. Nodes are then stopped by Docker, not by the app, and start again with Docker |
 | Docker does not restart a container that was stopped by hand | [Docker docs](https://docs.docker.com/engine/containers/start-containers-automatically/) | Confirmed |
 | Cloud prices | [machines](https://cloud.google.com/compute/all-pricing), [disks](https://cloud.google.com/compute/disks-image-pricing), [addresses](https://cloud.google.com/vpc/network-pricing) | e2-standard-8 $0.268 an hour, address in use $0.005 an hour, disk $0.04 to $0.10 per GB a month |
+
+# Pass 2: caching and all data, with a real node (2026-12-21)
+
+Pass 1 cut the app's own calls by about 92%. Pass 2 looked at every read, cache and timer again, including the
+database and the services outside the chain, and measured the result with a real node and real paying users.
+
+## How it was measured
+
+- **Live lane** (`lanes.yml` with `driver: measure`, script `tests/e2e/campaign/measure-lane.mjs`). This is the real
+  Electron app under Xvfb with one real WireGuard node in Docker and 6 real paid sessions on devnet.
+  - Every RPC call of the app, the node and the test client goes through a counting proxy on the Docker bridge
+    (`tools/rpc-load/proxy.mjs`). WebSocket messages are counted too.
+  - The app's database statements, IPC and outside HTTP are counted from inside by `tools/rpc-load/app-count.cjs`,
+    loaded with `electron -r`, so the old version is measured by the same code.
+  - Old (v0.4.0-rc1) and new ran at the same time on separate runners. Funding, sweep back and the on-chain money
+    check are those of the campaign lanes.
+- **Simulated profile** (`data-load.yml`). Real devnet chain reads, but no node and no paying user. It covers 100 nodes
+  and reading every page every minute.
+
+## Live: one node, someone looking, paying users, then nobody there
+
+Two pairs (runs 50789208274 and 50801093293). Both money checks found 0 problems. The node runs the same image on both
+sides, and its numbers agree call for call, so the pairs are fair. Counts per phase, old -> new, second pair:
+
+| Phase (minutes) | App RPC | Node RPC | Client RPC | App database statements | Screen IPC | Outside port checks |
+|---|---|---|---|---|---|---|
+| Deploy (0.8) | 17 -> 16 | 23 -> 22 | 1 -> 1 | - | - | 14 -> 14 |
+| Looking, a page a minute (15) | 23 -> 25 | 1 -> 1 | 0 | 951 -> 939 | 100 -> 100 | 28 -> 28 |
+| 6 paid sessions (3.4) | 47 -> 49 | 92 -> 92 | 159 -> 160 | 1,346 -> 1,413 | 151 -> 156 | 0 |
+| Node serving, someone there (15) | 19 -> 18 | 3 -> 3 | 0 | 387 -> 363 | 24 -> 23 | 28 -> 28 |
+| Nobody there (25) | 15 -> 15 | 5 -> 5 | 0 | **584 -> 444** | **37 -> 15** | **28 -> 0** |
+
+- The app's RPC was already low with a fresh node: about 1 call a minute, 0.6 with nobody there.
+- The paid sessions' own transactions (node and client) are the largest RPC cost, and they are needed.
+- With nobody there, the new version makes 24% fewer database statements, 37% fewer commits (54 -> 34) and 59% fewer
+  screen reads, and it stops asking the outside port-check service.
+
+## Simulated: 15 minutes, real devnet chain
+
+| Case | RPC per minute, old -> new | Database statements per minute, old -> new |
+|---|---|---|
+| 2 nodes | 37.5 -> 37.6 | 132.7 -> 124.3 |
+| 100 nodes | 37.6 -> 37.6 | 534.4 -> 523.9 |
+| 2 nodes, every page read each minute | 39.2 -> 39.0 | 284.7 -> 260.9 |
+| 2 nodes, nobody there | 36.9 -> 36.9 | 93.4 -> 67.7 |
+
+93% of these calls were one job in both versions: reading a node key's whole history for withdrawals made before the
+app knew the node (538 `getTransaction` in 15 minutes, held to the background rate). This run found it. It is fixed
+below and comes after these numbers.
+
+## Fixed (each with a test that fails on the old code)
+
+| What | Effect |
+|---|---|
+| Earlier withdrawals are read from the key's DVPN token account, not from the key | On a real devnet address: 3,000+ transactions (the cap) -> 121, about 96% fewer `getTransaction`. A key over the cap no longer has its oldest withdrawals left out |
+| Each history transaction is kept, keyed per node key | A later look fetches only what is missing (20 -> 1 call). A transaction one key paid another with no longer hides the sender's payout |
+| A transaction the server no longer has is given up after 5 looks; one that was refused or timed out is always asked again | It used to re-read the whole history every 10 minutes forever (8 looks: 400 -> 54 calls, then none) |
+| Page timers slow down when nobody is there (`lib/every.ts`) and read once on return | Hidden hour: 60 -> 12 reads per open report. A test fails on any new data timer |
+| Screens wait while nobody is there instead of re-reading after every node read (`lib/node-read.ts`) | Overview usage reads with nobody there: 26 -> 6 in 25 minutes |
+| A closed port is checked from outside once an hour while nobody is there, not every 10 minutes | Port-check service requests with nobody there: 28 -> 0 in 25 minutes |
+| GitHub Verify sends `If-None-Match` | A 304 answer is not counted against GitHub's 60 calls an hour |
+
+Checked and left as they are:
+- `store.json` is kept in memory.
+- Payment scans of removed nodes run once per start, only when amounts are unexplained.
+- SQLite `synchronous` stays FULL. NORMAL measured no gain on Windows and can lose the last commits on power loss.
+- Docker status reads (about 9 a minute for one node, a local socket) watch the running node and stay as they are.

@@ -57,7 +57,7 @@ jobs:
             # Any agent whose state file waits on this very run wakes, cancelled too (12-21: they slept on finished runs).
             for o in linux windows mac; do
               case " $oses " in *" $o "*) continue ;; esac
-              if file "memory/campaign/state-$o.md" | grep -E '^NEXT:' | grep -q "$WR_ID"; then oses="$oses $o"; fi
+              if file "memory/campaign/state-$o.md" | grep -E '^NEXT:' | tail -1 | grep -q "$WR_ID"; then oses="$oses $o"; fi
             done
           fi
           json="["
@@ -195,7 +195,9 @@ jobs:
         run: |
           git pull -q --rebase origin main || true
           s="memory/campaign/state-$AGENT_OS.md"
-          if [ -f "$s" ] && grep -qE '^NEXT: (continue|run)' "$s"; then
+          # Only the LAST NEXT line counts: state files are appended to, and a stale "NEXT: continue" left above a newer
+          # "NEXT: wait" made every linux session start another (12-21 14:05-14:45Z: ~15 sessions saying "still running").
+          if [ -f "$s" ] && grep -E '^NEXT:' "$s" | tail -1 | grep -qE '^NEXT: (continue|run)'; then
             gh workflow run campaign-agent.yml --repo "$GITHUB_REPOSITORY" -f os="$AGENT_OS"
             echo "next $AGENT_OS session started"
           else
