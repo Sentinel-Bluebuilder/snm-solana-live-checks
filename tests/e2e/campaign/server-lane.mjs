@@ -8,7 +8,7 @@
 //                        --public-ip <ip> --lane <n> --out <report.json> [--service wireguard]
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-import { AppCli, accountInfo, sleep, waitEndpoint } from '../ci-lib.mjs';
+import { AppCli, accountInfo, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 
 // ─── Args ───
 const argv = process.argv.slice(2);
@@ -146,9 +146,13 @@ async function run() {
     await removeNode(started.nodeId);
     assert(!(await accountInfo(n.nodePda)), 'removed, but the node account is still open on chain');
     const after = await money();
-    // The bond (1 tDVPN) unlocks after the unbonding time, not waited for (owner rule); SOL comes back within fees.
-    assert(before.sol - after.sol < 0.02, `SOL not returned: ${before.sol} → ${after.sol}`);
-    const first = `deployed in ${took} s, online and listed; removed, node account closed, SOL back within fees`;
+    // The bond (1 tDVPN) unlocks after the unbonding time, not waited for (owner rule). Until then the node key keeps
+    // its SOL (gas for the bond withdrawal; swept after it, node-manager.ts removal stages) and the unbonding account
+    // holds about 0.002 SOL of rent: wallet + node key must be back within fees.
+    const keySol = node?.operatorAddress ? Number((await rpc('getBalance', [node.operatorAddress, { commitment: 'confirmed' }]))?.value ?? 0) / 1e9 : 0;
+    assert(before.sol - (after.sol + keySol) < 0.02, `SOL not returned: ${before.sol} → wallet ${after.sol} + node key ${keySol}`);
+    report.keptOnNodeKey = keySol;
+    const first = `deployed in ${took} s, online and listed${st.message ? ` ("${st.message}")` : ''}; removed, node account closed, SOL back within fees (${keySol} on the node key until the bond is withdrawn)`;
     return REKEY_CMD ? `${first}; ${await rekeyCheck()}` : first;
   }
 

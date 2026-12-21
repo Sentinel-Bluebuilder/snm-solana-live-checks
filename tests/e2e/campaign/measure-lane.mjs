@@ -53,7 +53,8 @@ const COLLECT_MIN = Number(opt('collect-min', '15'));
 const AWAY_MIN = Number(opt('away-min', '25'));
 const NETWORK_MIN = Number(opt('network-min', '10'));
 const COLD_MIN = Number(opt('cold-min', '3'));
-const PORT = Number(opt('port', '47000'));
+// Below Linux's ephemeral range (32768-60999): at 47020 eff5 lane 6 met an outgoing connection on 47022.
+const PORT = Number(opt('port', '21000'));
 const VARIANT = opt('variant', 'one');
 // many: the phases of `one` with 4 nodes (the lane cap is 5 tDVPN: 4 bonds + sessions), to see what each node adds.
 const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : VARIANT === 'many' ? '4' : '1'));
@@ -413,9 +414,12 @@ async function restartWith(script, between) {
   await connectPage();
 }
 
+/** The app keeps at most 3 nodes on this computer: variant many puts the rest on the runner over SSH. */
+const LOCAL_MAX = 3;
+
 async function deployNode(i) {
   const moniker = `ms${LANE}${i}-${Date.now().toString(36).slice(-4)}`;
-  const where = OVER_SSH
+  const where = OVER_SSH || i >= LOCAL_MAX
     ? `--target remote --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`
     : '--target local';
   const line = (w) => `deploy.start ${w} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ` +

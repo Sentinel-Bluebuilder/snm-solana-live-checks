@@ -703,12 +703,13 @@ const ACTIONS = {
     return `two deploys at once to the same server: both done (${results.join('; ')})`;
   },
   // L2 (memory/TEST-LIST.md): crash the app (SIGSEGV, so Crashpad writes a real dump) while a new node's key is being
-  // made (keygen; the CLI shows the phrase only as redacted). Every dump written since must hold neither the lane
+  // made (keygen, or configure after it: the status carries the phrase on one frame only, deploy.ts `carry`, so a poll
+  // can miss it, rc-6b-round3; the key stays in memory to the end; the CLI shows the phrase only as redacted). Every dump written since must hold neither the lane
   // wallet's secret key nor the new node's: a local dump in clear would bypass the app password's sealing. Keys are
   // compared as bytes and never printed; the dumps are deleted. The node is then judged as killFund judges it.
   async crashDump() {
     const crash = {};
-    const verdict = await killDeployAt('cd', (st) => st.phase === 'keygen' && !!st.mnemonicForBackup, 'keygen, phrase in memory', { fast: true, crash });
+    const verdict = await killDeployAt('cd', (st) => !!st.mnemonicForBackup || st.phase === 'configure', 'new node key made, phrase in memory (keygen or configure)', { fast: true, crash });
     const secrets = [Buffer.from(JSON.parse(readFileSync(KEYFILE, 'utf8')).slice(0, 32))];
     const dumps = [];
     const walk = (d, pick) => {
@@ -803,7 +804,7 @@ const ACTIONS = {
     const out = [];
     for (const [what, args, want] of [
       ['513-byte memo', `--amount 0.000001 --memo "${memo513}"`, /512 bytes/],
-      ['below the smallest unit', '--amount 0.0000001', /smallest unit/],
+      ['below the smallest unit', '--amount 0.0000001', /smallest (unit|step)/],
       ['zero', '--amount 0', /greater than 0/],
     ]) {
       const w0 = await money();
@@ -832,13 +833,23 @@ const ACTIONS = {
   // A4 (memory/TEST-LIST.md): kill -9 before any money moves, at a drawn early point: Docker check, the server preflight
   // (SSH, firewall, ports) or the image download/build. The record must settle (never "Starting"), Remove must work and
   // the wallet must be unchanged within fees. Keygen is killFund's point, verifying killOpen's.
+  // The Docker check takes milliseconds and a cached image makes "image build" just as short (rc-6b-round3: all
+  // missed at 100 ms polling), so the image is untagged first (running nodes keep theirs) and the download is real.
   async killEarly() {
     const points = [
-      ['docker check', (st) => st.phase === 'docker-check'],
       ['server preflight', (st) => st.phase === 'preflight'],
-      ['image build', (st) => st.phase === 'image-build'],
+      ['image download', (st) => st.phase === 'image-build'],
     ];
     const [name, at] = points[Math.floor(rand() * points.length)];
+    if (name === 'image download') {
+      const tag = readFileSync(new URL('../../../src/shared/prebuilt-image-tag.ts', import.meta.url), 'utf8').match(/'([^']+)'/)?.[1];
+      assert(tag, 'node image tag not found in src/shared/prebuilt-image-tag.ts');
+      try {
+        execSync(`docker rmi -f '${tag}'`, { stdio: 'pipe' });
+      } catch (err) {
+        console.log(`untag ${tag}: ${String(err.stderr || err.message).trim().slice(0, 120)} (the download may still be cached)`);
+      }
+    }
     return killDeployAt('ke', at, name, { fast: true });
   },
   // A11 (memory/TEST-LIST.md): the server's Docker engine restarted (systemctl restart docker, over the lane's SSH login,

@@ -84,6 +84,10 @@ snm = {'name': 'snm', 'lock_passwd': True, 'ssh_authorized_keys': [key],
 cfg = {'hostname': f'snm-{distro}', 'users': [snm], 'ssh_pwauth': False}
 if distro == 'alpine':
     cfg['packages'] = ['sudo']
+    # Alpine's OpenSSH runs without PAM and refuses a key login to a locked account ('!' in shadow, which
+    # lock_passwd writes): smoke run 50914198609 booted and never let snm in. '*' = no password, not locked.
+    snm['lock_passwd'] = False
+    snm['passwd'] = '*'
 if login == 'sudopw':
     cfg['chpasswd'] = {'expire': False, 'users': [{'name': 'snm', 'password': pw, 'type': 'text'}]}
 if login == 'root':
