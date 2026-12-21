@@ -58,7 +58,9 @@ permissions:
 
 # One queue per OS: a Mac run never replaces the pending Linux run (a group keeps only one pending run).
 concurrency:
-  group: campaign-lanes-${{ inputs.os || 'linux' }}
+  # One queue per OS and rc label: runs with different labels use different lane wallets, and the money check tells
+  # their transfers apart by memo (c1e3568), so they run side by side (12-21: rc3 chaos sat 1 h+ behind eff3 measure).
+  group: campaign-lanes-${{ inputs.os || 'linux' }}-${{ inputs.rc }}
   cancel-in-progress: false
 
 env:

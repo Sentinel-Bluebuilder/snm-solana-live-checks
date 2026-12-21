@@ -350,11 +350,13 @@ async function deployNode(i) {
   const where = VARIANT === 'history'
     ? `--target remote --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`
     : '--target local';
-  const started = await call(
-    `deploy.start ${where} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ` +
-      `--service wireguard --port ${PORT + 10 * i} --host ${PUBLIC_IP} --skip-port-check`,
-    120_000,
-  );
+  const line = (w) => `deploy.start ${w} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ` +
+    `--service wireguard --port ${PORT + 10 * i} --host ${PUBLIC_IP} --skip-port-check`;
+  // v0.4.0-rc1 has no --remember on deploy.start (it keeps the login with the node anyway): refused before anything moves.
+  const started = await call(line(where), 120_000).catch((err) => {
+    if (!/Unknown flag --remember/.test(err.message)) throw err;
+    return call(line(where.replace('--remember ', '')), 120_000);
+  });
   nodeIds.push(started.nodeId);
   for (const until = Date.now() + 40 * 60_000; ; await sleep(5_000)) {
     if (Date.now() > until) throw new Error('deploy did not finish in 40 min');
@@ -368,6 +370,8 @@ async function deployNode(i) {
 }
 
 /** Revenue held for the node on chain now (tDVPN): nodes.status reads it live; nodes.get has no such field. */
+/** nodes.status health is { state, label, tone, detail }: the state (online, stopped, ...). */
+const healthOf = (st) => st?.health?.state ?? st?.health?.label ?? (typeof st?.health === 'string' ? st.health : '?');
 const revenueOf = async (id) => Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
 async function withdrawAll() {
   const done = [];
@@ -525,7 +529,7 @@ if (VARIANT === 'full') {
     }
     await hold(Math.max(0, 5 * 60_000 - (Date.now() - t0)) / 60_000, true);
     const health = [];
-    for (const id of nodeIds) health.push(`${id.slice(0, 8)} ${(await call(`nodes.status ${id}`, 120_000))?.health ?? '?'}`);
+    for (const id of nodeIds) health.push(`${id.slice(0, 8)} ${healthOf(await call(`nodes.status ${id}`, 120_000))}`);
     phaseExtra = { firstGoodAnswerSec: firstGood ?? null, health };
     if (firstGood === undefined) throw new Error(`no good answer to the app within 5 min of the server coming back (${health.join(', ')})`);
     return `first good answer ${firstGood} s after the server came back; nodes ${health.join(', ')}`;
@@ -646,11 +650,11 @@ if (VARIANT === 'upgrade') {
       await hold(10, true);
       const l = await ledger();
       const health = [];
-      for (const id of nodeIds) health.push((await call(`nodes.status ${id}`, 120_000))?.health ?? '?');
+      for (const id of nodeIds) health.push(healthOf(await call(`nodes.status ${id}`, 120_000)));
       const errors = logErrorsSince(from);
       phaseExtra = { ledger: l, health, logErrors: errors };
       const diff = l0 ? ledgerDiff(l0, l) : 'no ledger before';
-      if (diff || errors.length || !health.every((h) => /online/i.test(String(h)))) {
+      if (diff || errors.length || !health.every((h) => h === 'online')) {
         throw new Error(`after the switch: ${diff || 'ledger equal'}; nodes ${health.join(', ')}; log errors ${errors.length}: ${errors.join(' | ').slice(0, 200)}`);
       }
       return `ledger equal (earned ${l.earned}, paid ${l.paid}), nodes ${health.join(', ')}, no database error in the log`;
