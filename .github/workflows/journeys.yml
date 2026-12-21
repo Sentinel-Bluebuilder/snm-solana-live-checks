@@ -50,6 +50,8 @@ jobs:
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
       - name: SSH from this runner to itself (journey 18b chain-call server)
         run: bash .github/live/ssh-self.sh
+      - name: Stand-in home router, miniupnpd (journey 17)
+        run: bash .github/live/router-standin.sh setup
       - name: Run the journeys
         env:
           JOURNEYS: ${{ inputs.journeys }}
