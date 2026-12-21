@@ -61,6 +61,14 @@ describe('A1: the welcome slides', () => {
     await settle();
     expect(saveSettings.mock.calls).toEqual([[{ seenOnboarding: true }]]);
   });
+  it('is a modal dialog named by its title', () => {
+    useApp.setState({ settings: { seenOnboarding: false } as never, saveSettings: vi.fn().mockResolvedValue(undefined) });
+    render(<Onboarding />);
+    const dialog = screen.getByRole('dialog', { name: 'Welcome to Sentinel Node Manager' });
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+    click(/Next/);
+    expect(screen.getByRole('dialog', { name: 'Run it on this computer or on a server' })).toBe(dialog);
+  });
   it('is not shown again', () => {
     useApp.setState({ settings: { seenOnboarding: true } as never });
     const { container } = render(<Onboarding />);

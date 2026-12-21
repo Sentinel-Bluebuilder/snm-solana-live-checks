@@ -77,7 +77,7 @@ export function Onboarding() {
 
   return (
     <div className="ob-scrim no-drag" data-onboarding>
-      <div className="ob-panel">
+      <div className="ob-panel" role="dialog" aria-modal="true" aria-labelledby="ob-title">
         <div className="ob-rail">
           <div className="ob-brand">Sentinel Node Manager</div>
           <ol className="ob-steps">
@@ -110,7 +110,7 @@ export function Onboarding() {
               </span>
               <span className="ob-count-text">{t('Step {slide} of {slides}', { slide: slide + 1, slides: slides.length })}</span>
             </div>
-            <h2 className="ob-title">{s.title}</h2>
+            <h2 className="ob-title" id="ob-title">{s.title}</h2>
             <p className="ob-body">{s.body}</p>
             <dl className="ob-facts">
               {s.facts.map((fact: Fact) => (
