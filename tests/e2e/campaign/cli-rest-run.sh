@@ -18,8 +18,17 @@ run() { # name, command...
 }
 wait_app() { node tests/e2e/campaign/wait-cli.mjs --max 240; }
 
-run 'cli-e2e --keep (local node with paid history)' env TEST_KEYFILE="$KEY" HELIUS_RPC_URL="$DEVNET_RPC_URL" \
-  node tests/e2e/cli-e2e.mjs --target local --keep --no-hns --public-host "$PUBLIC" --skip-port-check
+# A Windows runner has no Linux Docker (its engine runs Windows containers): the kept node goes to the WSL2 server
+# (SSH to 127.0.0.1) and cli-rest.mjs runs with --kept remote (local Docker commands must refuse clearly there).
+if [ "${LANE_OS:-linux}" = windows ]; then
+  SSH="$SSH --kept remote"
+  run 'cli-e2e --keep (server node with paid history, no Linux Docker here)' env TEST_KEYFILE="$KEY" HELIUS_RPC_URL="$DEVNET_RPC_URL" \
+    node tests/e2e/cli-e2e.mjs --target remote --ssh-host 127.0.0.1 --ssh-user "$SSH_USER" --ssh-key "$SSH_KEY" --ssh-port 22 \
+    --keep --no-hns --public-host "$PUBLIC" --skip-port-check
+else
+  run 'cli-e2e --keep (local node with paid history)' env TEST_KEYFILE="$KEY" HELIUS_RPC_URL="$DEVNET_RPC_URL" \
+    node tests/e2e/cli-e2e.mjs --target local --keep --no-hns --public-host "$PUBLIC" --skip-port-check
+fi
 for p in read network more protocols sessions remote; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
 run 'restart the app' bash "$RUNNER_TEMP/app-restart.sh"; wait_app
 run 'cli-rest reconnect' node tests/e2e/cli-rest.mjs --phase reconnect $SSH

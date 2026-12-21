@@ -337,6 +337,34 @@ jobs:
           EOF
           mkdir -p "$RUNNER_TEMP/lane-save" && (umask 077; mkdir -p "$RUNNER_TEMP/lane-keep")
           if [ "$LANE_OS" = linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; else bash "$RUNNER_TEMP/lane.sh"; fi
+      # Phase 6 secrets scan: the app's profile (store, settings, logs, exports), its log and the uploaded lane summary
+      # must hold no wallet phrase, key, RPC key or password. Left out: the node runtimes' own key files (0600, the
+      # daemon signs with them, by design), browser caches. The lane key (lane.json) and lane-keep are not scanned.
+      - name: Secrets scan (app profile, app log, lane summary)
+        if: always()
+        env:
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: |
+          # A lane on an older app commit (refs) may carry a scan tool without --exclude: say so, do not fail on it.
+          grep -q -- "'--exclude'" tools/secrets-scan.mjs 2>/dev/null || { echo "::warning::scan tool of this commit is older; skipped"; exit 0; }
+          mkdir -p "$RUNNER_TEMP/scan-in"
+          for f in app.log "chaos-lane-${{ matrix.lane }}.json" "measure-lane-${{ matrix.lane }}.json"; do
+            [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/scan-in/"
+          done
+          dirs=("$RUNNER_TEMP/scan-in")
+          [ -d "$XDG_CONFIG_HOME" ] && dirs+=("$XDG_CONFIG_HOME")
+          for d in sentinel-node-manager-solana 'Sentinel Node Manager Solana'; do
+            if [ "$LANE_OS" = windows ]; then base="$(cygpath -u "$APPDATA")"; elif [ "$LANE_OS" = mac ]; then base="$HOME/Library/Application Support"; else base=""; fi
+            [ -n "$base" ] && [ -d "$base/$d" ] && dirs+=("$base/$d")
+          done
+          set +e
+          node tools/secrets-scan.mjs "${dirs[@]}" --json "$RUNNER_TEMP/secrets-scan.json" \
+            --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/'
+          code=$?
+          set -e
+          rm -rf "$RUNNER_TEMP/scan-in"
+          [ "$code" = 0 ] || echo "::error::lane ${{ matrix.lane }}: secrets scan exit $code (1 = a secret in a file named above, 2 = files not read)"
+          exit $code
       - name: Keep node keys + app profile, encrypted (collect-nodes.yml finishes the removals later)
         if: always()
         env:

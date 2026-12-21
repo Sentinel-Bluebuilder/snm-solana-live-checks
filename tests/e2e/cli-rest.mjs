@@ -52,6 +52,9 @@ Options:
   --not-here a.b,c.d                                   coverage: commands proven by another script on a real server
   --refusal-ok a.b,c.d                                 coverage: commands this host must refuse (no router, no inbound)
   --time-gated a.b,c.d                                 coverage: commands that work only after a bond unlocks (not waited for)
+  --kept local|remote                                  where cli-e2e --keep left the node (default local). remote: this
+                                                       computer has no Linux Docker (a Windows runner, Windows containers);
+                                                       the kept node is on the --ssh-host server, docker runs there over SSH
 `;
 const argv = process.argv.slice(2);
 const opt = (n, d) => {
@@ -62,7 +65,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(USAGE);
   process.exit(0);
 }
-const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here', 'refusal-ok', 'time-gated'];
+const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here', 'refusal-ok', 'time-gated', 'kept'];
 const unknown = argv.filter((a) => a.startsWith('--') && !KNOWN.includes(a.slice(2)));
 if (!opt('phase') || unknown.length) {
   process.stderr.write(`${unknown.length ? `Unknown option ${unknown.join(', ')}\n` : ''}${USAGE}`);
@@ -77,6 +80,15 @@ const SSH = { host: opt('ssh-host'), user: opt('ssh-user'), key: opt('ssh-key'),
 const PUBLIC_HOST = opt('public-host', SSH.host);
 const NO_INBOUND = argv.includes('--skip-port-check');
 const PORT2 = Number(opt('port', '23000'));
+const KEPT = opt('kept', 'local');
+if (!['local', 'remote'].includes(KEPT)) {
+  process.stderr.write(`--kept must be local or remote\n${USAGE}`);
+  process.exit(2);
+}
+/** No Linux Docker on this computer: every node is on the server, and the local Docker commands must refuse clearly. */
+const NO_LOCAL_DOCKER = KEPT === 'remote';
+/** The words the app uses when this computer cannot run a node container (no engine, Windows containers, no Desktop). */
+const NO_LINUX_DOCKER = /Linux container|not installed|not running|not reachable|Docker/i;
 const TX_GAP_MS = 7_000;
 const BITS = { wireguard: 1, v2ray: 2, openvpn: 4, amneziawg: 8, xray: 16, hysteria2: 32 };
 const sshFlags = () => `--ssh-host ${SSH.host} --ssh-port ${SSH.port} --ssh-user ${SSH.user} --ssh-key-file "${SSH.key}"`;
@@ -159,8 +171,20 @@ async function refused(line, timeoutMs) {
   return j.error;
 }
 const nodes = () => call('nodes.list');
-const localNode = async () => (await nodes()).find((n) => n.target === 'local' && !n.removalStage);
-const remoteNode = async () => (await nodes()).find((n) => n.target === 'remote' && !n.removalStage);
+/** The node cli-e2e --keep left (by its id once seen: with --kept remote the server also gets this script's own node). */
+const keptNode = async () => {
+  const list = await nodes();
+  const n = state.keptId
+    ? list.find((x) => x.id === state.keptId && !x.removalStage)
+    : list.find((x) => x.target === KEPT && !x.removalStage && x.id !== state.remoteId);
+  if (n && !state.keptId) {
+    state.keptId = n.id;
+    await saveState();
+  }
+  return n;
+};
+/** The server node this script deploys in --phase remote (never the kept one). */
+const remoteNode = async () => (await nodes()).find((n) => n.target === 'remote' && !n.removalStage && n.id !== state.keptId);
 
 async function waitDeploy(jobId) {
   for (let i = 0; i < 180; i += 1) {
@@ -187,10 +211,10 @@ const phases = {
   async read() {
     // Replies kept in the state file, so docs/CLI.md can be compared with what the app really sends.
     await check('every read-only command answers', async () => {
-      const id = (await localNode())?.id;
-      assert(id, 'no local node');
+      const id = (await keptNode())?.id;
+      assert(id, `no ${KEPT} node kept by cli-e2e --keep`);
       const lines = ['system.report', 'program.status', 'docker.overview', 'settings.get', 'settings.chainHealth', 'wallet.get', 'wallet.refreshBalance',
-        'wallet.qrSvg --text x', 'events.list --limit 3', 'deploy.status', 'updater.status', 'nodes.sweepTestChannels --dry-run', 'nodes.cleanHostLeftovers --dry-run', 'system.exportDiagnostics',
+        'wallet.qrSvg --text x', 'events.list --limit 3', 'deploy.status', 'updater.status', 'nodes.sweepTestChannels --dry-run', `nodes.cleanHostLeftovers --dry-run${NO_LOCAL_DOCKER ? ` ${sshFlags()}` : ''}`, 'system.exportDiagnostics',
         ...['status', 'chain', 'leases', 'inspect', 'daemon', 'sessions', 'positions', 'redemptions', 'logs', 'specs'].map((c) => `nodes.${c} ${id}`), `nodes.exportLogs ${id} --format txt`];
       for (const line of lines) await call(line, 180_000);
       // cli-e2e published them many transactions ago; they must still be found.
@@ -207,7 +231,7 @@ const phases = {
       });
     }
     await check('earnings.summary --split country / none, --nodeId', async () => {
-      const n = await localNode();
+      const n = await keptNode();
       const c = await call('earnings.summary --split country');
       const one = await call(`earnings.summary --split none --nodeId ${n.id}`);
       assert(one.keys.join() === 'all', `keys ${one.keys}`);
@@ -273,9 +297,9 @@ const phases = {
       return `${p.total} payment(s), ${s.providers.length} provider(s)`;
     });
     await check('nodes.setHost: a wrong address changes nothing, a right one works', async () => {
-      const n = await localNode();
+      const n = await keptNode();
       const reason = await refused(`nodes.setHost ${n.id} --host "not a host"`);
-      const after = await localNode();
+      const after = await keptNode();
       assert(JSON.stringify(after.remoteUrl) === JSON.stringify(n.remoteUrl), `address changed to ${after.remoteUrl}`);
       // The same address given again must be accepted, and the node must stay online with it.
       const host = n.remoteUrl.replace(/^https?:\/\//, '').replace(/:\d+$/, '');
@@ -286,7 +310,7 @@ const phases = {
       const up = (st) => st.health?.state === 'online' || (NO_INBOUND && st.answers === true);
       for (let i = 0; i < 30 && !up(await call(`nodes.status ${n.id}`)); i++) await sleep(5_000);
       assert(up(await call(`nodes.status ${n.id}`)), 'the node did not come back online');
-      assert((await localNode()).remoteUrl === n.remoteUrl, 'the address changed');
+      assert((await keptNode()).remoteUrl === n.remoteUrl, 'the address changed');
       return `${reason} | same address accepted, node online`;
     });
 
@@ -314,7 +338,7 @@ const phases = {
       return `status ${c.status}, ${l.length} lease(s)`;
     });
     await check('nodes.watch refuses its own node, a wallet address and a typo', async () => {
-      const own = await localNode();
+      const own = await keptNode();
       const wallet = (await call('wallet.get')).address;
       return [await refused(`nodes.watch ${own.nodePda}`), await refused(`nodes.watch ${wallet}`), await refused('nodes.watch notanaddress')].join(' | ');
     });
@@ -325,7 +349,7 @@ const phases = {
       return 'removed once, second call says removed:false';
     });
     await check('nodes.discover: the managed node is not reported as missing', async () => {
-      const own = await localNode();
+      const own = await keptNode();
       const r = await call('nodes.discover', 300_000);
       assert(r.scannedTxs > 0 && r.alreadyManaged >= 1, JSON.stringify(r).slice(0, 200));
       assert(!r.found.some((f) => f.operatorAddress === own.operatorAddress), 'the managed node is in found');
@@ -333,7 +357,7 @@ const phases = {
     });
     await check('nodes.discover --wallet reads another wallet and saves nothing', async () => {
       const before = JSON.stringify(await call('nodes.discovered'));
-      const own = await localNode();
+      const own = await keptNode();
       const r = await call(`nodes.discover --wallet ${own.operatorAddress}`, 300_000);
       assert(JSON.stringify(await call('nodes.discovered')) === before, 'the saved list changed');
       return `scanned ${r.scannedTxs}, found ${r.found.length}`;
@@ -357,14 +381,14 @@ const phases = {
       return i;
     });
     await check('nodes.history for every window, positional and --nodeId', async () => {
-      const n = await localNode();
+      const n = await keptNode();
       const out = [];
       for (const w of ['1h', '24h', '7d', '30d']) out.push((await call(`nodes.history ${n.id} --window ${w}`)).length);
       await call(`nodes.history --nodeId ${n.id} --window 1h`);
       return `samples ${out}`;
     });
     await check('nodes.exportLogs --format log / json / given lines; bad format refused', async () => {
-      const n = await localNode();
+      const n = await keptNode();
       const a = await call(`nodes.exportLogs ${n.id} --format log`);
       const b = await call(`nodes.exportLogs ${n.id} --format json --lines '["one","two"]'`);
       const text = await fs.readFile(b.path, 'utf8');
@@ -374,7 +398,7 @@ const phases = {
       return refused(`nodes.exportLogs ${n.id} --format pdf`);
     });
     await check('nodes.forgetServer / withdrawBond refused on a running node', async () => {
-      const n = await localNode();
+      const n = await keptNode();
       return `${await refused(`nodes.forgetServer ${n.id}`)} | ${await refused(`nodes.withdrawBond ${n.id}`)}`;
     });
     await check('every command refuses an undeclared flag', async () => {
@@ -393,6 +417,11 @@ const phases = {
   // kept local node. The relay commands need a second public server: relay-e2e.mjs, not this file.
   async network() {
     await check('docker.diskSpace', async () => {
+      if (NO_LOCAL_DOCKER) {
+        const why = await refused('docker.diskSpace', 120_000);
+        assert(NO_LINUX_DOCKER.test(why), `refused without saying Docker is missing: ${why}`);
+        return `no Linux Docker here, refused clearly: ${why}`;
+      }
       const r = await call('docker.diskSpace', 120_000);
       assert(r.images && r.containers && r.volumes && r.buildCache, JSON.stringify(r).slice(0, 200));
       return `${r.images.count ?? '?'} image(s), ${r.containers.count ?? '?'} container(s)`;
@@ -422,9 +451,9 @@ const phases = {
       assert(r.verdict?.code, JSON.stringify(r).slice(0, 200));
       return `${r.verdict.code}${r.verdict.sure === false ? ' (likely)' : ''}`;
     });
-    const n = await localNode();
+    const n = await keptNode();
     await check('network.node and network.checkNode on the kept node', async () => {
-      assert(n, 'no local node kept by cli-e2e --keep');
+      assert(n, `no ${KEPT} node kept by cli-e2e --keep`);
       const a = await call(`network.node ${n.id} --fresh`, 120_000);
       const b = await call(`network.checkNode ${n.id}`, 120_000);
       assert(['open', 'closed', 'unknown'].includes(b.state), JSON.stringify(b).slice(0, 200));
@@ -538,9 +567,9 @@ const phases = {
       assert(r && r.app && (r.checkedAt || limited), JSON.stringify(r).slice(0, 300));
       return r.checkedAt ? `checked ${r.checkedAt}` : `GitHub rate-limited this address: ${links.length} links unread, said so`;
     });
-    const n = await localNode();
+    const n = await keptNode();
     await check('nodes.setHns off then on, on the kept node', async () => {
-      assert(n, 'no local node kept by cli-e2e --keep');
+      assert(n, `no ${KEPT} node kept by cli-e2e --keep`);
       const off = await call(`nodes.setHns ${n.id} off`, 300_000);
       assert(off.ok, JSON.stringify(off));
       await sleep(TX_GAP_MS);
@@ -549,7 +578,7 @@ const phases = {
       return 'off, on';
     });
     await check('nodes.otherLocal, nodes.sshStatus, nodes.exportKey on the kept node', async () => {
-      assert(n, 'no local node kept by cli-e2e --keep');
+      assert(n, `no ${KEPT} node kept by cli-e2e --keep`);
       const other = await call('nodes.otherLocal');
       assert(Array.isArray(other), JSON.stringify(other));
       const ssh = await call(`nodes.sshStatus ${n.id}`);
@@ -579,7 +608,7 @@ const phases = {
   },
 
   async protocols() {
-    const n = await localNode();
+    const n = await keptNode();
     await check('nodes.setProtocols wireguard,v2ray,xray -> chain mask 19', async () => {
       const r = await call(`nodes.setProtocols ${n.id} --protocols wireguard,v2ray,xray`, 480_000);
       assert(r.ok, r.error);
@@ -615,12 +644,16 @@ const phases = {
   async sessions() {
     // One connection runs its commands one by one, so a session cannot be read while nodes.test runs.
     // Cut the test's client off mid-session instead: the node keeps its place, as for any lost connection.
-    const n = await localNode();
-    assert(n, 'no running local node');
+    const n = await keptNode();
+    assert(n, `no running ${KEPT} node`);
     const service = (n.serviceTypes ?? [n.serviceType])[0];
+    // The node's Docker: this computer's, or with --kept remote the server's over SSH (no shell words in the args).
     const docker = (...args) =>
       new Promise((resolve, reject) => {
-        execFile('docker', args, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, out, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(0, 300))) : resolve(out.trim())));
+        const [cmd, full] = NO_LOCAL_DOCKER
+          ? ['ssh', ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-i', SSH.key, '-p', String(SSH.port), `${SSH.user}@${SSH.host}`, 'sudo', '-n', 'docker', ...args]]
+          : ['docker', args];
+        execFile(cmd, full, { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, out, stderr) => (err ? reject(new Error(String(stderr || err.message).slice(0, 300))) : resolve(out.trim())));
       });
     const nodeBox = await docker('ps', '-q', '--filter', `label=sentinel-sol.node-id=${n.id}`);
     assert(nodeBox, 'the node has no container here');
@@ -774,8 +807,11 @@ const phases = {
       if (!raw) continue;
       await fs.writeFile(`${file}.before-lose`, raw);
       const s = JSON.parse(raw);
-      const gone = s.nodes.filter((n) => n.target === 'remote').map((n) => n.id);
-      s.nodes = s.nodes.filter((n) => n.target !== 'remote');
+      // With --kept remote the kept node is on the same server and stays: only this script's own server node is lost.
+      assert(!NO_LOCAL_DOCKER || state.remoteId, 'no server node was deployed by --phase remote');
+      const lost = (n) => n.target === 'remote' && (!NO_LOCAL_DOCKER || n.id === state.remoteId);
+      const gone = s.nodes.filter(lost).map((n) => n.id);
+      s.nodes = s.nodes.filter((n) => !lost(n));
       for (const id of gone) delete s.nodeBackups[id];
       await fs.writeFile(file, JSON.stringify(s, null, 2));
       console.log(`  ${f}: dropped ${gone.join(', ')}`);
@@ -815,8 +851,16 @@ const phases = {
   },
 
   async docker() {
-    const real = process.platform !== 'linux';
-    if (!real) {
+    const real = process.platform !== 'linux' && !NO_LOCAL_DOCKER;
+    if (NO_LOCAL_DOCKER) {
+      await check('docker.start / quit / forceQuit explain themselves with no Docker Desktop here', async () => {
+        const a = await call('docker.start');
+        const b = await call('docker.quit');
+        const c = await call('docker.forceQuit');
+        assert(a.started === false && b.quit === false && c.quit === false && a.error && b.error && c.error, `no reason given: ${JSON.stringify({ a, b, c }).slice(0, 300)}`);
+        return `${a.error} | ${b.error} | ${c.error}`;
+      });
+    } else if (!real) {
       await check('docker.start / quit / forceQuit explain themselves on Linux', async () => {
         const a = await call('docker.start');
         const b = await call('docker.quit');
@@ -848,6 +892,23 @@ const phases = {
           return `${JSON.stringify(q).slice(0, 300)}; started again`;
         });
       }
+    }
+    if (NO_LOCAL_DOCKER) {
+      await check('docker.stopAllSentinel with no Linux Docker here: clear answer, the server nodes run on', async () => {
+        const list = (await nodes()).filter((n) => !n.removalStage);
+        assert(!list.some((n) => n.target === 'local'), 'a local node exists on a computer with no Linux Docker');
+        const r = await run('docker.stopAllSentinel', 120_000);
+        let reply;
+        if (r.ok) reply = JSON.parse(r.text);
+        // Nothing of this computer can run: either nothing stopped, or a refusal that says why.
+        assert(r.ok ? reply.stopped === 0 && reply.failed === 0 : NO_LINUX_DOCKER.test(r.error), r.ok ? JSON.stringify(reply) : r.error);
+        for (const n of list) {
+          const st = await call(`nodes.status ${n.id}`, 180_000);
+          assert(st.health?.state === 'online' || (NO_INBOUND && st.answers === true), `${n.moniker} stopped: ${JSON.stringify({ ...st, logTail: undefined }).slice(0, 200)}`);
+        }
+        return `${r.ok ? JSON.stringify(reply) : r.error.slice(0, 160)} · ${list.length} server node(s) still answer`;
+      });
+      return;
     }
     await check('docker.stopAllSentinel stops this app’s containers, nodes.start brings them back', async () => {
       const list = (await nodes()).filter((n) => !n.removalStage);
@@ -909,7 +970,7 @@ const phases = {
       assert(r.code !== 0, 'the reply says ok:false, but the exit code is 0');
       return `exit ${r.code}`;
     });
-    if (process.platform === 'linux') {
+    if (process.platform === 'linux' || NO_LOCAL_DOCKER) {
       await check('-e with a refused Docker Desktop command ({"quit":false}, {"started":false}) exits 1', async () => {
         for (const c of ['docker.quit', 'docker.forceQuit', 'docker.start']) {
           const r = await exec(['-e', c]);
@@ -1014,7 +1075,8 @@ const phases = {
     }));
     // These cannot succeed here: a clear refusal is the correct result.
     // --refusal-ok: commands this host must refuse (a CI runner has no UPnP router and takes no inbound traffic).
-    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
+    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' || NO_LOCAL_DOCKER ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
+      ...(NO_LOCAL_DOCKER ? ['docker.diskSpace', 'docker.stopAllSentinel'] : []),
       ...String(opt('refusal-ok', '')).split(',').filter(Boolean)]);
     // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.
     const notHere = new Set(String(opt('not-here', '')).split(',').filter(Boolean));

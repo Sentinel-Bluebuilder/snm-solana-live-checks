@@ -2,7 +2,8 @@
 // Phase 6 secrets scan (FINAL-TEST-PLAN): reads every file under the given folders (inside .zip files too, and the
 // text of .png screenshots through tesseract with --ocr) and reports any wallet secret, the RPC key or a test password.
 // A hit names the file and the kind, never the secret. Exit 1 on a hit, 2 when something could not be read.
-//   node tools/secrets-scan.mjs <dir>... [--ocr] [--json out.json]
+//   node tools/secrets-scan.mjs <dir>... [--ocr] [--json out.json] [--exclude <regex>]...
+// --exclude: files whose path relative to <dir> matches are not read (counted as excluded), e.g. a node's own key files.
 // Env: DEVNET_RPC_URL / DEVNET_RPC_URL_2 (their key part is searched), SECRETS_SCAN_PASSWORDS (one per line).
 // Kinds: key-file (64 numbers that form an ed25519 secret key: the last 32 bytes are the first 32's public key),
 // secret-key-base58 / secret-key-hex (the same check, so signatures and addresses never match), phrase (12+ BIP-39
@@ -158,15 +159,21 @@ function scanBuffer(name, buf, opts, r, tmpDir) {
   for (const h of scanText(text, { ...opts, ocr: false })) r.hits.push({ file: name, kind: h.kind });
 }
 
-/** Scans every file under dir. Returns { files, images, ocred, encrypted, unread, hits }; names are relative. */
+/** Scans every file under dir. Returns { files, images, ocred, encrypted, unread, hits, excluded }; names are relative.
+ *  opts.exclude: RegExps tested on the relative name ('a/b.json'); a match is listed in `excluded`, never read. */
 export function scanDir(dir, opts = {}) {
-  const r = { files: 0, images: 0, ocred: 0, encrypted: [], unread: [], hits: [] };
+  const r = { files: 0, images: 0, ocred: 0, encrypted: [], unread: [], hits: [], excluded: [] };
+  const exclude = opts.exclude || [];
   const tmpDir = fs.mkdtempSync(path.join(process.env.RUNNER_TEMP || fs.realpathSync(require('node:os').tmpdir()), 'scan-'));
   const walk = (d) => {
     for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, ent.name);
       if (ent.isDirectory()) walk(p);
-      else if (ent.isFile()) scanBuffer(path.relative(dir, p).split(path.sep).join('/'), fs.readFileSync(p), opts, r, tmpDir);
+      else if (ent.isFile()) {
+        const rel = path.relative(dir, p).split(path.sep).join('/');
+        if (exclude.some((x) => x.test(rel))) r.excluded.push(rel);
+        else scanBuffer(rel, fs.readFileSync(p), opts, r, tmpDir);
+      }
     }
   };
   try {
@@ -181,12 +188,14 @@ function main(argv) {
   const dirs = [];
   let ocr = false;
   let json = null;
+  const exclude = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--ocr') ocr = true;
     else if (argv[i] === '--json') json = argv[++i];
+    else if (argv[i] === '--exclude') exclude.push(new RegExp(argv[++i]));
     else dirs.push(argv[i]);
   }
-  if (!dirs.length) { console.error('usage: secrets-scan.mjs <dir>... [--ocr] [--json out.json]'); return 2; }
+  if (!dirs.length) { console.error('usage: secrets-scan.mjs <dir>... [--ocr] [--json out.json] [--exclude <regex on the relative path>]...'); return 2; }
   if (ocr) {
     try {
       execFileSync('tesseract', ['--version'], { stdio: 'ignore' });
@@ -197,18 +206,19 @@ function main(argv) {
   }
   const opts = {
     ocr,
+    exclude,
     rpcKeys: [process.env.DEVNET_RPC_URL, process.env.DEVNET_RPC_URL_2].map((u) => (u ? rpcKey(u) : '')).filter(Boolean),
     passwords: (process.env.SECRETS_SCAN_PASSWORDS || '').split('\n').map((s) => s.trim()).filter((s) => s.length >= 6),
   };
-  const all = { files: 0, images: 0, ocred: 0, encrypted: [], unread: [], hits: [] };
+  const all = { files: 0, images: 0, ocred: 0, encrypted: [], unread: [], hits: [], excluded: [] };
   for (const d of dirs) {
     const r = scanDir(d, opts);
     all.files += r.files; all.images += r.images; all.ocred += r.ocred;
-    for (const k of ['encrypted', 'unread', 'hits']) all[k].push(...r[k].map((x) => (typeof x === 'string' ? `${d}/${x}` : { ...x, file: `${d}/${x.file}` })));
+    for (const k of ['encrypted', 'unread', 'hits', 'excluded']) all[k].push(...r[k].map((x) => (typeof x === 'string' ? `${d}/${x}` : { ...x, file: `${d}/${x.file}` })));
   }
   for (const h of all.hits) console.log(`HIT  ${h.kind}${h.via ? ' (' + h.via + ')' : ''}  ${h.file}`);
   for (const u of all.unread) console.log(`UNREAD  ${u.file}: ${u.why}`);
-  console.log(`scanned ${all.files} files (${all.images} images, ${all.ocred} read by OCR), ${all.encrypted.length} encrypted skipped, ` +
+  console.log(`scanned ${all.files} files (${all.images} images, ${all.ocred} read by OCR), ${all.encrypted.length} encrypted skipped, ${all.excluded.length} excluded, ` +
     `checks: rpc keys ${opts.rpcKeys.length}, passwords ${opts.passwords.length}; hits ${all.hits.length}, unread ${all.unread.length}`);
   if (json) fs.writeFileSync(json, JSON.stringify(all, null, 2));
   if (all.hits.length) return 1;

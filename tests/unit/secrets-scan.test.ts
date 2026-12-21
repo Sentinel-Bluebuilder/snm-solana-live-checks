@@ -83,4 +83,21 @@ describe('secrets scan', () => {
     expect(JSON.stringify(r)).not.toContain(phrase.split(' ').slice(0, 3).join(' '));
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it('skips only the paths --exclude names (a node runtime key file the daemon needs), still finds the rest', () => {
+    // A lane's app profile: nodes/<id>/keys/*.json and nodes/<id>/ctl/keys/owner.json are key files by design (0600,
+    // the daemon signs with them); the store, settings and logs beside them must still hold no secret.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secrets-scan-'));
+    fs.mkdirSync(path.join(dir, 'nodes', 'n1', 'keys'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'nodes', 'n1', 'ctl', 'keys'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'logs'));
+    fs.writeFileSync(path.join(dir, 'nodes', 'n1', 'keys', 'node.json'), keyArray);
+    fs.writeFileSync(path.join(dir, 'nodes', 'n1', 'ctl', 'keys', 'owner.json'), keyArray);
+    fs.writeFileSync(path.join(dir, 'logs', 'main.log'), `imported ${keyArray}\n`);
+    const exclude = [/^nodes\/[^/]+\/(ctl\/)?keys\//];
+    const r = scanDir(dir, { ...opts, exclude });
+    expect(r.hits.map((h: { file: string; kind: string }) => `${h.file} ${h.kind}`)).toEqual(['logs/main.log key-file']);
+    expect([...r.excluded].sort()).toEqual(['nodes/n1/ctl/keys/owner.json', 'nodes/n1/keys/node.json']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
