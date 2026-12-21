@@ -33,10 +33,14 @@ function copyOf(sessions: readonly Session[], change = ''): { exitCode: number; 
   db.exec(`CREATE TABLE sessions (id TEXT, credential TEXT, subject TEXT, status TEXT, basis INTEGER, price INTEGER, close_reason TEXT, peer_request BLOB, PRIMARY KEY (id));
     CREATE TABLE tickets (hash TEXT, user TEXT, provider TEXT, lease TEXT, subscription TEXT);
     CREATE TABLE positions (address TEXT, owner TEXT, provider TEXT);`);
-  for (const s of sessions) {
-    db.prepare("INSERT INTO sessions VALUES (?, 'ticket', ?, ?, 1, 2000, ?, ?)").run(s.id, `h-${s.id}`, s.closed ? 'closed' : 'active', s.reason ?? '', Buffer.from('{"type":"wireguard"}'));
-    db.prepare("INSERT INTO tickets VALUES (?, ?, 'P', 'L', 'S')").run(`h-${s.id}`, s.user);
-  }
+  // One transaction: a commit per row waits for the disk each time, which took 108 s for 2000 sessions on a
+  // Windows runner (the app's own work in that test was 1.7 s).
+  db.transaction(() => {
+    for (const s of sessions) {
+      db.prepare("INSERT INTO sessions VALUES (?, 'ticket', ?, ?, 1, 2000, ?, ?)").run(s.id, `h-${s.id}`, s.closed ? 'closed' : 'active', s.reason ?? '', Buffer.from('{"type":"wireguard"}'));
+      db.prepare("INSERT INTO tickets VALUES (?, ?, 'P', 'L', 'S')").run(`h-${s.id}`, s.user);
+    }
+  })();
   if (change) db.exec(change);
   db.close();
   const data = readFileSync(file);
@@ -104,9 +108,8 @@ describe('the Usage page opened while a copy is being read', () => {
       if (usersOf(await reading)[0] !== 'U1') unnamed.push(warned.join('; '));
     }
     expect({ copies, unnamed }, 'one copy for each of 100 nodes').toEqual({ copies: 100, unnamed: [] });
-    // A correctness check, not a timing one: 23 s on a Windows laptop, 226 s on the shared Windows runner with the
-    // whole suite running beside it (CI 12-20). Why Windows is 10x slower here is a task of the campaign's Windows agent.
-  }, process.platform === 'win32' ? 450_000 : 150_000);
+    // A correctness check, not a timing one. It was slow on Windows only because of copyOf's per-row commits.
+  }, 150_000);
 });
 
 // ─── Slow connection ───

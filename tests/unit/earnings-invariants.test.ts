@@ -24,9 +24,6 @@ if (!sqlite.ok) {
   console.warn(`[earnings-invariants.test] SKIPPING: better-sqlite3 cannot load under this runtime (run \`npm rebuild better-sqlite3\`). Reason: ${sqlite.reason}`);
 }
 const describeMaybe = sqlite.ok ? describe : describe.skip;
-// Property checks over whole SQLite ledgers, reopened twice: 5.2 s on a Windows runner (run 50749743691).
-// Nothing here measures speed, so the default 5 s limit only measured the runner.
-vi.setConfig({ testTimeout: 30_000 });
 
 vi.mock('electron', () => ({
   app: {
@@ -106,7 +103,7 @@ interface Truth {
  * read at. Nodes earn in lumps of any size, are withdrawn from by the app, go unread for hours or
  * days, and now and then a server that is behind answers with an older view.
  */
-function fill(e: Ledger, seed: number, now: number): Truth {
+function fillRows(e: Ledger, seed: number, now: number): Truth {
   const r = random(seed);
   const truth: Truth = { entries: [], ids: [] };
   const count = r.int(5, 9);
@@ -159,6 +156,16 @@ function fill(e: Ledger, seed: number, now: number): Truth {
   return truth;
 }
 
+/**
+ * The ledger in one transaction: the app's own writes nest inside it as savepoints. Committed row by row,
+ * building the ledger was most of the file's 71 s on a Windows runner (each commit syncs the WAL to disk).
+ */
+async function fill(e: Ledger, seed: number, now: number): Promise<Truth> {
+  const handle = (await import('../../src/main/services/metrics')).getDB();
+  if (!handle) throw new Error('metrics database did not open');
+  return handle.transaction(() => fillRows(e, seed, now))();
+}
+
 const SLOT = 15 * 60_000;
 const sum = (xs: readonly number[]): number => xs.reduce((a, b) => a + b, 0);
 /** An entry belongs to a window when the quarter hour it was filed under starts inside it. */
@@ -183,7 +190,7 @@ const NOW = new Date(2026, 11, 13, 15, 20, 7).getTime();
 describeMaybe('earnings add up, for random ledgers', () => {
   it.each([1, 2, 3, 4, 5, 6, 7, 8])('ledger %i: bars = Earned = node table = CSV, in every range and split', async (seed) => {
     const e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     expect(truth.entries.length).toBeGreaterThan(50);
     for (const range of EARNINGS_RANGES) {
       const expected = earnedIn(truth, startOf(range, NOW), NOW);
@@ -212,7 +219,7 @@ describeMaybe('earnings add up, for random ledgers', () => {
 
   it.each([11, 12, 13])('ledger %i: one node’s chart is that node’s row', async (seed) => {
     const e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     for (const range of EARNINGS_RANGES) {
       for (const id of truth.ids) {
         const expected = earnedIn(truth, startOf(range, NOW), NOW, id);
@@ -225,7 +232,7 @@ describeMaybe('earnings add up, for random ledgers', () => {
 
   it.each([21, 22, 23])('ledger %i: the total on record is everything earned, and All time shows all of it', async (seed) => {
     const e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     const all = sum(truth.entries.map((x) => x.amount));
     for (const range of EARNINGS_RANGES) expect(base(e.earningsSummary({ range }, NOW).lifetime)).toBe(all);
     expect(base(e.earningsSummary({ range: 'all' }, NOW).earned)).toBe(all);
@@ -234,7 +241,7 @@ describeMaybe('earnings add up, for random ledgers', () => {
 
   it.each([31, 32, 33, 34])('ledger %i: the period before is the same length, ends where the range starts, and is recomputed by hand', async (seed) => {
     const e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     const first = Math.min(...e.earningsByNode('all', NOW).map((r) => earliest(truth, r.nodeId)));
     let compared = 0;
     for (const range of EARNINGS_RANGES) {
@@ -258,7 +265,7 @@ describeMaybe('earnings add up, for random ledgers', () => {
 
   it.each([41, 42])('ledger %i: opening it again, twice, gives the same answers', async (seed) => {
     let e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     for (const [i, id] of truth.ids.entries()) {
       const node = { id, moniker: `node-${i}`, name: `node-${i}`, country: 'FR', target: 'remote' as const, host: '203.0.113.1' };
       e.recordPayout({ id: `sig-${id}`, node, at: NOW - (i + 1) * 5 * HOUR, amountDVPN: 0.5 + i / 1_000_000, txHash: `sig-${id}`, kind: i % 2 ? 'sweep' : 'withdraw' });
@@ -273,7 +280,7 @@ describeMaybe('earnings add up, for random ledgers', () => {
 
   it.each([61, 62, 63])('ledger %i: the monthly statement adds up, month to month and in total', async (seed) => {
     const e = await load();
-    const truth = fill(e, seed, NOW);
+    const truth = await fill(e, seed, NOW);
     const r = random(seed);
     const paidByMonth = new Map<string, number>();
     for (let i = 0; i < 40; i++) {
@@ -526,7 +533,7 @@ describeMaybe('earnings add up in every time zone', () => {
     // The zone really is in force: noon here is not noon in UTC.
     expect(new Intl.DateTimeFormat('en', { timeZone: zone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }).format(now)).toBe('11:40');
     const e = await load();
-    const truth = fill(e, 71, now);
+    const truth = await fill(e, 71, now);
     for (const range of EARNINGS_RANGES) {
       const s = e.earningsSummary({ range, split: 'none' }, now);
       const inRange = truth.entries.map((x) => ({ slot: Math.floor(x.ts / SLOT) * SLOT, amount: x.amount })).filter((x) => x.slot >= startOf(range, now) && x.slot < now);

@@ -1,0 +1,28 @@
+name: Mac SSH target
+
+# Proves a macos-15-intel runner can be the app's SSH server for itself (.github/live/ssh-self-mac.sh): Remote Login,
+# a job key, Docker (colima VM) over that login with bind mounts, tun and wireguard. Needed before lanes.yml runs
+# driver=cli-e2e / cli-rest on Mac. No secrets, no chain.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ssh-self:
+    name: SSH to itself + Docker (Intel Mac)
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/live
+      - name: SSH from this runner to itself, Docker over SSH
+        run: time bash .github/live/ssh-self-mac.sh
+      - name: The login the app gets
+        run: |
+          ssh -o BatchMode=yes -i "$SNM_LIVE_SSH_KEY" "$SNM_LIVE_SSH_USER@127.0.0.1" \
+            'id -u; sudo -n true && echo sudo-ok; printf "%s\n" "$HOME"; command -v docker; sudo -n docker info --format "{{.OperatingSystem}} {{.Architecture}} cpus={{.NCPU}} mem={{.MemTotal}}"'
+          echo "Mac SSH target OK ($SNM_LIVE_SSH_USER@127.0.0.1)" >> "$GITHUB_STEP_SUMMARY"
