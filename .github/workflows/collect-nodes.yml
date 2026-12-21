@@ -1,0 +1,213 @@
+name: Campaign collect nodes
+
+# Test campaign plan B3 part 2 (12-21): a lanes.yml run leaves its removals at "unbonding" (owner rule: nothing waits)
+# and saves, per lane, the node keys + app profile + keyring, encrypted (lane-save-<N>). At least an hour later this
+# run restores each lane's profile on a new runner, starts the app, finishes every removal without the lane's server
+# (nodes.forgetServer, then withdrawBond / retryRemoval until the app lists no node), sweeps each lane wallet back to
+# the campaign wallet and runs the money check. Runs only in the public test copy. Secrets: CAMPAIGN_KEYFILE, DEVNET_RPC_URL.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The lanes.yml run whose lane-save-* artifacts to collect
+        required: true
+      rc:
+        description: Candidate name that run used (lane wallets are derived from it), e.g. rc2
+        required: true
+      max_min:
+        description: Minutes per lane to finish its removals
+        default: '45'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: campaign-collect
+  cancel-in-progress: false
+
+env:
+  CAMPAIGN_ADDRESS: Bd2qeSYPxwUJ6rZoj2XYQVTMt6vc8ydqKZTBVWZXuvWB
+
+jobs:
+  plan:
+    name: lanes saved by run ${{ inputs.run_id }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      lanes: ${{ steps.p.outputs.lanes }}
+      since: ${{ steps.p.outputs.since }}
+      wait: ${{ steps.p.outputs.wait }}
+    steps:
+      - id: p
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run_id }}
+        run: |
+          case "$RUN" in (*[!0-9]*|'') echo "::error::run_id must be a number"; exit 1;; esac
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN")
+          name=$(jq -r .name <<<"$run"); status=$(jq -r .status <<<"$run")
+          [ "$name" = "Campaign lanes" ] || { echo "::error::run $RUN is '$name', not a Campaign lanes run"; exit 1; }
+          [ "$status" = completed ] || { echo "::error::run $RUN is still $status: collect after it ends"; exit 1; }
+          lanes=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.expired == false) | .name' | sed -n 's/^lane-save-\([0-9][0-9]*\)$/\1/p' | sort -n | jq -cs .)
+          [ "$lanes" != '[]' ] || { echo "::error::run $RUN saved no lane (no lane-save-* artifact left)"; exit 1; }
+          # Unbonding takes an hour from the removal; the lane's last removal is before the run's end. 65 min for margin.
+          ready=$(( $(date -d "$(jq -r .updated_at <<<"$run")" +%s) + 65 * 60 ))
+          wait=$(( ready - $(date +%s) )); [ "$wait" -gt 0 ] || wait=0
+          echo "lanes=$lanes" >> "$GITHUB_OUTPUT"
+          echo "since=$(jq -r .run_started_at <<<"$run")" >> "$GITHUB_OUTPUT"
+          echo "wait=$wait" >> "$GITHUB_OUTPUT"
+          echo "lanes $lanes, unbonding over in ${wait}s"
+
+  collect:
+    name: lane ${{ matrix.lane }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON(needs.plan.outputs.lanes) }}
+    env:
+      XDG_CONFIG_HOME: ${{ github.workspace }}/.live-profile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
+          npm run build
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+          sudo -n docker version --format 'docker {{.Server.Version}}'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lane-save-${{ matrix.lane }}
+          path: ${{ runner.temp }}/saved
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Restore the lane's node keys, app profile and keyring
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+        run: |
+          umask 077
+          enc="$RUNNER_TEMP/saved/lane-keep-${{ matrix.lane }}.tar.gz.enc"
+          [ -f "$enc" ] || { echo "::error::lane ${{ matrix.lane }} saved no profile"; exit 1; }
+          node -e "process.stdout.write(require('crypto').createHash('sha256').update('snm-lane-keep:' + process.env.CAMPAIGN_KEYFILE).digest('hex'))" > "$RUNNER_TEMP/keep.pass"
+          mkdir -p "$RUNNER_TEMP/keep"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$RUNNER_TEMP/keep.pass" -in "$enc" | tar -xzf - -C "$RUNNER_TEMP/keep"
+          rm -f "$RUNNER_TEMP/keep.pass"
+          [ -d "$RUNNER_TEMP/keep/.live-profile" ] || { echo "::error::lane ${{ matrix.lane }}: no app profile in the archive"; exit 1; }
+          mv "$RUNNER_TEMP/keep/.live-profile" "$XDG_CONFIG_HOME"
+          if [ -d "$RUNNER_TEMP/keep/keyrings" ]; then mkdir -p "$HOME/.local/share" && mv "$RUNNER_TEMP/keep/keyrings" "$HOME/.local/share/keyrings"; fi
+          echo "node key files: $(ls "$RUNNER_TEMP/keep/keys" 2>/dev/null | wc -l)"
+      - name: Sleep out the unbonding hour
+        run: |
+          w=${{ needs.plan.outputs.wait }}
+          if [ "$w" -gt 0 ]; then echo "sleeping ${w}s"; sleep "$w"; fi
+      - name: Finish every removal the lane left
+        env:
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: |
+          cat > "$RUNNER_TEMP/collect.sh" <<'EOF'
+          set -u
+          eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          export SNM_AUTO_START_CLI=1 SNM_AUTO_START_CLI_TOKEN=i-understand-this-opens-a-local-control-channel
+          xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          pid=$!
+          node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+          node tests/e2e/campaign/collect-lane-nodes.mjs --lane "${{ matrix.lane }}" --max-min "${{ inputs.max_min }}"
+          RC=$?
+          pkill -TERM -f '[Ee]lectron \. --no-sandbox'; kill "$pid" 2>/dev/null
+          for i in $(seq 1 30); do pgrep -f '[Ee]lectron \. --no-sandbox' >/dev/null || break; sleep 1; done
+          pkill -9 -f '[Ee]lectron \. --no-sandbox'
+          exit $RC
+          EOF
+          dbus-run-session -- bash "$RUNNER_TEMP/collect.sh"
+      - name: Remove the restored keys; app log tail
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/keep" "$RUNNER_TEMP/saved" "$XDG_CONFIG_HOME" "$HOME/.local/share/keyrings"
+          tail -n 200 "$RUNNER_TEMP/app.log" 2>/dev/null | node tests/e2e/campaign/scrub-phrases.mjs || echo "no app log"
+
+  sweep:
+    name: sweep lane wallets back + money check
+    needs: [plan, collect]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts || { sleep 20; npm ci --ignore-scripts; }
+      - name: Sweep each lane's free balance (bonds and rents came back to it) to the campaign wallet
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LANES: ${{ needs.plan.outputs.lanes }}
+          LEDGER_CSV: ${{ runner.temp }}/ledger-collect-nodes.csv
+        run: |
+          for lane in $(node -e "console.log(JSON.parse(process.env.LANES).join(' '))"); do
+            node scripts/campaign/sweep.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lanes "$lane" \
+              --to "$CAMPAIGN_ADDRESS" --step "collect-nodes lane-$lane" || echo "::error::sweep of lane $lane failed"
+            sleep 7
+          done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: lane-save-*
+          path: ${{ runner.temp }}/saved
+          merge-multiple: true
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Money check on chain (campaign + every lane, since the lanes run)
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LANES: ${{ needs.plan.outputs.lanes }}
+        run: |
+          set -o pipefail
+          rm -f "$RUNNER_TEMP"/saved/*.enc # only the public saved-nodes lists are needed
+          lo=$(node -e "console.log(Math.min(...JSON.parse(process.env.LANES)))")
+          hi=$(node -e "console.log(Math.max(...JSON.parse(process.env.LANES)))")
+          node scripts/campaign/money-check.mjs --since "${{ needs.plan.outputs.since }}" --campaign env:CAMPAIGN_KEYFILE \
+            --rc "${{ inputs.rc }}" --lanes "$lo-$hi" --saved "$RUNNER_TEMP/saved" | tee "$RUNNER_TEMP/money.txt"
+          grep -E '^\[money-check\]' "$RUNNER_TEMP/money.txt" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ledger-collect-nodes
+          path: |
+            ${{ runner.temp }}/ledger-collect-nodes.csv
+            ${{ runner.temp }}/money.txt
+          if-no-files-found: warn
+
+  leak-scan:
+    name: no secret in any log of this run
+    needs: [plan, collect, sweep]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/live
+      - name: Scan this run's job logs for key files and the RPC key
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+        run: bash .github/live/leak-scan.sh
