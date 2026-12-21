@@ -3483,5 +3483,6 @@
   "The node just started. It usually answers within two minutes.": "ノードは起動したばかりです。通常は2分以内に応答します。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "このコンピューターでDockerが動いていないため、ノードは停止しています。Dockerを起動すると、ノードは自動的に戻ります。",
   "{computer} Press Restart to run it again.": "{computer} もう一度動かすには「再起動」を押してください。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} で Docker が動いていません。サーバーで起動してから (sudo systemctl start docker)、もう一度お試しください。"
 }

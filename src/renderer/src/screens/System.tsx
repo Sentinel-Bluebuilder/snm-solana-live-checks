@@ -74,6 +74,32 @@ export function System() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The sampler (one reading a second) runs while this page is shown, Live is on and the window can be seen.
+  useEffect(() => {
+    if (!live) return undefined;
+    let on = false;
+    const sync = (): void => {
+      const want = !document.hidden;
+      if (want === on) return;
+      on = want;
+      if (want) {
+        window.api.system.startLiveStats().catch((e: unknown) => {
+          on = false;
+          pushToast({ title: t('Live Specs unavailable'), body: e instanceof Error ? e.message : String(e), tone: 'error' });
+          setLive(false);
+        });
+      } else {
+        window.api.system.stopLiveStats().catch((e: unknown) => console.warn('system: live readings not stopped', e));
+      }
+    };
+    sync();
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      document.removeEventListener('visibilitychange', sync);
+      if (on) window.api.system.stopLiveStats().catch((e: unknown) => console.warn('system: live readings not stopped', e));
+    };
+  }, [live, pushToast, setLive]);
+
   // One point per live reading; the line starts again when live is switched back on.
   useEffect(() => {
     if (!live) {

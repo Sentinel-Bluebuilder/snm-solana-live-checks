@@ -3483,5 +3483,6 @@
   "The node just started. It usually answers within two minutes.": "节点刚刚启动，通常在两分钟内响应。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "这台电脑上的 Docker 没有运行，所以节点已停止。启动 Docker 后节点会自行恢复。",
   "{computer} Press Restart to run it again.": "{computer}点击“重启”即可重新运行。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} 上的 Docker 未运行。请在服务器上启动它（sudo systemctl start docker），然后重试。"
 }
