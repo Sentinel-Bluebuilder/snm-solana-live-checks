@@ -2,7 +2,7 @@
 # B1 (memory/TEST-LIST.md): a fresh server of a given Linux distribution, as a KVM virtual machine on this runner, booted
 # from the distribution's own cloud image with cloud-init. The app reaches it as any server: SSH to 127.0.0.1:2222 with a
 # key made for this job, a user with passwordless sudo, nothing else installed (the app installs Docker itself).
-# Node ports 47000-47009 (TCP and UDP) are forwarded from the runner to the VM.
+# Node ports 22000-22009 (TCP and UDP; below the temporary outgoing ports 32768-60999) are forwarded from the runner to the VM.
 #   server-vm.sh <distro> [snm|sudopw|root]   the login the app gets (B6); default snm, sudo without a password
 #                           distro: ubuntu-20.04 ubuntu-22.04 ubuntu-24.04 debian-11 debian-12 fedora alma-9 rocky-9
 #                                   opensuse-leap arch alpine
@@ -104,7 +104,7 @@ cloud-localds "$DIR/seed.iso" "$DIR/user-data" "$DIR/meta-data"
 
 # ─── Boot ───
 FWD="hostfwd=tcp:127.0.0.1:2222-:22"
-for p in $(seq 47000 47009); do FWD="$FWD,hostfwd=tcp::$p-:$p,hostfwd=udp::$p-:$p"; done
+for p in $(seq 22000 22009); do FWD="$FWD,hostfwd=tcp::$p-:$p,hostfwd=udp::$p-:$p"; done
 # B8: VM_MEM / VM_CPUS / VM_DISK_BPS make a small, slow server (default 4 GB, 2 CPUs, no disk limit).
 DISK="file=$DIR/disk.qcow2,if=virtio,format=qcow2"
 [ -n "${VM_DISK_BPS:-}" ] && DISK="$DISK,throttling.bps-total=$VM_DISK_BPS"

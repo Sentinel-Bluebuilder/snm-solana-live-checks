@@ -60,7 +60,7 @@ const save = () => writeFileSync(OUT, JSON.stringify(report, null, 2));
 async function deployRun(tag) {
   const moniker = `sv${LANE}${tag}-${DISTRO.replace(/[^a-z0-9]/g, '')}`.slice(0, 24);
   const started = await call(
-    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service ${SERVICE} --port 47000 ` +
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service ${SERVICE} --port 22000 ` +
       `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port ${SSH_PORT} ` +
       `--ssh-key-file "${SSH_KEY}"`,
     300_000,

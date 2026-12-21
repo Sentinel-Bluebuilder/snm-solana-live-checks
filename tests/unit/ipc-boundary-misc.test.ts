@@ -69,6 +69,12 @@ vi.mock('../../src/main/services/network-check', async (importOriginal) => ({
   outgoingUdp: vi.fn(async () => 'open'),
 }));
 
+const viewing = vi.hoisted(() => ({ setViewedNode: vi.fn() }));
+vi.mock('../../src/main/services/nodes', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/main/services/nodes')>()),
+  setViewedNode: viewing.setViewedNode,
+}));
+
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
 beforeEach(async () => {
@@ -122,5 +128,19 @@ describe('work a renderer can start in a loop', () => {
     const exec = handlers.get(IPC.CLI_EXEC)!;
     const results = await Promise.all(Array.from({ length: 40 }, () => Promise.resolve(exec({}, 'help')).then(() => 'ran', (err: Error) => err.message)));
     expect(results.filter((r) => r !== 'ran').length).toBeGreaterThan(0);
+  });
+});
+
+describe('NODES_VIEWING: the node page the window shows', () => {
+  // ab77e30: the background rounds read a container log tail only for this node. The renderer sends an id, or null
+  // when the page closes; anything else (a number, an object) must clear it, never reach main as a node id.
+  it('forwards a node id and clears on null or a value that is not a string', async () => {
+    const view = handlers.get(IPC.NODES_VIEWING)!;
+    viewing.setViewedNode.mockClear();
+    await view({}, 'node-a');
+    await view({}, null);
+    await view({}, 42);
+    await view({}, { id: 'node-a' });
+    expect(viewing.setViewedNode.mock.calls).toEqual([['node-a'], [null], [null], [null]]);
   });
 });

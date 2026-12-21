@@ -1,7 +1,7 @@
 // ─── Test campaign: one chaos lane (lanes.yml) ───
 //
 //   node tests/e2e/campaign/chaos-lane.mjs --keyfile K --ssh-user U --ssh-key PATH --public-ip IP --lane N
-//        --rounds 46 [--nodes 2] [--cycle-every 7] [--max-deploys 6] [--base-port 47000]
+//        --rounds 46 [--nodes 2] [--cycle-every 7] [--max-deploys 6] [--base-port 22000]
 //        [--restart-app <script>] [--app-pid-file <file>] [--out report.json]
 //
 // The app runs on this runner with its CLI server on. The lane deploys its nodes ONCE over SSH to this runner, then
@@ -33,7 +33,9 @@ const ROUNDS = Number(opt('rounds', '46'));
 const NODES = Number(opt('nodes', '2'));
 const CYCLE_EVERY = Number(opt('cycle-every', '7'));
 const MAX_DEPLOYS = Number(opt('max-deploys', '6'));
-const BASE_PORT = Number(opt('base-port', '47000'));
+// Below Linux's temporary outgoing ports (32768-60999): 47000 sat inside them and a node port could be taken by
+// an outgoing connection (data-efficiency lane eff5, fixed there in 72c8c9b).
+const BASE_PORT = Number(opt('base-port', '22000'));
 // The fault proxy (tools/rpc-load/proxy.mjs) the app's RPC goes through, for the dropSend round; empty = straight to devnet.
 const PROXY = opt('proxy', '');
 const RESTART_APP = opt('restart-app');
