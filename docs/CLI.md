@@ -257,7 +257,7 @@ What this computer's connection can do, and how a node here becomes reachable. B
 
 Reads the network and says whether it can host a node. Takes 5 to 30 seconds. Changes nothing.
 
-Usage: `network.status --fresh`
+Usage: `network.status [--fresh]`
 
 | Argument | Required | Meaning |
 |---|---|---|

@@ -32,13 +32,17 @@ const commands = [...docs.matchAll(/^### `([\w.]+)`\n([\s\S]*?)(?=^#{1,3} |(?![\
   }));
   return { name, args };
 });
-const BOOL = new Set(['dry-run', 'force', 'remember', 'off', 'hns', 'hns-probe', 'up', 'hidden', 'from-start']);
+// Yes/no options, read from the app's own registry (`kind: 'bool'`), so a new one is never taken for an option that
+// needs a value (CI 12-21: --memory-hardware and --fresh were missing from a list kept here).
+const registry = await fs.readFile(path.join(ROOT, 'src', 'main', 'services', 'cli-registry.ts'), 'utf8');
+const BOOL = new Set([...registry.matchAll(/name: '([\w-]+)',\s*kind: 'bool'/g)].map((m) => m[1]));
+if (!BOOL.has('dry-run') || !BOOL.has('fresh')) throw new Error(`yes/no options not found in cli-registry.ts (${[...BOOL].join(', ')})`);
 
 // A value that passes the argument check, so that only the argument under test is wrong.
 const VALUE = {
   nodeId: NO_NODE, node: NO_NODE, nodeAddress: ADDR, jobId: 'no-such-job', state: 'on', id: 'no-such-session',
   json: "'{}'", mnemonic: '"not a phrase"', file: `"${tmp}/missing.json"`, to: ADDR, amount: '1', text: 'x', target: 'local',
-  moniker: 'args-test', gb: '0.002', hr: '0.001', port: '20000', host: '192.0.2.1', username: 'nobody', 'ssh-host': '192.0.2.1',
+  ports: '41000-41001', moniker: 'args-test', gb: '0.002', hr: '0.001', port: '20000', host: '192.0.2.1', username: 'nobody', 'ssh-host': '192.0.2.1',
   'node-key': 'separate', job: 'wallet=60', seconds: '10', service: 'wireguard', protocols: 'wireguard,v2ray', format: 'txt', window: '24h',
 };
 
