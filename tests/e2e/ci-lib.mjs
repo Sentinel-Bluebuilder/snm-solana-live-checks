@@ -44,7 +44,8 @@ export class AppCli {
     this.nextId = 0;
   }
 
-  connect() {
+  /** `password`: the app password, for an app that has one (sent in the hello, as the CLI client does). */
+  connect(password) {
     return new Promise((resolve, reject) => {
       this.socket = net.createConnection(this.endpoint);
       this.socket.once('error', reject);
@@ -59,10 +60,11 @@ export class AppCli {
         const t = setTimeout(() => reject(new Error('no welcome from the CLI server')), 10_000);
         this.onWelcome = (msg) => {
           clearTimeout(t);
-          if (msg.mode === 'watcher') reject(new Error(`CLI server held by ${msg.holder}`));
+          if (msg.type === 'auth-required') reject(new Error(`CLI server wants the app password: ${msg.error}`));
+          else if (msg.mode === 'watcher') reject(new Error(`CLI server held by ${msg.holder}`));
           else resolve(msg);
         };
-        this.socket.write(JSON.stringify({ type: 'hello', client: 'agent' }) + '\n');
+        this.socket.write(JSON.stringify({ type: 'hello', client: 'agent', ...(password ? { password } : {}) }) + '\n');
       });
     });
   }
@@ -81,7 +83,7 @@ export class AppCli {
         console.error('unparseable server line:', line.slice(0, 120), err.message);
         continue;
       }
-      if (msg.type === 'welcome' && this.onWelcome) {
+      if ((msg.type === 'welcome' || msg.type === 'auth-required') && this.onWelcome) {
         this.onWelcome(msg);
         this.onWelcome = null;
       } else if (msg.type === 'result') {

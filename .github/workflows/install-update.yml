@@ -1,0 +1,92 @@
+name: Install and update
+
+# Campaign phase 3 (memory/FINAL-TEST-PLAN.md section 3), Windows leg: the released v0.3.3 / v0.3.2 installer, then this
+# tree's installer over it (silent, per-user NSIS as shipped). Through the CLI server the old app makes a wallet and
+# changes a setting; the new one must show the same wallet, settings, nodes and saved logins, and setting an app password
+# (which re-seals every saved secret) must work over the old data. Then a silent uninstall: nothing left running, the
+# wallet and settings kept (deleteAppDataOnUninstall: false), the program and its folder gone.
+# No secret: the wallet is a throwaway made in the run and never funded.
+on:
+  workflow_dispatch:
+    inputs:
+      from:
+        description: 'Released versions to update from (JSON list)'
+        required: false
+        default: '["v0.3.3","v0.3.2"]'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: update from ${{ matrix.from }} (windows)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(inputs.from) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Git Bash turns a lone /S into the path S:/ and the uninstaller then waits on its "Are you sure?" box.
+      MSYS2_ARG_CONV_EXCL: '*'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build this tree's installer (nsis x64, as shipped)
+        run: |
+          npm ci --foreground-scripts || { sleep 20; npm ci --foreground-scripts; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --win nsis --x64 --publish never
+          cp release/*-win-x64-setup.exe "$RUNNER_TEMP/new-setup.exe"
+      - name: Download the released ${{ matrix.from }} installer and check its sum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
+          gh release download "${{ matrix.from }}" --repo Sentinel-Bluebuilder/sentinel-solana-node-manager -p '*-win-x64-setup.exe' -p SHA256SUMS
+          grep -- '-win-x64-setup.exe' SHA256SUMS | sha256sum -c -
+          mv ./*-win-x64-setup.exe "$RUNNER_TEMP/old-setup.exe"
+      - name: Install ${{ matrix.from }} and fill it with data
+        run: |
+          set -o pipefail
+          EXE="$LOCALAPPDATA/Programs/sentinel-node-manager-solana/Sentinel Node Manager Solana.exe"
+          "$RUNNER_TEMP/old-setup.exe" /S
+          test -e "$EXE"
+          sleep 8   # runAfterFinish starts it; a person would close it
+          taskkill /F /T /IM "Sentinel Node Manager Solana.exe" || echo "it was not running"
+          node tests/e2e/campaign/update-over-data.mjs --phase seed --app "$EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-seed.log"
+      - name: Install this tree over it and check the data
+        run: |
+          EXE="$LOCALAPPDATA/Programs/sentinel-node-manager-solana/Sentinel Node Manager Solana.exe"
+          "$RUNNER_TEMP/new-setup.exe" /S
+          sleep 8
+          taskkill /F /T /IM "Sentinel Node Manager Solana.exe" || echo "it was not running"
+          node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-verify.log"
+      - name: Silent uninstall
+        run: |
+          P="$LOCALAPPDATA/Programs/sentinel-node-manager-solana"
+          DATA="$APPDATA/sentinel-node-manager-solana"
+          "$P/Uninstall Sentinel Node Manager Solana.exe" /S
+          for i in $(seq 1 90); do [ -e "$P/Sentinel Node Manager Solana.exe" ] || break; sleep 1; done
+          sleep 5
+          bad=0
+          if [ -e "$P/Sentinel Node Manager Solana.exe" ]; then echo "FAIL program still there after 90 s"; bad=1; else echo "PASS program removed (${i} s)"; fi
+          if tasklist | grep -iE 'Sentinel Node|Un_A\.exe'; then echo "FAIL something still running"; bad=1; else echo "PASS nothing left running"; fi
+          if [ -e "$DATA/wallet.secret" ] && [ -e "$DATA/store.json" ]; then echo "PASS wallet and store kept"; else echo "FAIL wallet or store gone (the uninstaller says they stay)"; bad=1; fi
+          if [ -d "$P" ]; then echo "FAIL install folder left: $(ls -A "$P" | head -5 | tr '\n' ' ')"; bad=1; else echo "PASS install folder removed"; fi
+          if reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall' /s /f 'Sentinel Node Manager' /d >/dev/null 2>&1; then echo "FAIL uninstall entry left"; bad=1; else echo "PASS uninstall entry removed"; fi
+          exit $bad
+      - name: App logs
+        if: failure()
+        run: |
+          tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
+          tail -n 60 "$APPDATA/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"
