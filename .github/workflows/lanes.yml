@@ -39,9 +39,9 @@ on:
         type: string
         default: '{}'
       os:
-        description: Runner of the lane jobs (mac = macos-15-intel, its own SSH server with Docker in a colima VM)
+        description: Runner of the lane jobs (mac = macos-15-intel, its own SSH server with Docker in a colima VM; windows = windows-latest, the same in a WSL2 Ubuntu VM)
         type: choice
-        options: [linux, mac]
+        options: [linux, mac, windows]
         default: linux
 
 permissions:
@@ -101,8 +101,11 @@ jobs:
     name: lane ${{ matrix.lane }}
     needs: fund
     if: ${{ !inputs.skip_chaos }}
-    runs-on: ${{ inputs.os == 'mac' && 'macos-15-intel' || 'ubuntu-latest' }}
+    runs-on: ${{ inputs.os == 'mac' && 'macos-15-intel' || inputs.os == 'windows' && 'windows-latest' || 'ubuntu-latest' }}
     timeout-minutes: 350
+    defaults:
+      run:
+        shell: bash # Git Bash on Windows
     strategy:
       fail-fast: false
       matrix:
@@ -131,7 +134,7 @@ jobs:
         if: ${{ inputs.driver == 'measure' }}
         run: |
           # The proxy sits on the Docker bridge (172.17.0.1) and the app runs under Xvfb: Linux runners only.
-          if [ "$LANE_OS" = mac ]; then echo "::error::driver=measure runs on linux only"; exit 1; fi
+          if [ "$LANE_OS" != linux ]; then echo "::error::driver=measure runs on linux only"; exit 1; fi
           # The app this lane builds must offer what the driver uses, or the pair would not be comparable.
           grep -q 'export class AppCli' tests/e2e/ci-lib.mjs && grep -q 'export async function waitEndpoint' tests/e2e/ci-lib.mjs \
             && grep -q '__nmInspect' src/renderer/src/lib/inspect-hook.ts \
@@ -154,15 +157,19 @@ jobs:
           npm run build
       - name: SSH from this runner to itself
         run: |
-          if [ "$LANE_OS" = mac ]; then bash .github/live/ssh-self-mac.sh; else bash .github/live/ssh-self.sh; fi
-      - name: Host for WireGuard nodes and their test client (Mac, docker in colima)
-        if: ${{ inputs.os == 'mac' }}
+          case "$LANE_OS" in
+            mac) bash .github/live/ssh-self-mac.sh ;;
+            windows) bash .github/live/ssh-self-windows.sh ;;
+            *) bash .github/live/ssh-self.sh ;;
+          esac
+      - name: Host for WireGuard nodes and their test client (Mac / Windows, docker in the VM, checked over SSH above)
+        if: ${{ inputs.os == 'mac' || inputs.os == 'windows' }}
         run: |
-          sudo -n docker version --format 'docker {{.Server.Version}}'
+          [ "$LANE_OS" != mac ] || sudo -n docker version --format 'docker {{.Server.Version}}'
           IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
           echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
       - name: Host for WireGuard nodes and their test client
-        if: ${{ inputs.os != 'mac' }}
+        if: ${{ inputs.os != 'mac' && inputs.os != 'windows' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
@@ -192,12 +199,23 @@ jobs:
               --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
           elif [ "$LANE_OS" = mac ]; then
             npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          elif [ "$LANE_OS" = windows ]; then
+            # electron.exe itself, so the pid is the app's (taskkill /T below ends its helpers by that pid).
+            node_modules/electron/dist/electron.exe . >> "$RUNNER_TEMP/app.log" 2>&1 &
+            echo "$(cat /proc/$!/winpid)" > "$RUNNER_TEMP/app.winpid"
           else
             xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
           fi
           echo $! > "$RUNNER_TEMP/app.pid"
           EOF
           cat > "$RUNNER_TEMP/app-restart.sh" <<'EOF'
+          if [ "$LANE_OS" = windows ]; then
+            # TerminateProcess on the app and its helpers (its pid only, never by image name), then start it again
+            taskkill //F //T //PID "$(cat "$RUNNER_TEMP/app.winpid")" >/dev/null 2>&1
+            sleep 3
+            bash "$RUNNER_TEMP/app-start.sh"
+            exit 0
+          fi
           # kill -9 the whole app (xvfb-run, electron and its helpers), then start it again
           pid=$(cat "$RUNNER_TEMP/app.pid")
           pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null
@@ -206,6 +224,15 @@ jobs:
           bash "$RUNNER_TEMP/app-start.sh"
           EOF
           cat > "$RUNNER_TEMP/app-stop.sh" <<'EOF'
+          if [ "$LANE_OS" = windows ]; then
+            # a clean stop as Windows asks for one (a log-off: WM_QUERYENDSESSION + WM_ENDSESSION, the app quits and
+            # saves), up to 30 s, then TerminateProcess on the app's tree
+            wpid=$(cat "$RUNNER_TEMP/app.winpid")
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/e2e/journeys/win-close-window.ps1 \
+              -Title 'Sentinel Node Manager' -How endsession >/dev/null 2>&1
+            for i in $(seq 1 30); do tasklist //FI "PID eq $wpid" //NH | grep -q electron || exit 0; sleep 1; done
+            taskkill //F //T //PID "$wpid" >/dev/null 2>&1; exit 0
+          fi
           # a clean stop: TERM, up to 30 s for the app to save and quit, then kill -9
           pid=$(cat "$RUNNER_TEMP/app.pid")
           pkill -TERM -f '[Ee]lectron \. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
@@ -214,8 +241,14 @@ jobs:
           EOF
           cat > "$RUNNER_TEMP/lane.sh" <<'EOF'
           set -eu
-          # Linux: a secrets keyring for safeStorage; Mac: the runner's login keychain is already unlocked.
-          [ "$LANE_OS" = mac ] || eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          # Linux: a secrets keyring for safeStorage; Mac: the runner's login keychain is already unlocked; Windows: DPAPI.
+          [ "$LANE_OS" != linux ] || eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          if [ "$LANE_OS" = windows ]; then
+            # Hold the WSL2 server VM for this step too (WSL stops an idle distro; systemd brings docker + sshd back).
+            nohup wsl.exe -d Ubuntu-24.04 -u root -- sleep infinity >/dev/null 2>&1 &
+            for i in $(seq 1 30); do ssh -o BatchMode=yes -o ConnectTimeout=5 -i "$SNM_LIVE_SSH_KEY" "$SNM_LIVE_SSH_USER@127.0.0.1" \
+              'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
+          fi
           if [ "$LANE_DRIVER" = measure ]; then
             # The counting proxy on the Docker bridge: the app (172.17.0.1) and the node and client containers
             # (172.17.0.x) all reach it, so each source is counted apart. Only its upstream's host is ever printed.
@@ -239,7 +272,7 @@ jobs:
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-combos.log"
           elif [ "${{ inputs.driver }}" = cli-rest ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
-            [ "$LANE_OS" = mac ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
+            [ "$LANE_OS" != linux ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
             bash tests/e2e/campaign/cli-rest-run.sh "$RUNNER_TEMP/lane.json" "$SNM_LIVE_SSH_USER" "$SNM_LIVE_SSH_KEY" "$PUBLIC_IP" \
               > "$RUNNER_TEMP/cli-rest.log" 2>&1
             RC=$?
@@ -249,7 +282,7 @@ jobs:
             # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
             # A host firewall as on a real server, so the app's own port rules are checked (P4); SSH stays open first.
-            [ "$LANE_OS" = mac ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
+            [ "$LANE_OS" != linux ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
             TEST_KEYFILE="$RUNNER_TEMP/lane.json" HELIUS_RPC_URL="$DEVNET_RPC_URL" node tests/e2e/cli-e2e.mjs --target remote \
               --ssh-host 127.0.0.1 --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" --ssh-port 22 \
               --public-host "$PUBLIC_IP" --skip-port-check > "$RUNNER_TEMP/cli-e2e.log" 2>&1
@@ -271,7 +304,7 @@ jobs:
           exit $RC
           EOF
           mkdir -p "$RUNNER_TEMP/lane-save" && (umask 077; mkdir -p "$RUNNER_TEMP/lane-keep")
-          if [ "$LANE_OS" = mac ]; then bash "$RUNNER_TEMP/lane.sh"; else dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; fi
+          if [ "$LANE_OS" = linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; else bash "$RUNNER_TEMP/lane.sh"; fi
       - name: Keep node keys + app profile, encrypted (collect-nodes.yml finishes the removals later)
         if: always()
         env:
@@ -285,6 +318,13 @@ jobs:
           [ -d "$RUNNER_TEMP/lane-keep/keys" ] && parts+=(-C "$RUNNER_TEMP/lane-keep" keys)
           [ -d "$XDG_CONFIG_HOME" ] && parts+=(-C "$(dirname "$XDG_CONFIG_HOME")" "$(basename "$XDG_CONFIG_HOME")")
           [ -d "$HOME/.local/share/keyrings" ] && parts+=(-C "$HOME/.local/share" keyrings)
+          # Windows: Electron keeps the profile under %APPDATA% whatever XDG_CONFIG_HOME says (DPAPI-sealed: only this
+          # runner's user could open its secrets; the node key files above are what a collector can use).
+          if [ "$LANE_OS" = windows ]; then
+            for d in sentinel-node-manager-solana 'Sentinel Node Manager Solana'; do
+              [ -d "$(cygpath -u "$APPDATA")/$d" ] && parts+=(-C "$(cygpath -u "$APPDATA")" "$d")
+            done
+          fi
           if [ ${#parts[@]} -gt 0 ]; then
             tar -czf - --exclude='*Cache*' --exclude='*.log' "${parts[@]}" \
               | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/keep.pass" \
