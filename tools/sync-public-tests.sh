@@ -17,7 +17,9 @@ SHA=$(git -C "$SRC" rev-parse --short HEAD)
 cd "$PUB"
 git pull -q --ff-only "$URL" main 2>&1 | sed "s/$T/***/g"
 git ls-files -z | grep -zv '^LIVE-CHECKS.md$' | xargs -0 rm -f
-git -C "$SRC" archive --format=tar HEAD | tar --force-local -x -C "$PUB" --exclude='memory' --exclude='evidence'
+# --force-local (C:\ paths on Windows Git Bash) is GNU tar only; macOS bsdtar refuses it.
+FL=; tar --version 2>/dev/null | grep -q GNU && FL=--force-local
+git -C "$SRC" archive --format=tar HEAD | tar $FL -x -C "$PUB" --exclude='memory' --exclude='evidence'
 rm -f CLAUDE.md .github/workflows/notify-builder-sync.yml
 git add -A
 git -c user.name=Sentinel-Bluebuilder -c user.email=Sentinel-Bluebuilder@users.noreply.github.com \
