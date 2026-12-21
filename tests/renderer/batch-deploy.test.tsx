@@ -108,6 +108,21 @@ describe('batch deploy screen with 1,000 hosts', () => {
   });
 });
 
+// Journey 04 (run 50805025185): with rows lacking a key the button was greyed out with no reason, and the
+// "Credentials missing" toast inside testAll could never be reached.
+it('Test all SSH with rows lacking a key says which rows need one, and tests nothing', async () => {
+  const test = vi.fn(async () => ({ ok: true, latencyMs: 5, osInfo: 'Linux', message: 'ok' }));
+  (window as unknown as { api: { ssh: Record<string, unknown> } }).api.ssh.test = test;
+  useBatch.getState().setRows([newRow({ host: '10.0.0.1', moniker: 'aaa' }), newRow({ host: '10.0.0.2', moniker: 'bbb' })]);
+  render(<DeploySshBatch />);
+  const button = screen.getByRole('button', { name: /Test all SSH/ }) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  fireEvent.click(button);
+  await waitFor(() => expect(pushToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Credentials missing', body: expect.stringMatching(/^2 hosts need a key or password/) })));
+  expect(test).not.toHaveBeenCalled();
+  expect(useBatch.getState().rows.every((r) => r.status === 'idle')).toBe(true);
+});
+
 it('a failed row names the reason, not only that it failed (W27)', async () => {
   const row = newRow({ host: '10.0.0.1', moniker: 'a', jobId: 'w27', status: 'deploying' });
   useBatch.getState().setRows([row]);

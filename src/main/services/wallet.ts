@@ -166,7 +166,17 @@ function keypairFromSecret(secret: StoredSecret): Keypair {
 /** The wallet file written again when the app password was set or taken off (security.ts). */
 export function resealWallet(): Promise<void> {
   return useVault(async () => {
-    if (!(await hasSecretFile()) || !resealed(await fs.readFile(secretPath()))) return;
+    if (!(await hasSecretFile())) return;
+    const blob = await fs.readFile(secretPath());
+    // One the keychain cannot open (saved under an OS key this computer lost) was unreadable before and stays
+    // as it is, like the other secrets (security.ts resealBlobs): the password must not half-change over it.
+    try {
+      underPassword(blob);
+    } catch (err) {
+      log.warn('the wallet file could not be read, so it was left as it is', { err: (err as Error).message });
+      return;
+    }
+    if (!resealed(blob)) return;
     await saveSecret(await loadSecret());
   });
 }

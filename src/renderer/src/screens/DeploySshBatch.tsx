@@ -665,7 +665,8 @@ export function DeploySshBatch() {
               text={t('How many servers deploy at the same time. Choose a larger number to finish big batches sooner. Nodes on the same server deploy one at a time. Each node needs 0.06 SOL and a 1 tDVPN bond, which is returned when the node is removed.')}
             />
           </div>
-          <button className="btn btn-secondary" onClick={testAll} disabled={running || !credentialsValid}>
+          {/* Enabled without credentials on purpose: testAll then names how many rows still need a key (journey 04). */}
+          <button className="btn btn-secondary" onClick={testAll} disabled={running || validRows.length === 0}>
             <MIcon name="network_check" size={14} />{' '}{t('Test all SSH')}
           </button>
           {running && (

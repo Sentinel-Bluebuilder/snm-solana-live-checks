@@ -237,4 +237,23 @@ describe('the optional app password', { timeout: 60_000 }, () => {
     await next.security.unlockApp(PASS);
     await next.wallet.appKeypair();
   });
+
+  // Windows campaign 12-21: a wallet saved under an OS key that was lost (v0.3.3 stopped right after its first
+  // start) answered "Error while decrypting ..." to setting a password, yet the password was on afterwards.
+  it('sets and takes off the password around a wallet the keychain cannot open, leaving that file as it is', async () => {
+    const { app } = await filled();
+    const lost = Buffer.from('sealed under an OS key this computer no longer has');
+    fs.writeFileSync(at('wallet.secret'), lost);
+
+    await app.security.setAppPassword(PASS);
+    expect(app.pw.passwordStatus()).toEqual({ on: true, locked: false });
+    expect(fs.readFileSync(at('wallet.secret'))).toEqual(lost);
+    for (const s of SECRETS.slice(1)) expect(seenByOthers()).not.toContain(s);
+    expect((await app.ssh.savedLoginFor('h.example', 22))?.password).toBe('server-secret');
+
+    await app.security.removeAppPassword(PASS);
+    expect(app.pw.passwordStatus()).toEqual({ on: false, locked: false });
+    expect(fs.readFileSync(at('wallet.secret'))).toEqual(lost);
+    expect(seenByOthers()).toContain('server-secret');
+  });
 });
