@@ -1077,15 +1077,21 @@ async function main() {
     const waitSynced = async (label) => {
       const t0 = Date.now();
       let st;
-      while (Date.now() - t0 < 15 * 60_000) {
+      // A sync from height 0 on a slow runner (Intel Mac, colima VM) can pass 15 min while the height
+      // still climbs (lane 11, run 50908399037: 90% at 15 min, ageSec 0). Fail on 5 min without a new
+      // header or on 40 min in all, not on a fixed 15 min.
+      let best = -1, bestAt = t0;
+      while (Date.now() - t0 < 40 * 60_000 && Date.now() - bestAt < 5 * 60_000) {
         st = await call(`nodes.status ${nodeId}`, 60_000).catch(() => null);
         const s = st?.hnsSync?.state;
+        const h = st?.hnsSync?.height ?? -1;
+        if (h > best) { best = h; bestAt = Date.now(); }
         if (s === 'synced') return record('PASS', `${label}: app reports HNS synced`, `${Math.round((Date.now() - t0) / 1000)} s · height ${st.hnsSync.height}`, Date.now() - t0);
         if (s === 'unknown' || s === undefined) { await sleep(HNS_SYNC_MS); return record('SKIP', `${label}: app reports HNS synced`, `no sync status (image before 0.3.5): waited ${HNS_SYNC_MS / 1000} s`); }
         if (s === 'stalled') return record('FAIL', `${label}: app reports HNS synced`, `stalled: ${JSON.stringify(st.hnsSync)}`, Date.now() - t0);
         await sleep(10_000);
       }
-      return record('FAIL', `${label}: app reports HNS synced`, `not synced in 15 min: ${JSON.stringify(st?.hnsSync)}`, Date.now() - t0);
+      return record('FAIL', `${label}: app reports HNS synced`, `not synced in ${Math.round((Date.now() - t0) / 60_000)} min (no new header for ${Math.round((Date.now() - bestAt) / 1000)} s): ${JSON.stringify(st?.hnsSync)}`, Date.now() - t0);
     };
     const on = await check('nodes.setHns on → hnsd running and users\' DNS routed (≤ 12 min sync)', async () => {
       const r = await call(`nodes.setHns ${nodeId} on`, 420_000);

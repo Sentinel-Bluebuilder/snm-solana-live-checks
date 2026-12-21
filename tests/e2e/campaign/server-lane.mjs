@@ -157,8 +157,11 @@ async function run() {
   }
 
   // An error: it must say what is wrong in one plain sentence, and leave no money behind.
-  report.error = st.message;
-  const bad = plainMessage(st.message);
+  // The status title is always "Deployment failed"; the cause the person reads (toast, event, log) is the error line
+  // (deploy.ts: push('error', 0, 'Deployment failed', `[time] ${msg}`)). Judge that line (alpine, smoke 50917886529).
+  const cause = String(st.log ?? '').split('\n').filter(Boolean).pop()?.replace(/^\[[^\]]*\]\s*/, '') || st.message;
+  report.error = cause;
+  const bad = plainMessage(cause);
   if (node) {
     await sleep(7_000);
     await call(`nodes.remove ${started.nodeId}`, 600_000).catch((err) => {
@@ -181,7 +184,7 @@ async function run() {
   }
   assert(!bad.length, `deploy failed with a message that is not plain (${bad.join(', ')}): "${st.message.slice(0, 300)}"`);
   // A refusal with a plain message is the app working; the distro itself is then a support question for the owner.
-  return `REFUSED in ${took} s with a plain message: "${st.message}"; money back`;
+  return `REFUSED in ${took} s with a plain message: "${cause}"; money back`;
 }
 
 let verdict = 'PASS';

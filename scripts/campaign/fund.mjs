@@ -20,6 +20,18 @@ export async function fund({ conn, from, to, solGoal, dvpnGoal, memoText, capSol
   const needBase = dvpnGoal > before.base ? dvpnGoal - before.base : 0n;
   if (needLamports > capSol) throw new Error(`refusing: ${lamportsToSol(needLamports)} SOL is over the cap ${lamportsToSol(capSol)}`);
   if (needBase > capDvpn) throw new Error(`refusing: ${baseToDvpn(needBase)} tDVPN is over the cap ${baseToDvpn(capDvpn)}`);
+  // Both legs or neither (run 50918699786): the SOL went out, then the tDVPN leg failed on a campaign wallet whose
+  // tDVPN other runs held, leaving the lane half funded. Check the source covers everything before the first send.
+  if (needLamports > 0 || needBase > 0n) {
+    const src = await balances(conn, from.publicKey);
+    const feeReserve = solToLamports(0.01);
+    if (needLamports + feeReserve > src.lamports) {
+      throw new Error(`refusing: campaign wallet is short of SOL: has ${lamportsToSol(src.lamports)}, needs ${lamportsToSol(needLamports + feeReserve)} with fees (other runs may hold the rest until their sweep)`);
+    }
+    if (needBase > src.base) {
+      throw new Error(`refusing: campaign wallet is short of tDVPN: has ${baseToDvpn(src.base)}, needs ${baseToDvpn(needBase)} (other runs may hold the rest until their sweep)`);
+    }
+  }
   const rows = [];
   let sent = false;
   if (needLamports > 0) {

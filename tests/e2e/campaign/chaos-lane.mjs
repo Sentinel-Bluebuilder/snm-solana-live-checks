@@ -496,6 +496,53 @@ const ACTIONS = {
     assert(!problem, `${what}: ${problem}`);
     return `${what}: the app started, ${before.length} node(s) kept, wallet reads; profile put back`;
   },
+  // C2 (memory/TEST-LIST.md): the Docker engine that runs this lane's nodes is stopped (service and socket) with
+  // nodes in the profile. Every read still answers within a minute, no node keeps reading "online" for 5 min, the app
+  // does not crash, and once the engine is back every node is online again (its container restarts with the engine).
+  async engineOff() {
+    if (LOCAL_DOCKER || process.platform !== 'linux') return 'skipped: Linux host engine only (checked)';
+    const sh = (cmd) => execFileSync('bash', ['-c', cmd], { stdio: 'inherit' });
+    const ids = (await call('nodes.list')).map((n) => n.id);
+    let problem = '';
+    const notes = [];
+    sh('sudo systemctl stop docker.socket docker.service');
+    try {
+      for (const c of ['nodes.list', 'wallet.refreshBalance', 'earnings.summary', ...live.map((id) => `nodes.status ${id}`)]) {
+        const t = Date.now();
+        const r = await call(c, 90_000).then(() => 'answer', (err) => (/timed? ?out/i.test(err.message) ? 'hang' : 'error'));
+        const sec = Math.round((Date.now() - t) / 1000);
+        if (r === 'hang' || sec > 60) {
+          problem = `engine off: ${c} gave no answer for ${sec} s`;
+          break;
+        }
+      }
+      if (!problem && live.length) {
+        let shown;
+        for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(10_000)) {
+          shown = await call(`nodes.get ${live[0]}`).catch((err) => ({ status: `error: ${err.message}` }));
+          if (shown?.status !== 'online') break;
+        }
+        if (shown?.status === 'online') problem = 'engine off: the node still reads "online" after 5 min';
+        else notes.push(`node reads "${shown?.status}" with the engine off`);
+      }
+      const left = (await call('nodes.list')).map((n) => n.id);
+      if (!problem && ids.some((x) => !left.includes(x))) problem = 'engine off: nodes dropped from the list';
+    } finally {
+      sh('sudo systemctl start docker.socket docker.service');
+    }
+    if (!problem) {
+      for (const l of live) {
+        try {
+          await waitStatus(l, 'online', 300_000);
+        } catch (err) {
+          problem = `engine back: ${err.message}`;
+          break;
+        }
+      }
+    }
+    assert(!problem, problem);
+    return `engine stopped: reads answered, ${notes.join(', ') || 'no node to watch'}; engine back: ${live.length} node(s) online`;
+  },
   // C7 (memory/TEST-LIST.md): this computer's disk is full under the app's profile (Linux: the profile on a tmpfs
   // with no room left). The app starts or stops with a message, a settings save is answered (saved or refused, never
   // a hang), the node list and wallet survive, every JSON file still parses, and once there is room again the app
@@ -596,6 +643,21 @@ const ACTIONS = {
       const after = (await call('nodes.list')).map((n) => n.id).sort();
       const missing = before.filter((x) => !after.includes(x));
       if (missing.length) problem = `offline start lost ${missing.length} of ${before.length} node(s) from the list`;
+      // H5b (sweep-H): the first chain call after an offline start is a deploy's balance check; it must answer (a
+      // refusal: nothing can be checked or funded offline) within a minute. A job id instead is cancelled at once.
+      {
+        const t = Date.now();
+        const r = await call(`deploy.start --moniker cl${LANE}-off --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${BASE_PORT + 800} ` +
+          `--host ${PUBLIC_IP} --skip-port-check ${WHERE}`, 150_000)
+          .then((x) => x, (err) => ({ refused: err.message }));
+        const sec = Math.round((Date.now() - t) / 1000);
+        if (r?.jobId) {
+          await call(`deploy.cancel ${r.jobId}`).catch((err) => console.log(`cancel offline deploy: ${err.message}`));
+          problem = `offline: deploy.start began a deploy (job ${r.jobId.slice(0, 8)}) with no way to check the balance`;
+        } else if (/timed? ?out/i.test(r?.refused ?? '') || sec > 60) {
+          problem = `offline: the first deploy.start gave no answer for ${sec} s (H5b)`;
+        } else note += `; first deploy.start offline refused in ${sec} s`;
+      }
       for (const c of ['wallet.refreshBalance', 'earnings.summary']) {
         if (problem) break;
         const t = Date.now();
@@ -965,7 +1027,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
