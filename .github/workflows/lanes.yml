@@ -29,6 +29,11 @@ on:
         description: Only fund and collect (money path check)
         type: boolean
         default: false
+      driver:
+        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live, P0-P12, campaign 5b part 2)
+        type: choice
+        options: [chaos, cli-e2e]
+        default: chaos
 
 permissions:
   contents: read
@@ -151,11 +156,21 @@ jobs:
           eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           bash "$RUNNER_TEMP/app-start.sh"
           set +e
-          node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
-            --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
-            --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
-            --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
-          RC=$?
+          if [ "${{ inputs.driver }}" = cli-e2e ]; then
+            # Every CLI phase live against the lane wallet, nodes on this runner over SSH; unlocks are not waited for
+            # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
+            TEST_KEYFILE="$RUNNER_TEMP/lane.json" HELIUS_RPC_URL="$DEVNET_RPC_URL" node tests/e2e/cli-e2e.mjs --target remote \
+              --ssh-host 127.0.0.1 --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" --ssh-port 22 \
+              --public-host "$PUBLIC_IP" --skip-port-check > "$RUNNER_TEMP/cli-e2e.log" 2>&1
+            RC=$?
+            node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-e2e.log"
+          else
+            node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
+              --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
+              --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
+              --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
+            RC=$?
+          fi
           kill "$(cat "$RUNNER_TEMP/app.pid")" 2>/dev/null
           exit $RC
           EOF
@@ -164,7 +179,7 @@ jobs:
         if: always()
         run: |
           rm -f "$RUNNER_TEMP/lane.json"
-          tail -n 200 "$RUNNER_TEMP/app.log" 2>/dev/null || echo "no app log"
+          tail -n 200 "$RUNNER_TEMP/app.log" 2>/dev/null | node tests/e2e/campaign/scrub-phrases.mjs || echo "no app log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

@@ -60,8 +60,8 @@ const argv = process.argv.slice(2);
 // Declared surface. An undeclared flag must never be ignored: `--help` silently
 // started a full chain run (spending devnet funds) because unknown flags were
 // dropped, the same class of bug the app's own CLI was hardened against.
-const BOOL_FLAGS = ['finish', 'keep', 'help', 'no-hns'];
-const VALUE_FLAGS = ['target', 'port', 'protocols', 'rpc-env', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'hns-protocols'];
+const BOOL_FLAGS = ['finish', 'keep', 'help', 'no-hns', 'skip-port-check'];
+const VALUE_FLAGS = ['target', 'port', 'protocols', 'rpc-env', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'hns-protocols', 'public-host'];
 const USAGE = `Sentinel Node Manager (Solana devnet) — E2E harness
 
 Usage: node tests/e2e/cli-e2e.mjs [options]
@@ -75,6 +75,8 @@ Usage: node tests/e2e/cli-e2e.mjs [options]
   --finish                Only finish pending work (bonds, test channels), deploy nothing.
   --rpc-env <path>        .env holding the app's dedicated RPC url.
   --ssh-host/-user/-key/-port   Remote target credentials.
+  --public-host <ip>      Address the node publishes (a CI runner reaches itself on 127.0.0.1 over SSH).
+  --skip-port-check       Deploy although users cannot reach the ports (a CI runner takes no inbound traffic).
   --help                  Show this and exit without touching the chain.
 `;
 
@@ -738,8 +740,10 @@ async function main() {
     const keyPath = opt('ssh-key');
     sshFlag = ` --ssh-host ${host} --ssh-user ${opt('ssh-user', 'root')} --ssh-port ${opt('ssh-port', '22')}${keyPath ? ` --ssh-key-file "${path.resolve(keyPath).split(path.sep).join('/')}"` : ''}`;
   }
+  // A CI runner: the node publishes the runner's public address and the port check is skipped (no inbound traffic).
+  const deployExtra = `${opt('public-host') ? ` --host ${opt('public-host')}` : ''}${flag('skip-port-check') ? ' --skip-port-check' : ''}`;
   const ok4 = await check(`deploy.start + poll to done (${moniker}, wireguard, ports ${PORT}–${PORT + 4})`, async () => {
-    const started = await call(`deploy.start --target ${TARGET} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${PORT}${sshFlag}`, 120_000);
+    const started = await call(`deploy.start --target ${TARGET} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${PORT}${sshFlag}${deployExtra}`, 120_000);
     nodeId = started.nodeId;
     // Record the node key now: a deploy that fails later must still be provable empty by --finish.
     const early = await call(`nodes.get ${nodeId}`).catch(() => null);
@@ -781,7 +785,7 @@ async function main() {
   // ── P4b: a deploy cancelled right after funding must reclaim the funds and leave no node ──
   phase('P4b failed-deploy recovery');
   await check('deploy.start → cancel after funding → key swept, node forgotten (independent RPC)', async () => {
-    const started = await call(`deploy.start --target ${TARGET} --moniker ${moniker}-x --gb 0.002 --hr 0.001 --service wireguard --port ${PORT + 10}${sshFlag}`, 120_000);
+    const started = await call(`deploy.start --target ${TARGET} --moniker ${moniker}-x --gb 0.002 --hr 0.001 --service wireguard --port ${PORT + 10}${sshFlag}${deployExtra}`, 120_000);
     const n2 = await call(`nodes.get ${started.nodeId}`);
     assert(n2?.operatorAddress, 'node record missing right after deploy.start');
     const key = n2.operatorAddress;
