@@ -56,6 +56,11 @@ async function openNode(t, node) {
   await t.until(`[...document.querySelectorAll(${q(NAME)})].some((b) => b.textContent.trim() === ${q(node.moniker)})`, `${node.moniker} on My Nodes`, 30000);
   await t.click(node.moniker, { sel: NAME, exact: true });
   await t.until(`!!document.querySelector('.workspace-head')`, `the node page of ${node.moniker}`, 20000);
+  // Inspect and the removal recovery (Retry now, Continue without the server, Withdraw bond) live in the full
+  // panel under the node's Settings > General; Overview shows only the compact one.
+  await t.click('Settings', { sel: '.workspace-nav button' });
+  await t.click('General', { sel: '.workspace-settings-nav button', exact: true });
+  await t.until(`!!document.querySelector('.workspace-general')`, `Settings > General of ${node.moniker}`, 20000);
 }
 
 async function setState(t, node, state) {
@@ -88,7 +93,8 @@ export async function run(t, ctx) {
 
   // Healthy node: Inspect.
   await openNode(t, r3);
-  await t.click('Inspect', { within: 'main', exact: true });
+  // The button's text is its icon ligature then the label ("fact_checkInspect").
+  await t.click('Inspect', { sel: '.workspace-general button' });
   await t.until(`document.querySelector('main')?.textContent.includes('Users can find it')`, 'the Inspect answer on the node page', 20000);
   await t.check('inspect answer', { keep: true });
 
