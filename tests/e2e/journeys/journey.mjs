@@ -143,7 +143,20 @@ export function journey({ page, outDir, size }) {
     /** Visible buttons, links and fields with their text: for error messages. */
     visible: () => page.js(`[...document.querySelectorAll('button, a, input, select, h1, h2, [role=dialog]')].filter((e) => e.getClientRects().length).map((e) => e.tagName + ' ' + (e.textContent || e.placeholder || e.name || '').replace(/\\s+/g, ' ').trim().slice(0, 50))`),
     /** Real pointer click on the visible control (button, link, role=button, label) whose text contains `label`. */
-    async click(label, { within = '', exact = false, sel = 'button, a, [role=button], [role=tab], label, summary, [role=menuitem], [role=option]' } = {}) {
+    async click(label, opts = {}) {
+      // A toast (top-right by design, gone after 5-12 s) may sit over a header button: wait like a person would.
+      const end = Date.now() + 20000;
+      for (;;) {
+        try { return await t.clickNow(label, opts); } catch (err) {
+          if (!/is covered by DIV\.toast/.test(err.message) || Date.now() > end) throw err;
+          console.log(`wait  "${label}" is under a toast; waiting for it to leave`);
+          // A pointer resting on the stack pauses its clock (Toast.tsx): move it to the window's bottom-left corner.
+          await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: await page.js('window.innerHeight - 2') });
+          await sleep(1000);
+        }
+      }
+    },
+    async clickNow(label, { within = '', exact = false, sel = 'button, a, [role=button], [role=tab], label, summary, [role=menuitem], [role=option]' } = {}) {
       const box = await page.js(`(() => {
         const scope = ${q(within)} ? [...document.querySelectorAll(${q(within)})].pop() : document;
         if (!scope) return null;
