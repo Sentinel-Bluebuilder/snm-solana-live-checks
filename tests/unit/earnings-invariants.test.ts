@@ -24,6 +24,9 @@ if (!sqlite.ok) {
   console.warn(`[earnings-invariants.test] SKIPPING: better-sqlite3 cannot load under this runtime (run \`npm rebuild better-sqlite3\`). Reason: ${sqlite.reason}`);
 }
 const describeMaybe = sqlite.ok ? describe : describe.skip;
+// Property checks over whole SQLite ledgers, reopened twice: 5.2 s on a Windows runner (run 50749743691).
+// Nothing here measures speed, so the default 5 s limit only measured the runner.
+vi.setConfig({ testTimeout: 30_000 });
 
 vi.mock('electron', () => ({
   app: {
