@@ -110,9 +110,57 @@ if (OUT) {
     }
   }, (err) => console.error('[app-count] app never ready:', err.message));
 
+  // ─── Window, memory, database files ───
+  // SNM_WINDOW_CMD names a file the driver writes `hide`, `show`, `minimize` or `restore` into: the window does it, as
+  // when someone closes it to the tray or minimises it. A window manager is not needed (Xvfb has none).
+  const CMD = process.env.SNM_WINDOW_CMD;
+  let lastCmd = '';
+  const win = () => require('electron').BrowserWindow.getAllWindows()[0];
+  const windowCmd = () => {
+    if (!CMD || !app.isReady()) return;
+    let cmd = '';
+    try {
+      cmd = fs.readFileSync(CMD, 'utf8').trim();
+    } catch (err) {
+      if (err.code !== 'ENOENT') console.error('[app-count] window command unreadable:', err.message);
+      return;
+    }
+    if (!cmd || cmd === lastCmd) return;
+    lastCmd = cmd;
+    const w = win();
+    if (!w) return;
+    if (cmd === 'hide') w.hide();
+    else if (cmd === 'show') w.show();
+    else if (cmd === 'minimize') w.minimize();
+    else if (cmd === 'restore') w.restore();
+    console.log('[app-count] window ' + cmd);
+  };
+  const machine = () => {
+    const w = win();
+    counted.window = w ? { visible: w.isVisible(), minimized: w.isMinimized() } : null;
+    counted.mainRssMb = Math.round(process.memoryUsage().rss / 1048576);
+    try {
+      counted.appMemMb = Math.round(app.getAppMetrics().reduce((a, m) => a + (m.memory?.workingSetSize ?? 0), 0) / 1024);
+    } catch (err) {
+      counted.appMemMb = 'unreadable: ' + err.message;
+    }
+    const files = {};
+    try {
+      const home = app.getPath('userData');
+      for (const f of fs.readdirSync(home)) if (/\.(sqlite|db)(-wal|-shm)?$|^store\.json$/.test(f)) files[f] = fs.statSync(path.join(home, f)).size;
+    } catch (err) {
+      files.unreadable = err.message;
+    }
+    counted.files = files;
+  };
+  if (CMD) setInterval(windowCmd, 2000).unref();
+
   // ─── Output ───
   const write = () => {
-    if (app.isReady()) idle();
+    if (app.isReady()) {
+      idle();
+      machine();
+    }
     const body = JSON.stringify({ ...counted, at: Date.now() });
     try {
       fs.mkdirSync(path.dirname(OUT), { recursive: true });

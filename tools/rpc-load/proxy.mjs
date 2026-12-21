@@ -2,7 +2,8 @@
 // Every request goes through here, so the count does not depend on the app's own counter.
 //   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
 // GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
-// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|none sets a fault.
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|none[&scope=app] sets a fault (scope=app: the
+// Docker containers keep their server). /stats okAt: per source, the time of its last good answer.
 // WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
 // the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
 // UPSTREAM may carry a key: only its host is ever printed.
@@ -19,11 +20,12 @@ const credits = (method) => (method === 'getProgramAccounts' || method === 'ws:g
 
 let stats;
 let fault = 'none';
+let faultScope = 'all';
 let phase = 'start';
 const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
 function reset() {
   phase = 'start';
-  stats = { since: Date.now(), calls: 0, credits: 0, refused: 0, connections: 0, wsConnections: 0, methods: {}, refusedMethods: {}, seconds: {}, bySource: {}, byPhase: {}, phases: [{ phase, at: Date.now() }] };
+  stats = { since: Date.now(), calls: 0, credits: 0, refused: 0, connections: 0, wsConnections: 0, methods: {}, refusedMethods: {}, seconds: {}, bySource: {}, byPhase: {}, okAt: {}, phases: [{ phase, at: Date.now() }] };
 }
 reset();
 
@@ -77,12 +79,24 @@ const methodsOf = (text) => {
   }
 };
 
+/** A fault with scope=app hits only the app: the containers (172.17.0.2 and up) keep their server. */
+const hit = (source) => fault !== 'none' && (faultScope !== 'app' || !/^172\.17\.0\.(?!1$)\d+$/.test(source));
+
 async function forward(req, res, body) {
   const source = sourceOf(req.socket);
   const methods = methodsOf(body.toString());
   count(methods, source);
-  if (fault === 'hang') return;
-  if (fault === '429' || fault === '503') {
+  if (hit(source) && fault === 'hang') {
+    // Held until the caller gives up; answered then so the socket is not kept for ever.
+    setTimeout(() => {
+      if (!res.writableEnded) {
+        res.writeHead(504);
+        res.end('hung');
+      }
+    }, 120_000).unref();
+    return;
+  }
+  if (hit(source) && (fault === '429' || fault === '503')) {
     refuse(methods, source);
     res.writeHead(Number(fault), fault === '429' ? { 'retry-after': '2' } : {});
     res.end('busy');
@@ -97,6 +111,7 @@ async function forward(req, res, body) {
     const after = r.headers.get('retry-after');
     if (after) headers['retry-after'] = after;
     for (const [k, v] of r.headers) if (k.startsWith('x-ratelimit-')) headers[k] = v; // the app learns its limits from these
+    if (r.status === 200 && !/"code":\s*-32(0)?429\b/.test(text.subarray(0, 4096).toString())) stats.okAt[source] = Date.now();
     res.writeHead(r.status, headers);
     res.end(text);
   } catch (err) {
@@ -199,6 +214,8 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/mode') {
     fault = url.searchParams.get('fail') ?? 'none';
+    faultScope = url.searchParams.get('scope') ?? 'all';
+    console.log(`fault ${fault} (${faultScope})`);
     res.end(fault);
     return;
   }

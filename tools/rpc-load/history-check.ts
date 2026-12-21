@@ -155,7 +155,8 @@ async function main(): Promise<void> {
   process.exit(0);
 }
 
-main().catch((err: Error) => {
-  console.error(`history check failed: ${err.message}`);
+// Awaited: vite-node closes its module server once this file's top level finishes, and later imports would fail.
+await main().catch((err: Error) => {
+  console.error(`history check failed: ${err.stack ?? err.message}`);
   process.exit(1);
 });
