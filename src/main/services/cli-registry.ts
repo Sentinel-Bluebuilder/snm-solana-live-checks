@@ -168,7 +168,7 @@ const isVpnServiceType = (s: string): s is VpnServiceType => PROTOCOLS.some((x) 
 /** For commands that would answer an unknown id with "nothing": a typo must not look like a zero. */
 async function requireKnownNode(id: string): Promise<void> {
   if (scopedNodeIds()?.has(id) || (await ownNodes()).some((n) => n.id === id)) return;
-  throw new Error(`Node ${id} not found.`);
+  throw new Error('Node not found in the connected wallet.'); // the words of every node command
 }
 const isMetricsWindow = (s: string): s is MetricsWindow =>
   s === '1h' || s === '24h' || s === '7d' || s === '30d';

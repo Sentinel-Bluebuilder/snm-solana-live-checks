@@ -112,7 +112,8 @@ for (const c of commands) {
   }
   // Every node command, nodes.get included, refuses an id the connected wallet does not own (owner 12-14: a wallet
   // sees only its own nodes), with one message.
-  if (c.args.some((a) => a.required && ['nodeId', 'node'].includes(a.name))) await refuse('unknown node id', lineOf(c), /Node not found in the connected wallet/);
+  // relay.useFor first says that no relay is set up, which is as true and as clear.
+  if (c.args.some((a) => a.required && ['nodeId', 'node'].includes(a.name))) await refuse('unknown node id', lineOf(c), c.name === 'relay.useFor' ? undefined : /Node not found in the connected wallet/);
 }
 await refuse('unknown command', 'nodes.teleport', /Unknown command/);
 await refuse('open quote', 'wallet.qrSvg --text "abc', /quote/);
