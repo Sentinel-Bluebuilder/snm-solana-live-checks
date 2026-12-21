@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "先にCLIサーバーを起動してください",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShellは、アプリ内のCLIと同じサーバーに接続します。",
   "Could not open PowerShell": "PowerShellを開けませんでした",
+  "Could not copy the terminal command": "ターミナルコマンドをコピーできませんでした",
   "Copied. Paste it into your terminal.": "コピーしました。ターミナルに貼り付けてください。",
   "Unknown error": "不明なエラー",
   "Available commands:": "使用できるコマンド:",

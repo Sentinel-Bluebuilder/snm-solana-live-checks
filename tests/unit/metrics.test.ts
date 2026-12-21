@@ -126,4 +126,32 @@ describeMaybe('metrics store', () => {
     expect(history('n3', '1h').length).toBe(0);
     expect(history('n3', '24h').length).toBe(1);
   });
+
+  // One row per node per minute, read back at most 30 days (the longest chart window): without a trim the table
+  // grows about 50 MB per node per year of rows nothing reads (data efficiency pass 3).
+  it('keeps 32 days of samples, plus each node\'s last revenue reading, once the earnings import has run', async () => {
+    const { recordSample, getDB } = await import('../../src/main/services/metrics');
+    const day = 86_400_000;
+    const now = Date.now();
+    const at = (nodeId: string, ts: number, earningsUdvpn: number) =>
+      recordSample({ nodeId, ts, peers: 0, bytesIn: 0, bytesOut: 0, earningsUdvpn, reachable: true });
+    const rows = () => (getDB()!.prepare('SELECT node_id n, ts, earnings_udvpn e FROM node_samples ORDER BY n, ts').all() as Array<{ n: string; ts: number; e: number }>)
+      .map((r) => `${r.n}:${Math.round((now - r.ts) / day)}d:${r.e}`);
+    // The import of old samples into the ledger (earnings.ts) has not run yet: nothing may go.
+    at('a', now - 60 * day, 0);
+    at('a', now - 50 * day, 500);
+    at('a', now - 40 * day, 0);
+    at('b', now - 45 * day, 0);
+    at('a', now - 1 * day, 0);
+    expect(rows()).toHaveLength(5);
+    // The import has run: older than 32 days goes, but 'a' keeps its last reading with revenue (lastRevenue).
+    getDB()!.exec("CREATE TABLE IF NOT EXISTS earn_meta (key TEXT PRIMARY KEY, value TEXT); INSERT OR REPLACE INTO earn_meta VALUES ('samples_imported', '1')");
+    const { closeMetrics } = await import('../../src/main/services/metrics');
+    closeMetrics();
+    vi.resetModules();
+    const again = await import('../../src/main/services/metrics');
+    again.recordSample({ nodeId: 'a', ts: now, peers: 0, bytesIn: 0, bytesOut: 0, earningsUdvpn: 0, reachable: true });
+    expect((again.getDB()!.prepare('SELECT node_id n, ts, earnings_udvpn e FROM node_samples ORDER BY n, ts').all() as Array<{ n: string; ts: number; e: number }>)
+      .map((r) => `${r.n}:${Math.round((now - r.ts) / day)}d:${r.e}`)).toEqual(['a:50d:500', 'a:1d:0', 'a:0d:0']);
+  });
 });

@@ -255,3 +255,20 @@ describe('WalletSetup', () => {
     expect(await screen.findByText(/Create new wallet/i)).toBeDefined();
   });
 });
+
+// Coverage-map gap closed (12-22): the key-safety dialog was never opened by a test.
+describe('KeySafetyDialog: How your wallet is kept safe', () => {
+  it('Learn more opens it with what the app protects and what it cannot; Close and Escape close it', async () => {
+    const user = userEvent.setup();
+    render(<WalletSetup />);
+    await user.click(await screen.findByRole('button', { name: /Learn more/ }));
+    expect(await screen.findByRole('heading', { name: 'How your wallet is kept safe' })).toBeTruthy();
+    expect(screen.getByText('Locked by your operating system')).toBeTruthy();
+    expect(screen.getByText('Only you hold the way back')).toBeTruthy();
+    await user.click(screen.getAllByRole('button', { name: 'Close' })[0]);
+    expect(screen.queryByRole('heading', { name: 'How your wallet is kept safe' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Learn more/ }));
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('heading', { name: 'How your wallet is kept safe' })).toBeNull();
+  });
+});

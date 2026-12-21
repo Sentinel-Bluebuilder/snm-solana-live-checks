@@ -100,13 +100,19 @@ const CHECK_SOURCE = `(() => {
 })()`;
 
 // ─── Start the packaged app ───
-export async function launch({ exe, profile, port, width, height, log }) {
+// C10: display scaling (Windows 125/150/200 %). The app gets Chromium's --force-device-scale-factor and the page the
+// same deviceScaleFactor, so the window lays out in the same CSS size but renders at that density, as on a scaled
+// screen (the real Windows setting needs a log-off). 1 = no flag, the default.
+let scale = 1;
+export async function launch({ exe, profile, port, width, height, log, scale: s = 1 }) {
+  scale = s;
   if (process.env.CI !== 'true') throw new Error('journey driver refuses to run outside CI (CI=true)');
   const tmp = path.resolve(process.env.RUNNER_TEMP ?? '/nonexistent');
   if (!path.resolve(profile).startsWith(tmp + path.sep)) throw new Error(`profile ${profile} is not under RUNNER_TEMP`);
   fs.mkdirSync(profile, { recursive: true });
   const args = [`--user-data-dir=${profile}`, `--remote-debugging-port=${port}`];
   if (process.platform === 'linux') args.push('--no-sandbox');
+  if (scale !== 1) args.push(`--force-device-scale-factor=${scale}`);
   const out = fs.openSync(log, 'a');
   const env = { ...process.env }; delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(exe, args, { stdio: ['ignore', out, out], env });
@@ -123,7 +129,7 @@ export async function launch({ exe, profile, port, width, height, log }) {
 /** Drives one page target at the journey's window size, once the app's inspect hook is there. */
 async function open(target, width, height) {
   const page = await session(target.webSocketDebuggerUrl);
-  await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false });
   for (let i = 0; i < 120 && !(await page.js('!!window.__nmInspect').catch(() => false)); i++) await sleep(500);
   await page.settle().catch(() => 0);
   return page;

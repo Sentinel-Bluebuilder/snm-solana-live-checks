@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "请先启动 CLI 服务器",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShell 与应用内 CLI 连接的是同一个服务器。",
   "Could not open PowerShell": "无法打开 PowerShell",
+  "Could not copy the terminal command": "无法复制终端命令",
   "Copied. Paste it into your terminal.": "已复制。请粘贴到您的终端。",
   "Unknown error": "未知错误",
   "Available commands:": "可用命令：",

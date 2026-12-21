@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "شغّل خادم CLI أولًا",
   "PowerShell connects to the same server the in-app CLI uses.": "يتصل PowerShell بالخادم نفسه الذي تستخدمه واجهة CLI داخل التطبيق.",
   "Could not open PowerShell": "تعذّر فتح PowerShell",
+  "Could not copy the terminal command": "تعذّر نسخ أمر الطرفية",
   "Copied. Paste it into your terminal.": "تم النسخ. الصقه في الطرفية.",
   "Unknown error": "خطأ غير معروف",
   "Available commands:": "الأوامر المتاحة:",

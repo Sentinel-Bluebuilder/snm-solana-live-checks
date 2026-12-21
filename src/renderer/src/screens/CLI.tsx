@@ -147,7 +147,7 @@ export function CLI() {
       const r = await window.api.cli.openPowerShell();
       if (!r.ok) {
         pushToast({
-          title: t('Could not open PowerShell'),
+          title: WINDOWS ? t('Could not open PowerShell') : t('Could not copy the terminal command'),
           body: r.error,
           tone: 'error',
         });

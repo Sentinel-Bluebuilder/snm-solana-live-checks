@@ -23,6 +23,10 @@ on:
         description: 'ltr or rtl: rtl mirrors the layout, text stays English (phase 4b-F)'
         required: false
         default: 'ltr'
+      scale:
+        description: 'Display scale 1, 1.25, 1.5 or 2 (C10: Chromium --force-device-scale-factor, as Windows scaling)'
+        required: false
+        default: '1'
       os:
         description: 'Which packaged app: linux, windows, mac or all'
         required: false
@@ -70,7 +74,7 @@ jobs:
           export JOURNEY_SSH_USER="$SNM_LIVE_SSH_USER" JOURNEY_SSH_KEY="$SNM_LIVE_SSH_KEY"
           cat > "$RUNNER_TEMP/run.sh" <<'SH'
           eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
-          ARGS=(--app "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --out "$RUNNER_TEMP/journeys-out")
+          ARGS=(--app "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --scale "${{ inputs.scale || '1' }}" --out "$RUNNER_TEMP/journeys-out")
           [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")
           xvfb-run -a -s "-screen 0 1400x900x24" node tests/e2e/journeys/run.mjs "${ARGS[@]}"
           SH
@@ -131,7 +135,7 @@ jobs:
           JOURNEYS: ${{ inputs.journeys }}
           SIZES: ${{ inputs.sizes }}
         run: |
-          ARGS=(--app "$GITHUB_WORKSPACE/release/win-unpacked/Sentinel Node Manager Solana.exe" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --out "$RUNNER_TEMP/journeys-out")
+          ARGS=(--app "$GITHUB_WORKSPACE/release/win-unpacked/Sentinel Node Manager Solana.exe" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --scale "${{ inputs.scale || '1' }}" --out "$RUNNER_TEMP/journeys-out")
           [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")
           node tests/e2e/journeys/run.mjs "${ARGS[@]}"
       - name: App log tail
@@ -173,7 +177,7 @@ jobs:
           SIZES: ${{ inputs.sizes }}
           JOURNEY_NO_DOCKER: '1'
         run: |
-          ARGS=(--app "$GITHUB_WORKSPACE/release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --out "$RUNNER_TEMP/journeys-out")
+          ARGS=(--app "$GITHUB_WORKSPACE/release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana" --sizes "${SIZES:-1024x640,1280x720}" --theme "${{ inputs.theme || 'dark' }}" --dir "${{ inputs.dir || 'ltr' }}" --scale "${{ inputs.scale || '1' }}" --out "$RUNNER_TEMP/journeys-out")
           [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")
           node tests/e2e/journeys/run.mjs "${ARGS[@]}"
       - name: App log tail

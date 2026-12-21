@@ -51,6 +51,10 @@ jobs:
 
       - name: Unit tests
         run: npm run test:unit
+      # Every window function, CLI command, screen and dialog has a test or a filed reason (memory/TEST-LIST.md
+      # section 1). The other kinds (alerts, matrix, list) are the release gate, not every push.
+      - name: Coverage map (window, CLI, screens, dialogs)
+        run: node scripts/gen-coverage-map.mjs --check=window,cli,screen,dialog
 
       - name: Production build (all bundles)
         run: npm run build

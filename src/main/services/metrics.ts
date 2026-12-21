@@ -23,6 +23,7 @@ let dbFailed = false;
 
 export function closeMetrics(): void {
   closeWalletView();
+  trimmedAt = 0;
   if (db?.open) db.close();
   db = null;
   dbFailed = false;
@@ -82,9 +83,36 @@ export function getDB(): Database.Database | null {
   }
 }
 
+/** The longest chart window is 30 days (windowToMs): older samples are never read again, but for lastRevenue. */
+const KEEP_SAMPLES_MS = 32 * 86_400_000;
+const TRIM_EVERY_MS = 86_400_000;
+let trimmedAt = 0;
+
+/**
+ * Drops samples older than KEEP_SAMPLES_MS, once a day (the first time after start), keeping each node's last reading
+ * with revenue (lastRevenue falls back to it). Never before earnings.ts has imported the old samples into the ledger.
+ */
+function trimSamples(handle: Database.Database, now: number): void {
+  if (now - trimmedAt < TRIM_EVERY_MS) return;
+  trimmedAt = now;
+  try {
+    const imported = handle.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'earn_meta'").get()
+      && handle.prepare("SELECT 1 FROM earn_meta WHERE key = 'samples_imported'").get();
+    if (!imported) return;
+    const gone = handle.prepare(
+      `DELETE FROM node_samples WHERE ts < ? AND NOT (earnings_udvpn > 0 AND ts = (
+         SELECT MAX(m.ts) FROM node_samples m WHERE m.node_id = node_samples.node_id AND m.earnings_udvpn > 0))`,
+    ).run(now - KEEP_SAMPLES_MS).changes;
+    if (gone) log.info('metrics: old samples trimmed', { rows: gone, keptDays: KEEP_SAMPLES_MS / 86_400_000 });
+  } catch (err) {
+    log.debug('metrics trim failed', { err: (err as Error).message });
+  }
+}
+
 export function recordSample(sample: MetricsSample): void {
   const handle = getDB();
   if (!handle) return; // disabled (sqlite bindings unavailable)
+  trimSamples(handle, Date.now());
   try {
     const stmt = handle.prepare(
       `INSERT OR REPLACE INTO node_samples

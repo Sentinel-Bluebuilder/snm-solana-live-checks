@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "Primero inicia el servidor CLI",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShell se conecta al mismo servidor que usa la CLI de la app.",
   "Could not open PowerShell": "No se pudo abrir PowerShell",
+  "Could not copy the terminal command": "No se pudo copiar el comando de terminal",
   "Copied. Paste it into your terminal.": "Copiado. Pégalo en tu terminal.",
   "Unknown error": "Error desconocido",
   "Available commands:": "Comandos disponibles:",

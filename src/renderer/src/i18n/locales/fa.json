@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "ابتدا سرور CLI را اجرا کنید",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShell به همان سروری وصل می‌شود که CLI برنامه از آن استفاده می‌کند.",
   "Could not open PowerShell": "باز کردن PowerShell ممکن نشد",
+  "Could not copy the terminal command": "کپی فرمان ترمینال ممکن نشد",
   "Copied. Paste it into your terminal.": "کپی شد. آن را در ترمینال بچسبانید.",
   "Unknown error": "خطای ناشناخته",
   "Available commands:": "فرمان‌های موجود:",

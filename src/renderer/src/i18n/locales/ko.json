@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "먼저 CLI 서버를 시작하세요",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShell은 앱 내 CLI와 같은 서버에 연결합니다.",
   "Could not open PowerShell": "PowerShell을 열 수 없습니다",
+  "Could not copy the terminal command": "터미널 명령을 복사하지 못했습니다",
   "Copied. Paste it into your terminal.": "복사했습니다. 터미널에 붙여 넣으세요.",
   "Unknown error": "알 수 없는 오류",
   "Available commands:": "사용 가능한 명령:",

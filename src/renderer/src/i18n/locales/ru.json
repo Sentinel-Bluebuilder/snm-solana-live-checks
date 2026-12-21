@@ -1054,6 +1054,7 @@
   "Start the CLI server first": "Сначала запустите сервер CLI",
   "PowerShell connects to the same server the in-app CLI uses.": "PowerShell подключается к тому же серверу, что и CLI приложения.",
   "Could not open PowerShell": "Не удалось открыть PowerShell",
+  "Could not copy the terminal command": "Не удалось скопировать команду терминала",
   "Copied. Paste it into your terminal.": "Скопировано. Вставьте в терминал.",
   "Unknown error": "Неизвестная ошибка",
   "Available commands:": "Доступные команды:",
