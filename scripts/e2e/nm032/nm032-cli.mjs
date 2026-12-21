@@ -2,16 +2,47 @@
 // Same wire protocol as tests/e2e/cli-e2e.mjs: hello → welcome, then {type:'run',line,id} →
 // {type:'result',id,ok,text|error}. Replies are matched by id; a late reply is dropped.
 
+import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
+import path from 'node:path';
 
+/** The endpoint the app used before it wrote cli-endpoint.json; still right for the Unix socket. */
 export const PIPE = process.platform === 'win32'
   ? `\\\\.\\pipe\\sentinel-node-manager-solana-${os.userInfo().username || 'default'}`
   : `${os.homedir()}/.sentinel-node-manager-solana/cli.sock`;
 
+/**
+ * Where the running app listens. On Windows the pipe name ends in a random part (another user of the computer must not
+ * open it first), so it can only be read from the cli-endpoint.json the app writes in its profile folder: named after
+ * the package from source, after the product when packaged. The newest one wins. (cli-os.yml on Windows, 12-21.)
+ */
+export function discoverEndpoint() {
+  if (process.env.SENTINEL_NODE_MANAGER_CLI_ENDPOINT) return process.env.SENTINEL_NODE_MANAGER_CLI_ENDPOINT;
+  const roots = process.platform === 'win32'
+    ? [process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming')]
+    : process.platform === 'darwin'
+      ? [path.join(os.homedir(), 'Library', 'Application Support')]
+      : [process.env.XDG_CONFIG_HOME, path.join(os.homedir(), '.config')].filter(Boolean);
+  let best = null;
+  for (const root of roots) {
+    for (const name of ['sentinel-node-manager-solana', 'Sentinel Node Manager Solana']) {
+      let found;
+      try {
+        found = JSON.parse(readFileSync(path.join(root, name, 'cli-endpoint.json'), 'utf8'));
+      } catch (err) {
+        if (err.code !== 'ENOENT' && err.code !== 'ENOTDIR') console.error(`[cli] ${name}/cli-endpoint.json unreadable: ${err.message}`);
+        continue;
+      }
+      if (found?.endpoint && (!best || String(found.startedAt ?? '') > String(best.startedAt ?? ''))) best = found;
+    }
+  }
+  return best?.endpoint ?? PIPE;
+}
+
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function connectCli(endpoint = PIPE) {
+export async function connectCli(endpoint = discoverEndpoint()) {
   const socket = net.createConnection(endpoint);
   let buf = '';
   let nextId = 0;
