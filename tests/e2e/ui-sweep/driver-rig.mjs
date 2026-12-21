@@ -128,7 +128,7 @@ export async function connect(want, timeoutMs = 60000) {
   throw new Error(`no ${want} page on port ${PORT} after ${timeoutMs / 1000} s`);
 }
 
-async function session(url) {
+export async function session(url) {
   const ws = new WebSocket(url);
   await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = () => fail(new Error('ws')); });
   let id = 0;
