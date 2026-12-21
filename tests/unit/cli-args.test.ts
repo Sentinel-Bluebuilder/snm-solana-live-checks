@@ -83,6 +83,28 @@ describe('checkArgs', () => {
   it('accepts a well-formed line', () => {
     expect(() => checkArgs('x.y', 'u', args, parseArgs(['a', '--format', 'txt', '--dry-run'], new Set(['dry-run'])))).not.toThrow();
   });
+  // The dispatcher looks up the wallet and the node after checkArgs and before the command reads its options: a wrong
+  // line used to come back as "Node not found" or "No wallet yet" (cli-os.yml, 12-21). What is wrong on any profile is
+  // named here, first.
+  it('names a required option left out, before any lookup', () => {
+    expect(() => checkArgs('x.y', 'u', args, parseArgs(['a']))).toThrow(/Missing required --format/);
+  });
+  it('names an option given without its value', () => {
+    const p = parseArgs(['a', '--format'], new Set(['dry-run']));
+    expect(() => checkArgs('x.y', 'u', args, p)).toThrow(/--format requires a value/);
+    const lead = parseArgs(['a', '--format', '--dry-run'], new Set(['dry-run']));
+    expect(() => checkArgs('x.y', 'u', args, lead)).toThrow(/--format requires a value/);
+  });
+  it('names a yes/no option with another value', () => {
+    const p = parseArgs(['a', '--format', 'txt', '--dry-run=perhaps'], new Set(['dry-run']));
+    expect(() => checkArgs('x.y', 'u', args, p)).toThrow(/--dry-run takes no value \(or true\/false\)/);
+    for (const v of ['true', 'false', 'yes', 'no', '1', '0']) {
+      expect(() => checkArgs('x.y', 'u', args, parseArgs(['a', '--format', 'txt', `--dry-run=${v}`], new Set(['dry-run'])))).not.toThrow();
+    }
+  });
+  it('leaves a missing positional to the command (some take it as an option too)', () => {
+    expect(() => checkArgs('x.y', 'u', args, parseArgs(['--format', 'txt']))).not.toThrow();
+  });
 });
 
 describe('flag accessors', () => {

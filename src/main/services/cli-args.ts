@@ -109,6 +109,18 @@ export function checkArgs(cmdName: string, usage: string, args: readonly CliArgS
     const extra = parsed.positional.length - maxPositional;
     throw new Error(`Too many arguments for ${cmdName} (${extra} unexpected; did a multi-word value need quotes?). Usage: ${usage}`);
   }
+  // What is wrong on any profile is named before the dispatcher looks up the wallet or the node: a missing or empty
+  // option used to come back as "Node not found" or "No wallet yet" (cli-os.yml, 12-21). Positionals stay with the
+  // command, as some take one as an option too (requirePositionalOrFlag).
+  for (const a of args) {
+    const v = parsed.flags[a.name];
+    if (a.kind === 'flag') {
+      if (v === true) throw new Error(`--${a.name} requires a value. Usage: ${usage}`);
+      if (a.required && (v === undefined || (typeof v === 'string' && v.trim() === ''))) throw new Error(`Missing required --${a.name}. Usage: ${usage}`);
+    } else if (a.kind === 'bool' && typeof v === 'string' && !/^(true|1|yes|false|0|no)$/i.test(v)) {
+      throw new Error(`--${a.name} takes no value (or true/false). Usage: ${usage}`);
+    }
+  }
 }
 
 export const requireFlag = (p: ParsedArgs, name: string): string => {

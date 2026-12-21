@@ -78,6 +78,8 @@ async function scopeIsCurrent(scope: WalletScope): Promise<boolean> {
 /** Recheck after a save dialog or other awaited work, before releasing private data. */
 export async function assertWalletScope(): Promise<void> {
   const scope = activeScope.getStore();
+  // No wallet then and none now is not a change: say what is missing (cli-os.yml 12-21, every export said "changed").
+  if (scope && !scope.wallet && !(await readStore()).wallet) throw new Error('No wallet yet.');
   if (!scope?.wallet?.address || !(await scopeIsCurrent(scope))) throw new Error(WALLET_CHANGED);
 }
 

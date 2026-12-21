@@ -58,7 +58,7 @@ jobs:
               xvfb-run -a npx --no-install electron . --no-sandbox > "$RUNNER_TEMP/app.log" 2>&1 & ;;
             *) npx --no-install electron . > "$RUNNER_TEMP/app.log" 2>&1 & ;;
           esac
-          node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+          node tests/e2e/campaign/wait-cli.mjs --max 240 --create-wallet || exit 1
           node tests/e2e/cli-args.mjs
           SH
           if [ "$RUNNER_OS" = Linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/run.sh"; else bash "$RUNNER_TEMP/run.sh"; fi

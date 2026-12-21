@@ -68,6 +68,19 @@ describe('which wallet a node belongs to', () => {
     }, () => [])).resolves.toEqual([]);
   });
 
+  // cli-os.yml 12-21: every export on a profile without a wallet answered "The connected wallet changed".
+  it('with no wallet at all, says so, and keeps "changed" for a wallet that did change', async () => {
+    const { withWalletScope, assertWalletScope } = await load();
+    await expect(withWalletScope(() => assertWalletScope(), null)).rejects.toThrow('No wallet yet.');
+    signIn(A);
+    const a = store.wallet;
+    await expect(withWalletScope(async () => {
+      signIn(B);
+      await assertWalletScope();
+    }, a)).rejects.toThrow('The connected wallet changed');
+    await expect(withWalletScope(() => assertWalletScope(), store.wallet)).resolves.toBeUndefined();
+  });
+
   it('returns only positively owned nodes and keeps unassigned nodes outside the view', async () => {
     const m = await load();
     store.nodes = [{ id: 'a' }, { id: 'a2' }, { id: 'b' }, { id: 'x' }];
