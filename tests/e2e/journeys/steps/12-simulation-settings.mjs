@@ -55,7 +55,7 @@ export async function run(t, ctx) {
   // Saved.
   await t.type(FEE, '4321');
   await t.click('Save changes', { within: '.settings-page' });
-  await t.until(`document.querySelector('.settings-page')?.innerText.includes('Settings saved')`, '"Settings saved"', 15000);
+  await t.until(`document.querySelector('.settings-page')?.textContent.includes('Settings saved')`, '"Settings saved"', 15000);
   if ((await fee(t)) !== 4321) throw new Error(`after Save the app has fee ${await fee(t)}, want 4321`);
   await t.check('settings saved');
 
@@ -74,7 +74,7 @@ export async function run(t, ctx) {
   await t.check('simulation settings');
   await t.type(FEE, '777');
   await t.click('Save changes', { within: '.settings-page' });
-  await t.until(`document.querySelector('.settings-page')?.innerText.includes('Settings saved')`, '"Settings saved" in the simulation', 15000);
+  await t.until(`document.querySelector('.settings-page')?.textContent.includes('Settings saved')`, '"Settings saved" in the simulation', 15000);
   if ((await fee(t)) !== 777) throw new Error(`simulation fee after Save: ${await fee(t)}, want 777`);
 
   // Simulation out: the live window again, with its own fee.

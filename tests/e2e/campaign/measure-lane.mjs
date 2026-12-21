@@ -165,6 +165,8 @@ function sampleContainers() {
 const sampler = setInterval(sampleContainers, 5_000);
 
 let nodeId;
+let online = false;
+let removed = false;
 const report = { lane: LANE, started: new Date().toISOString(), proxy: PROXY.replace(/\/\/.*@/, '//'), phases: [], errors: [] };
 function save() {
   writeFileSync(OUT, JSON.stringify(report, null, 2));
@@ -233,10 +235,40 @@ async function waitStatus(nodeId, want, ms) {
   throw new Error(`node ${nodeId.slice(0, 8)} not ${want} after ${ms / 1000} s (last: ${last})`);
 }
 
+/** Starts the removal of the lane's node, once; the bond unlocks later and is left for the sweep's ledger. */
+async function removeNode(why) {
+  if (!nodeId || removed) return;
+  removed = true;
+  console.log(`      · removing node ${nodeId.slice(0, 8)} (${why})`);
+  await call(`nodes.remove ${nodeId}`, 180_000);
+  for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(5_000)) {
+    const still = ((await call('nodes.list')) ?? []).find((x) => x.id === nodeId);
+    if (!still || still.removalStage) break;
+  }
+}
+// A crash anywhere still removes the node, so no lane leaves a node running on its money.
+process.on('uncaughtException', (err) => void crash(err));
+process.on('unhandledRejection', (err) => void crash(err));
+let crashing = false;
+async function crash(err) {
+  if (crashing) return;
+  crashing = true;
+  console.log(`FAIL  driver crashed: ${err?.stack ?? err}`);
+  report.errors.push({ phase: 'driver', error: String(err?.message ?? err).slice(0, 400) });
+  try {
+    save();
+    await removeNode('driver crashed');
+  } catch (e) {
+    console.log(`      · removal after the crash failed: ${e.message}`);
+  }
+  process.exit(1);
+}
+
 // ─── Run ───
 await connectCli();
 await connectPage();
-await proxy('/reset', { method: 'POST' });
+// /reset answers plain text, not JSON.
+await fetch(`${PROXY}/reset`, { method: 'POST' });
 
 await phase('setup', async () => {
   await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY] })}'`);
@@ -260,14 +292,16 @@ await phase('deploy', async () => {
     if (st?.phase === 'error' || st?.phase === 'cancelled') throw new Error(`deploy ${st.phase}: ${(st.log ?? '').slice(-300)}`);
   }
   await waitStatus(nodeId, 'online', 300_000);
+  online = true;
   return `node ${nodeId.slice(0, 8)} online`;
 });
-if (!nodeId) {
+if (!online) {
+  await removeNode('deploy failed').catch((err) => console.log(`      · removal failed: ${err.message}`));
   report.finished = new Date().toISOString();
   report.stats = await proxy('/stats');
   report.sources = who;
   save();
-  console.log('no node: measurement stops after deploy');
+  console.log('no node online: measurement stops after deploy');
   process.exit(1);
 }
 
@@ -284,7 +318,7 @@ await phase('looking', async () => {
 });
 
 await phase('paid', async () => {
-  await open({ name: 'node-details', id: '$first', section: 'Overview' });
+  await open({ name: 'node-details', id: '$first', section: 'Overview' }).catch((err) => console.log(`      · node page: ${err.message}`));
   const results = [];
   for (let i = 0; i < SESSIONS; i++) {
     await touch().catch(() => undefined);
@@ -298,13 +332,13 @@ await phase('paid', async () => {
 });
 
 await phase('collect', async () => {
-  await open({ name: 'overview' });
+  await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
   await hold(COLLECT_MIN, true);
   return `${COLLECT_MIN} min serving, someone at the window`;
 });
 
 await phase('away', async () => {
-  await open({ name: 'overview' });
+  await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
   await hold(AWAY_MIN, false);
   const hidden = await evaluate('document.hidden').catch((err) => `unknown: ${err.message}`);
   return `${AWAY_MIN} min without input (document.hidden ${hidden}, system idle ${appCounts().systemIdleSec} s)`;
@@ -320,11 +354,7 @@ await phase('removal', async () => {
     out = `withdrew ${rev}`;
     await sleep(TX_GAP_MS);
   }
-  await call(`nodes.remove ${nodeId}`, 180_000);
-  for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(5_000)) {
-    const still = ((await call('nodes.list')) ?? []).find((x) => x.id === nodeId);
-    if (!still || still.removalStage) break;
-  }
+  await removeNode('end of measurement');
   return `${out}; removal started (bond unlock not waited for)`;
 });
 

@@ -35,7 +35,7 @@ on:
         options: [chaos, cli-e2e, cli-rest, cli-combos, measure]
         default: chaos
       refs:
-        description: 'JSON lane -> commit of the app that lane builds, e.g. {"0":"<base sha>","1":"<candidate sha>"} (measure: before/after side by side). A lane not named builds this commit; the measuring tools always come from this commit.'
+        description: 'JSON lane -> FULL 40-character commit sha of the app that lane builds (checkout reads a short one as a branch name), e.g. {"0":"<base sha>","1":"<candidate sha>"} (measure: before/after side by side). A lane not named builds this commit; the measuring tools always come from this commit.'
         type: string
         default: '{}'
       os:
