@@ -34,11 +34,23 @@ export async function run(t, ctx) {
   const rows = () => t.page.js(`${ROWS}.map((r) => ({ host: r.children[0].value, sshPort: r.children[1].value, moniker: r.children[3].value,
     creds: r.children[6].textContent.replace(/check_circle|add/g, '').trim(), status: r.children[7].querySelector('span')?.textContent.trim() ?? '',
     detail: r.children[9]?.textContent.trim() ?? '' }))`);
-  /** Real pointer click on the element an expression returns. */
+  /** Where the element sits and what a pointer at its centre would hit: itself, a toast, or something else. */
+  const aim = (expr) => t.page.js(`(() => { const e = ${expr}; if (!e || e.disabled) return null; e.scrollIntoView({ block: 'nearest' });
+      const r = e.getBoundingClientRect(); const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      const hit = !top || e.contains(top) ? 'self' : top.closest('.toast') ? 'toast'
+        : (top.closest('[role=dialog]')?.getAttribute('aria-label') ?? top.className ?? top.tagName);
+      return { x: r.left, y: r.top, width: r.width, height: r.height, hit: String(hit) }; })()`);
+  /** Real pointer click on the element an expression returns. Toasts over it are closed first with their
+   *  Dismiss button, as a user would; anything else on top fails with its name instead of a silent miss. */
   const clickEl = async (expr, what) => {
-    const box = await t.page.js(`(() => { const e = ${expr}; if (!e || e.disabled) return null; e.scrollIntoView({ block: 'nearest' });
-      const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height }; })()`);
+    let box = await aim(expr);
+    for (let i = 0; box?.hit === 'toast' && i < 10; i++) {
+      await t.page.js(`document.querySelector('.toast .toast-x')?.click()`);
+      await t.settle();
+      box = await aim(expr);
+    }
     if (!box) throw new Error(`nothing to click for ${what}; visible: ${(await t.visible()).join(' | ')}`);
+    if (box.hit !== 'self') throw new Error(`${what} is covered by ${q(box.hit)}; visible: ${(await t.visible()).join(' | ')}`);
     await t.page.clickAt(box);
     await t.settle();
   };
