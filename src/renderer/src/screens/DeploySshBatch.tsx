@@ -76,10 +76,8 @@ export function DeploySshBatch() {
   const [parallel, setParallel] = useState<number>(DEFAULT_PARALLEL);
   const [credsRowId, setCredsRowId] = useState<string | null>(null);
 
-  // Leaving the page keeps a running batch going; a list that is not running starts fresh next time.
-  useEffect(() => () => {
-    if (!useBatch.getState().running) useBatch.getState().reset();
-  }, []);
+  // The list lives in store/batch.ts and outlasts the page: leaving keeps a running batch going and keeps a list
+  // not yet deployed (rows, keys, test verdicts) for when the user comes back. A wallet change clears it (store/app.ts).
 
   const credsForRow = (row: Row): SSHCredentials => {
     const host = row.host.trim();

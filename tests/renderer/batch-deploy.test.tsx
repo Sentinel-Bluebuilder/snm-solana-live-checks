@@ -245,3 +245,18 @@ describe('batch with a server whose ports are closed', () => {
     expect((start.mock.calls as unknown as [{ ssh: { host: string }; skipPortCheck?: boolean }][]).find((c) => c[0].ssh.host === '10.9.0.2')![0].skipPortCheck).toBe(true);
   });
 });
+
+describe('leaving the batch page before deploying', () => {
+  it('keeps the typed rows, their keys and their verdicts for when the user comes back', () => {
+    const view = render(<DeploySshBatch />);
+    importThousand();
+    useBatch.getState().updateRow(useBatch.getState().rows[0].id, { status: 'test-ok', privateKeyOverride: 'KEY', authOverride: 'key' });
+    const before = useBatch.getState().rows;
+    view.unmount();
+    expect(useBatch.getState().rows).toBe(before);
+    render(<DeploySshBatch />);
+    expect(screen.getByText('Hosts (1000)')).toBeTruthy();
+    expect(hostInputs()[0].value).toBe('10.0.0.1');
+    expect(useBatch.getState().rows[0]).toMatchObject({ status: 'test-ok', privateKeyOverride: 'KEY' });
+  });
+});
