@@ -142,7 +142,8 @@ async function earnings(t) {
   await tab(t, 'Earnings', 'Overview');
   if (process.platform === 'linux') {
     for (const round of [1, 2]) {
-      await t.click('Export CSV', { within: 'main', sel: 'button', exact: true });
+      // Not exact: the button's text starts with its icon ligature ("downloadExport CSV").
+      await t.click('Export CSV', { within: 'main', sel: 'button' });
       await saveDialogCancelled(t, 'Export earnings', `earnings export ${round}`);
     }
   }
