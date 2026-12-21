@@ -1,20 +1,33 @@
 // ─── Counting proxy in front of a Solana RPC ───
-// Every request the app makes goes through here, so the count does not depend on the app's own counter.
-//   UPSTREAM=https://api.devnet.solana.com PORT=18899 node tools/rpc-load/proxy.mjs
-// GET /stats returns the counts, /reset clears them, /mode?fail=429|503|hang|none sets a fault.
+// Every request goes through here, so the count does not depend on the app's own counter.
+//   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
+// GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|none sets a fault.
+// WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
+// the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
+// UPSTREAM may carry a key: only its host is ever printed.
 import http from 'node:http';
+import net from 'node:net';
+import tls from 'node:tls';
 
-const upstream = process.env.UPSTREAM ?? 'https://api.devnet.solana.com';
+const upstream = new URL(process.env.UPSTREAM ?? 'https://api.devnet.solana.com');
 const port = Number(process.env.PORT ?? 18899);
+const host = process.env.HOST ?? '127.0.0.1';
 /** Helius price list: a program scan costs 10 credits, the other calls the app makes cost 1. */
-const credits = (method) => (method === 'getProgramAccounts' ? 10 : 1);
+const credits = (method) => (method === 'getProgramAccounts' || method === 'ws:getProgramAccounts' ? 10 : 1);
 
 let stats;
 let fault = 'none';
+let phase = 'start';
+const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
 function reset() {
-  stats = { since: Date.now(), calls: 0, credits: 0, refused: 0, connections: 0, methods: {}, refusedMethods: {}, seconds: {} };
+  phase = 'start';
+  stats = { since: Date.now(), calls: 0, credits: 0, refused: 0, connections: 0, wsConnections: 0, methods: {}, refusedMethods: {}, seconds: {}, bySource: {}, byPhase: {}, phases: [{ phase, at: Date.now() }] };
 }
 reset();
+
+/** IPv4 of the caller (::ffff:172.17.0.2 -> 172.17.0.2). */
+const sourceOf = (socket) => String(socket.remoteAddress ?? '?').replace(/^::ffff:/, '');
 
 function busiest10s(seconds) {
   let worst = 0;
@@ -26,58 +39,161 @@ function busiest10s(seconds) {
   return worst;
 }
 
-function refuse(methods) {
-  stats.refused += methods.length;
-  for (const m of methods) stats.refusedMethods[m] = (stats.refusedMethods[m] ?? 0) + 1;
+function bucket(source) {
+  const bySource = (stats.bySource[source] ??= emptyCount());
+  const inPhase = ((stats.byPhase[phase] ??= {})[source] ??= emptyCount());
+  return [bySource, inPhase];
 }
 
-async function forward(req, res, body) {
-  let methods = ['?'];
-  try {
-    const parsed = JSON.parse(body.toString());
-    methods = (Array.isArray(parsed) ? parsed : [parsed]).map((r) => r.method);
-  } catch (err) {
-    console.error('unreadable request', err.message);
-  }
+function count(methods, source) {
   const second = Math.floor(Date.now() / 1000);
   for (const m of methods) {
     stats.calls += 1;
     stats.credits += credits(m);
     stats.methods[m] = (stats.methods[m] ?? 0) + 1;
     stats.seconds[second] = (stats.seconds[second] ?? 0) + 1;
+    for (const b of bucket(source)) {
+      b.calls += 1;
+      b.credits += credits(m);
+      b.methods[m] = (b.methods[m] ?? 0) + 1;
+    }
   }
+}
+
+function refuse(methods, source) {
+  stats.refused += methods.length;
+  for (const m of methods) stats.refusedMethods[m] = (stats.refusedMethods[m] ?? 0) + 1;
+  for (const b of bucket(source)) b.refused += methods.length;
+}
+
+const methodsOf = (text) => {
+  try {
+    const parsed = JSON.parse(text);
+    return (Array.isArray(parsed) ? parsed : [parsed]).map((r) => r?.method ?? '?');
+  } catch (err) {
+    console.error('unreadable request', err.message);
+    return ['?'];
+  }
+};
+
+async function forward(req, res, body) {
+  const source = sourceOf(req.socket);
+  const methods = methodsOf(body.toString());
+  count(methods, source);
   if (fault === 'hang') return;
   if (fault === '429' || fault === '503') {
-    refuse(methods);
+    refuse(methods, source);
     res.writeHead(Number(fault), fault === '429' ? { 'retry-after': '2' } : {});
     res.end('busy');
     return;
   }
   try {
     const r = await fetch(upstream, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
-    if (r.status === 429) refuse(methods);
+    const text = Buffer.from(await r.arrayBuffer());
+    // Some servers refuse inside a 200 answer (-32429 and the like).
+    if (r.status === 429 || /"code":\s*-32(0)?429\b/.test(text.subarray(0, 4096).toString())) refuse(methods, source);
     const headers = { 'content-type': r.headers.get('content-type') ?? 'application/json' };
     const after = r.headers.get('retry-after');
     if (after) headers['retry-after'] = after;
     for (const [k, v] of r.headers) if (k.startsWith('x-ratelimit-')) headers[k] = v; // the app learns its limits from these
     res.writeHead(r.status, headers);
-    res.end(Buffer.from(await r.arrayBuffer()));
+    res.end(text);
   } catch (err) {
     res.writeHead(502);
-    res.end(String(err.message));
+    res.end(`upstream ${upstream.host}: ${err.message}`);
   }
+}
+
+// ─── WebSocket: tunnel, and count what the client asks ───
+/** Reads client→server frames (always masked) and counts each text message's JSON-RPC methods. */
+function frameCounter(source) {
+  let buf = Buffer.alloc(0);
+  let parts = [];
+  return (chunk) => {
+    buf = Buffer.concat([buf, chunk]);
+    for (;;) {
+      if (buf.length < 2) return;
+      const fin = (buf[0] & 0x80) !== 0;
+      const opcode = buf[0] & 0x0f;
+      const masked = (buf[1] & 0x80) !== 0;
+      let len = buf[1] & 0x7f;
+      let off = 2;
+      if (len === 126) {
+        if (buf.length < 4) return;
+        len = buf.readUInt16BE(2);
+        off = 4;
+      } else if (len === 127) {
+        if (buf.length < 10) return;
+        len = Number(buf.readBigUInt64BE(2));
+        off = 10;
+      }
+      const maskAt = off;
+      if (masked) off += 4;
+      if (buf.length < off + len) return;
+      const payload = Buffer.from(buf.subarray(off, off + len));
+      if (masked) for (let i = 0; i < payload.length; i++) payload[i] ^= buf[maskAt + (i % 4)];
+      buf = buf.subarray(off + len);
+      if (opcode === 0x1 || (opcode === 0x0 && parts.length)) {
+        parts.push(payload);
+        if (fin) {
+          count(methodsOf(Buffer.concat(parts).toString()).map((m) => `ws:${m}`), source);
+          parts = [];
+        }
+      }
+    }
+  };
+}
+
+function tunnel(req, client, head) {
+  const source = sourceOf(req.socket);
+  stats.wsConnections += 1;
+  const secure = upstream.protocol === 'https:';
+  const upPort = Number(upstream.port || (secure ? 443 : 80));
+  const server = secure ? tls.connect({ host: upstream.hostname, port: upPort, servername: upstream.hostname }) : net.connect({ host: upstream.hostname, port: upPort });
+  const ready = secure ? 'secureConnect' : 'connect';
+  server.once(ready, () => {
+    // Same path and query as the HTTP upstream (where a provider keeps its key), the client's own upgrade headers.
+    const lines = [`GET ${upstream.pathname}${upstream.search} HTTP/1.1`, `Host: ${upstream.host}`];
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      const k = req.rawHeaders[i];
+      if (!/^host$/i.test(k)) lines.push(`${k}: ${req.rawHeaders[i + 1]}`);
+    }
+    server.write(lines.join('\r\n') + '\r\n\r\n');
+    if (head?.length) server.write(head);
+    const counter = frameCounter(source);
+    if (head?.length) counter(head);
+    client.on('data', counter);
+    client.pipe(server);
+    server.pipe(client);
+  });
+  const close = (err) => {
+    if (err) console.error(`websocket ${source}: ${err.message}`);
+    client.destroy();
+    server.destroy();
+  };
+  server.on('error', close);
+  client.on('error', close);
+  server.on('close', () => client.destroy());
+  client.on('close', () => server.destroy());
 }
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   if (url.pathname === '/stats') {
     const { seconds, ...rest } = stats;
-    res.end(JSON.stringify({ ...rest, minutes: (Date.now() - stats.since) / 60_000, busiestSecond: Math.max(0, ...Object.values(seconds)), busiest10s: busiest10s(seconds) }));
+    res.end(JSON.stringify({ ...rest, phase, minutes: (Date.now() - stats.since) / 60_000, busiestSecond: Math.max(0, ...Object.values(seconds)), busiest10s: busiest10s(seconds) }));
     return;
   }
   if (url.pathname === '/reset') {
     reset();
     res.end('ok');
+    return;
+  }
+  if (url.pathname === '/mark') {
+    phase = url.searchParams.get('phase') ?? 'unnamed';
+    stats.phases.push({ phase, at: Date.now() });
+    console.log(`phase ${phase}`);
+    res.end(phase);
     return;
   }
   if (url.pathname === '/mode') {
@@ -89,7 +205,8 @@ const server = http.createServer((req, res) => {
   req.on('data', (c) => parts.push(c));
   req.on('end', () => void forward(req, res, Buffer.concat(parts)));
 });
+server.on('upgrade', tunnel);
 server.on('connection', () => {
   stats.connections += 1;
 });
-server.listen(port, '127.0.0.1', () => console.log(`proxy on ${port} -> ${new URL(upstream).host}`));
+server.listen(port, host, () => console.log(`proxy on ${host}:${port} -> ${upstream.host}`));
