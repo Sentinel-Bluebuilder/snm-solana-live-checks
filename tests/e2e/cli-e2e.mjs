@@ -1149,7 +1149,9 @@ async function main() {
       await sleep(6_000);
       const st = await call(`nodes.status ${nodeId}`, 180_000);
       const c = await chain(nodeId);
-      if (st.reachable && c.status === 1 && c.listedAt + 86_400 > Date.now() / 1000) {
+      // No inbound traffic on this host (--skip-port-check): the daemon answering is the proof it is up.
+      const up = st.reachable || (flag('skip-port-check') && st.answers === true);
+      if (up && c.status === 1 && c.listedAt + 86_400 > Date.now() / 1000) {
         return `listed until ${new Date((c.listedAt + 86_400) * 1000).toISOString()}`;
       }
     }

@@ -24,6 +24,7 @@ const USAGE = `Usage: node tests/e2e/cli-rest.mjs --phase <name> [options]
 
 Phases, in order (after cli-e2e.mjs --keep):
   read        earnings, watched nodes, wallet scan, saved logins, updater, error handling
+  network     reads no other script makes, network checks, this computer's firewall (kept local node)
   protocols   several protocols on the kept local node, paid session on each
   sessions    nodes.session and nodes.closeSession on a paying client that lost its connection
   remote      ssh.test, host key, chain host, remote deploy with several protocols + HNS
@@ -46,6 +47,8 @@ Options:
   --public-host <ip>                                   address clients dial (default: --ssh-host; must be public)
   --port <n>                                           second node's first port (default 23000)
   --watch <address>                                    a node this app does not manage
+  --skip-port-check                                    deploy although users cannot reach the server (a CI runner)
+  --not-here a.b,c.d                                   coverage: commands proven by another script on a real server
 `;
 const argv = process.argv.slice(2);
 const opt = (n, d) => {
@@ -56,7 +59,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(USAGE);
   process.exit(0);
 }
-const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch'];
+const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here'];
 const unknown = argv.filter((a) => a.startsWith('--') && !KNOWN.includes(a.slice(2)));
 if (!opt('phase') || unknown.length) {
   process.stderr.write(`${unknown.length ? `Unknown option ${unknown.join(', ')}\n` : ''}${USAGE}`);
@@ -271,13 +274,22 @@ const phases = {
       const host = n.remoteUrl.replace(/^https?:\/\//, '').replace(/:\d+$/, '');
       const r = await call(`nodes.setHost ${n.id} --host ${host}`, 300_000);
       assert(r?.ok, JSON.stringify(r));
-      for (let i = 0; i < 30 && (await call(`nodes.status ${n.id}`)).health?.state !== 'online'; i++) await sleep(5_000);
-      assert((await call(`nodes.status ${n.id}`)).health?.state === 'online', 'the node did not come back online');
+      // On a host without inbound traffic (--skip-port-check) the app rightly says users cannot connect: the daemon
+      // answering is the proof it runs.
+      const up = (st) => st.health?.state === 'online' || (argv.includes('--skip-port-check') && st.answers === true);
+      for (let i = 0; i < 30 && !up(await call(`nodes.status ${n.id}`)); i++) await sleep(5_000);
+      assert(up(await call(`nodes.status ${n.id}`)), 'the node did not come back online');
       assert((await localNode()).remoteUrl === n.remoteUrl, 'the address changed');
       return `${reason} | same address accepted, node online`;
     });
 
-    const foreign = opt('watch');
+    // Without --watch, any node on the network this wallet does not own (nodes.network reads them all).
+    const foreign = opt('watch') ?? (await (async () => {
+      const mine = new Set((await nodes()).map((x) => x.operatorAddress).filter(Boolean));
+      const all = await call('nodes.network --force', 120_000);
+      const pick = (all.nodes ?? []).find((x) => x.listed && !mine.has(x.owner)) ?? (all.nodes ?? []).find((x) => !mine.has(x.owner));
+      return pick?.address;
+    })());
     await check('nodes.watch a node this app does not manage', async () => {
       const r = await call(`nodes.watch ${foreign} --label "someone else"`);
       assert(r.address === foreign && r.label === 'someone else' && r.chain?.owner, JSON.stringify(r).slice(0, 200));
@@ -368,6 +380,69 @@ const phases = {
       }
       return `${names.length} commands, each with working help`;
     });
+  },
+
+  // The reads and this computer's own firewall commands no other script ran (coverage on Actions, 12-21). Needs the
+  // kept local node. The relay commands need a second public server: relay-e2e.mjs, not this file.
+  async network() {
+    await check('docker.diskSpace', async () => {
+      const r = await call('docker.diskSpace', 120_000);
+      assert(r.images && r.containers && r.volumes && r.buildCache, JSON.stringify(r).slice(0, 200));
+      return `${r.images.count ?? '?'} image(s), ${r.containers.count ?? '?'} container(s)`;
+    });
+    await check('inspect.state', async () => {
+      const r = await call('inspect.state');
+      assert(typeof r.on === 'boolean', JSON.stringify(r));
+      return `on=${r.on}`;
+    });
+    await check('settings.rpcUsage counts the calls of this run', async () => {
+      const r = await call('settings.rpcUsage');
+      assert(Array.isArray(r.servers) && r.servers.some((s) => s.calls > 0), JSON.stringify(r).slice(0, 200));
+      return r.servers.map((s) => `${s.host} ${s.calls}`).join(', ');
+    });
+    await check('settings.nodesOnOldRpc', async () => {
+      const r = await call('settings.nodesOnOldRpc');
+      assert(Array.isArray(r.nodes), JSON.stringify(r));
+      return `${r.nodes.length} node(s)`;
+    });
+    await check('poll.show', async () => {
+      const r = await call('poll.show');
+      assert(Array.isArray(r.jobs) && r.jobs.some((j) => j.job === 'wallet'), JSON.stringify(r).slice(0, 200));
+      return `${r.jobs.length} jobs, about ${r.callsPerDay} calls a day`;
+    });
+    await check('network.status', async () => {
+      const r = await call('network.status --fresh', 120_000);
+      assert(r.verdict?.code, JSON.stringify(r).slice(0, 200));
+      return `${r.verdict.code}${r.verdict.sure === false ? ' (likely)' : ''}`;
+    });
+    const n = await localNode();
+    await check('network.node and network.checkNode on the kept node', async () => {
+      assert(n, 'no local node kept by cli-e2e --keep');
+      const a = await call(`network.node ${n.id} --fresh`, 120_000);
+      const b = await call(`network.checkNode ${n.id}`, 120_000);
+      assert(['open', 'closed', 'unknown'].includes(b.state), JSON.stringify(b).slice(0, 200));
+      return `${Object.keys(a).length} facts · port ${b.port} ${b.state}`;
+    });
+    await check('network.checkPort', async () => {
+      const r = await call(`network.checkPort --port ${PORT2 + 7}`, 120_000);
+      assert(['open', 'closed', 'unknown'].includes(r.state), JSON.stringify(r).slice(0, 200));
+      return `${r.port} ${r.state} (from ${r.from ?? '?'})`;
+    });
+    await check('network.openPorts then network.closePorts on this computer', async () => {
+      const range = `${PORT2 + 20}-${PORT2 + 21}`;
+      const o = await call(`network.openPorts --ports ${range}`, 120_000);
+      assert(o.ok, JSON.stringify(o));
+      const c = await call(`network.closePorts --ports ${range}`, 120_000);
+      assert(c.ok, JSON.stringify(c));
+      return `opened ${o.opened}, closed ${c.closed}`;
+    });
+    if (SSH.host) {
+      await check('network.checkServer over SSH', async () => {
+        const r = await call(`network.checkServer ${sshFlags()} --ports ${PORT2 + 30}-${PORT2 + 31}`, 180_000);
+        assert(typeof r.ok === 'boolean', JSON.stringify(r).slice(0, 200));
+        return `ok=${r.ok}${r.unproven ? ' (unproven here)' : ''} tcpBlocked ${r.tcpBlocked?.length ?? 0} udpBlocked ${r.udpBlocked?.length ?? 0}`;
+      });
+    }
   },
 
   async protocols() {
@@ -495,7 +570,7 @@ const phases = {
     ].join(' | '));
     const ok = await check('deploy.start --target remote --protocols wireguard,hysteria2 --hns', async () => {
       await sleep(TX_GAP_MS);
-      const j = await call(`deploy.start --target remote --moniker cli-rest --gb 0.002 --hr 0.001 --lease 0.003 --protocols wireguard,hysteria2 --port ${PORT2} --host ${PUBLIC_HOST} --country US --hns ${sshFlags()}`);
+      const j = await call(`deploy.start --target remote --moniker cli-rest --gb 0.002 --hr 0.001 --lease 0.003 --protocols wireguard,hysteria2 --port ${PORT2} --host ${PUBLIC_HOST} --country US --hns ${sshFlags()}${argv.includes('--skip-port-check') ? ' --skip-port-check' : ''}`);
       await waitDeploy(j.jobId);
       const all = await call('deploy.status');
       assert(all.some((f) => f.jobId === j.jobId), 'deploy.status without a job id does not list it');
@@ -792,7 +867,13 @@ const phases = {
     }));
     // These cannot succeed here: a clear refusal is the correct result.
     const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : [])]);
+    // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.
+    const notHere = new Set(String(opt('not-here', '')).split(',').filter(Boolean));
     for (const name of names) {
+      if (notHere.has(name)) {
+        console.log(`  SKIP  coverage: ${name}  - proven by another script on a real server (--not-here)`);
+        continue;
+      }
       await check(`coverage: ${name}`, async () => {
         const c = state.calls[name] ?? { ok: 0, refused: 0 };
         const ok = c.ok + (main[name] ?? 0);
