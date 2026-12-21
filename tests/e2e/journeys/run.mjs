@@ -35,12 +35,23 @@ for (const name of names) {
       entry.steps = t.results;
       try {
         await t.selfTest();
-        await run(t, { profile, width, height });
+        const ctx = {
+          profile, width, height, port: app.port,
+          /** Closes the app, runs `between` (e.g. damage a file in the profile), starts it again on the same profile. */
+          async relaunch(between) {
+            await app.close();
+            await between?.();
+            app = await launch({ exe, profile, port: port++, width, height, log: path.join(outDir, `app-${name}-${size}.log`) });
+            ctx.port = app.port;
+            t.attach(app.page);
+          },
+        };
+        await run(t, ctx);
         entry.ok = true;
       } catch (err) {
         entry.error = err.message;
         const shot = path.join(outDir, `${name}-${size}-FAILED.png`);
-        const r = await app.page.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
+        const r = await t.page.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
         if (r) fs.writeFileSync(shot, Buffer.from(r.data, 'base64'));
         console.log(`FAIL  ${name} ${size}: ${err.message}`);
       }

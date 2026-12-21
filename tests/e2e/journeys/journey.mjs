@@ -85,11 +85,42 @@ export async function launch({ exe, profile, port, width, height, log }) {
     try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page' && !/devtools/.test(t.url)); } catch { /* port not open yet */ }
   }
   if (!target) { child.kill('SIGKILL'); throw new Error(`no window on port ${port} (exit ${child.exitCode})`); }
+  const page = await open(target, width, height);
+  return { page, child, port, close: async () => { page.close(); child.kill('SIGTERM'); for (let i = 0; i < 20 && child.exitCode === null; i++) await sleep(250); if (child.exitCode === null) child.kill('SIGKILL'); } };
+}
+
+/** Drives one page target at the journey's window size, once the app's inspect hook is there. */
+async function open(target, width, height) {
   const page = await session(target.webSocketDebuggerUrl);
   await page.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   for (let i = 0; i < 120 && !(await page.js('!!window.__nmInspect').catch(() => false)); i++) await sleep(500);
   await page.settle().catch(() => 0);
-  return { page, child, close: async () => { page.close(); child.kill('SIGTERM'); for (let i = 0; i < 20 && child.exitCode === null; i++) await sleep(250); if (child.exitCode === null) child.kill('SIGKILL'); } };
+  return page;
+}
+
+/** The app pages on the port, each with what `probe` (a page-side expression) returns there. */
+export async function pages(port, probe) {
+  const list = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).filter((t) => t.type === 'page' && !/devtools/.test(t.url));
+  const out = [];
+  for (const target of list) {
+    const s = await session(target.webSocketDebuggerUrl).catch(() => null);
+    if (!s) continue;
+    const value = await s.js(probe, 5000).catch(() => undefined);
+    s.close();
+    out.push({ target, value });
+  }
+  return out;
+}
+
+/** Waits for a page target whose `probe` is truthy (the simulation's own view, say) and opens it. */
+export async function attachWhere(port, probe, { width, height, ms = 60000, what = probe } = {}) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const hit = (await pages(port, probe).catch(() => [])).find((p) => p.value);
+    if (hit) return open(hit.target, width, height);
+    await sleep(500);
+  }
+  throw new Error(`timed out (${ms / 1000} s) waiting for a page where ${what}`);
 }
 
 // ─── A journey's toolbox ───
@@ -100,6 +131,8 @@ export function journey({ page, outDir, size }) {
   const t = {
     page,
     results,
+    /** Drives another page from now on (the simulation view, or the app after a restart). */
+    attach(next) { page = next; t.page = next; },
     settle: () => page.js('window.__nmInspect.settle(8000)', 12000).catch(() => 0),
     /** Waits until a page-side expression is truthy. */
     async until(expr, what, ms = 30000) {
