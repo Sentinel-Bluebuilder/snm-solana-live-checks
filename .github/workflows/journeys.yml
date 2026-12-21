@@ -15,6 +15,10 @@ on:
         description: 'Window sizes'
         required: false
         default: '1024x640,1280x720'
+      os:
+        description: 'Which packaged app: linux, windows or all'
+        required: false
+        default: 'linux'
 
 permissions:
   contents: read
@@ -22,6 +26,7 @@ permissions:
 jobs:
   journeys:
     name: journeys (linux)
+    if: inputs.os == 'linux' || inputs.os == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -62,6 +67,50 @@ jobs:
         if: always()
         with:
           name: journeys-linux
+          path: |
+            ${{ runner.temp }}/journeys-out/*.png
+            ${{ runner.temp }}/journeys-out/results.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  journeys-windows:
+    name: journeys (windows)
+    if: inputs.os == 'windows' || inputs.os == 'all'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and package (win dir, fuses as shipped)
+        run: |
+          npm ci --foreground-scripts || { sleep 20; npm ci --foreground-scripts; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --win dir --publish never
+          ls "release/win-unpacked/Sentinel Node Manager Solana.exe"
+      - name: Run the journeys
+        env:
+          JOURNEYS: ${{ inputs.journeys }}
+          SIZES: ${{ inputs.sizes }}
+        run: |
+          ARGS=(--app "$GITHUB_WORKSPACE/release/win-unpacked/Sentinel Node Manager Solana.exe" --sizes "${SIZES:-1024x640,1280x720}" --out "$RUNNER_TEMP/journeys-out")
+          [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")
+          node tests/e2e/journeys/run.mjs "${ARGS[@]}"
+      - name: App log tail
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/journeys-out/app-*.log 2>/dev/null || echo "no app log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: journeys-windows
           path: |
             ${{ runner.temp }}/journeys-out/*.png
             ${{ runner.temp }}/journeys-out/results.json
