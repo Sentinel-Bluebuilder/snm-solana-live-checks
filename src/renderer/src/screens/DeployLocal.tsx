@@ -11,7 +11,7 @@ import { RelaySetup } from '../components/RelaySetup';
 import './system.css';
 import { readNetwork, readRelay, useNetwork } from '../store/network';
 import { useApp } from '../store/app';
-import { CheckRow, DeploymentCapacity, DeploymentPricing, DeploymentProtocolPicker, DEPLOY_MIN_DVPN, DEPLOY_MIN_SOL, PROTOCOL_OPTIONS, deployProtocols, nodePortCount, useMultiProtocol } from '../components/DeploymentForm';
+import { ALL_PROTOCOLS, CheckRow, DeploymentCapacity, DeploymentPricing, DeploymentProtocolPicker, DEPLOY_MIN_DVPN, DEPLOY_MIN_SOL, PROTOCOL_OPTIONS, deployProtocols, nodePortCount, useMultiProtocol } from '../components/DeploymentForm';
 import type { DockerOverview, LocalSystemReport, VpnServiceType } from '../../../shared/types';
 import { fixed, rich, t } from '../i18n';
 export { PROTOCOL_OPTIONS } from '../components/DeploymentForm';
@@ -36,7 +36,8 @@ export function DeployLocal() {
   const [moniker, setMoniker] = useState(defaultMoniker());
   const [nodeKey, setNodeKey] = useState<NodeKeyKind>('separate');
   const [service, setService] = useState<VpnServiceType>('wireguard');
-  const [services, setServices] = useState<VpnServiceType[]>(['wireguard']);
+  // Every protocol on by default, WireGuard the main one (owner 12-21).
+  const [services, setServices] = useState<VpnServiceType[]>(ALL_PROTOCOLS);
   const multiProtocol = useMultiProtocol();
   const [pricingUnit, setPricingUnit] = useState<PricingUnit>('tDVPN');
   const [gigabytePrice, setGigabytePrice] = useState('0.002');
@@ -63,6 +64,12 @@ export function DeployLocal() {
   const overlaps = (p: number) => [...localNodes, ...others].some((n) => p < n.port + (n.portCount ?? 5) && n.port < p + PORT_BLOCK);
   const suggestedPort = [20000, 20010, 20020, 20030, 20040, 20050].find((p) => !overlaps(p)) ?? 20100;
   const [port, setPort] = useState(suggestedPort);
+  // Until a port is typed, it follows the suggestion: the block grows when the protocol list arrives or changes
+  // (5 ports for one protocol, 11 for all six), and a first port picked for 5 may overlap another node at 11.
+  const [portTyped, setPortTyped] = useState(false);
+  useEffect(() => {
+    if (!portTyped) setPort(suggestedPort);
+  }, [portTyped, suggestedPort]);
   const used = localNodes.length + others.length;
   const atCap = used >= MAX_LOCAL_NODES;
   const nearCap = used >= MAX_LOCAL_NODES - 1 && !atCap;
@@ -267,7 +274,7 @@ export function DeployLocal() {
                 <input
                   type="number"
                   value={port || ''}
-                  onChange={(e) => setPort(Number(e.target.value))}
+                  onChange={(e) => { setPortTyped(true); setPort(Number(e.target.value)); }}
                   className="field-input"
                   aria-invalid={!portValid}
                 />

@@ -68,6 +68,7 @@ import { publishNodeSpecs } from './services/node-specs';
 import {
   startDeploy,
   cancelDeploy,
+  deployCapabilities,
   primeDeploySettings,
   getDeployProgress,
   listDeployProgress,
@@ -152,8 +153,6 @@ import {
 } from './services/cli-server';
 import { execFile, spawn } from 'node:child_process';
 import { MAIN_COMMANDS, runCommand } from './services/cli-registry';
-import { MULTI_PROTOCOL_READY } from './services/chain';
-import { PREBUILT_IMAGE_TAG } from './services/prebuilt-image';
 import { ownDockerOverview, stopAllSentinel } from './services/stop-all';
 import { inspectState } from './services/inspect/server';
 
@@ -583,7 +582,7 @@ export function registerIpcHandlers(): void {
   );
 
   // -- Deploy ----------------------------------------------------------------
-  ipcMain.handle(IPC.DEPLOY_CAPABILITIES, async () => ({ multiProtocol: MULTI_PROTOCOL_READY, imageTag: PREBUILT_IMAGE_TAG }));
+  ipcMain.handle(IPC.DEPLOY_CAPABILITIES, () => deployCapabilities());
   ipcMain.handle(IPC.DEPLOY_START, async (_e, req: DeployRequest) => {
     await paceRate('deploy-start', 5, 2); // 5 at once, then 2 a second; more wait their turn
     // The cleaned login is the one used: the address is trimmed here, and the deploy and the

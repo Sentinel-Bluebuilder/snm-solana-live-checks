@@ -39,6 +39,8 @@ const chainFake = {
   txs: new Map<string, ParsedTransactionWithMeta | null>(),
   txCalls: 0,
   sigCalls: 0,
+  /** Signatures whose read throws (refused, timed out) instead of answering. */
+  failing: new Set<string>(),
 };
 vi.mock('../../src/main/services/solana-client', () => ({
   RPC_QUERY_TIMEOUT_MS: 1000,
@@ -51,6 +53,7 @@ vi.mock('../../src/main/services/solana-client', () => ({
     },
     getParsedTransaction: async (sig: string) => {
       chainFake.txCalls++;
+      if (chainFake.failing.has(sig)) throw new Error('429 Too Many Requests');
       return chainFake.txs.get(sig) ?? null;
     },
   }),
@@ -192,6 +195,7 @@ describeLedger('reading the history from the chain', () => {
     }
     chainFake.txCalls = 0;
     chainFake.sigCalls = 0;
+    chainFake.failing.clear();
   }
 
   it('a second look fetches only the transaction that was missing, and files the same totals', async () => {
@@ -228,6 +232,22 @@ describeLedger('reading the history from the chain', () => {
     expect(calls).toBe(50 + 4); // 50 once, then only the missing one, 4 more looks; was 8 x 50 = 400 and never ending
     expect(e.pastNotRead([node.id])).toEqual([]);
     expect(e.lifetimeEarned(node.id)).toBe(25 * 1_000);
+  });
+
+  it('a transaction that only failed to answer is never given up on, and its earnings are filed once it answers', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    history(10);
+    chainFake.failing.add('t4'); // an earned withdrawal, refused on every look
+    for (let look = 1; look <= 8; look++) await pw.readPastOf(node.id, OP, NOW);
+    expect(e.pastNotRead([node.id]).map((n) => n.id)).toEqual([node.id]);
+    chainFake.failing.clear();
+    chainFake.txCalls = 0;
+    await pw.readPastOf(node.id, OP, NOW);
+    expect(chainFake.txCalls).toBe(1);
+    expect(e.pastNotRead([node.id])).toEqual([]);
+    expect(e.lifetimeEarned(node.id)).toBe(5 * 1_000);
   });
 
   it('the same answers as reading everything in one look', async () => {

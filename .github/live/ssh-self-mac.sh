@@ -33,11 +33,16 @@ if ! command -v colima >/dev/null; then
 fi
 rm -rf "$DL"
 
+# colima puts its VM under $XDG_CONFIG_HOME/colima when that is set; lanes.yml sets it to a deep workspace path and
+# lima's ssh socket path then passes macOS's 104-char UNIX_PATH_MAX (run 50772625702). Pin it to a short home.
+export COLIMA_HOME="$HOME/.colima"
+SOCK_PROBE="$COLIMA_HOME/_lima/colima/ssh.sock.1234567890123456"
+[ "${#SOCK_PROBE}" -lt 104 ] || { echo "::error::colima socket path too long: $SOCK_PROBE"; exit 1; }
 if ! docker info >/dev/null 2>&1; then
   colima start --vm-type vz --mount-type virtiofs --cpu "${COLIMA_CPU:-3}" --memory "${COLIMA_MEM_GB:-8}" --disk 60
 fi
 # root's docker (sudo -n docker) finds the VM through the default socket too, not only through HOME's context.
-sudo ln -sf "$HOME/.colima/default/docker.sock" /var/run/docker.sock
+sudo ln -sf "$COLIMA_HOME/default/docker.sock" /var/run/docker.sock
 
 # Remote Login. systemsetup needs Full Disk Access for its caller; launchctl does not.
 sudo systemsetup -setremotelogin on >/dev/null 2>&1 \

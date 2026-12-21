@@ -70,19 +70,21 @@ type ProtocolOption = {
   /** Brand logo when the app ships one; otherwise a Material icon. */
   logo?: string;
   icon?: string;
-  caption: Msg;
   blurb: Msg;
 };
 
 /** All six protocols the Solana dvpn program advertises (on-chain bitmask). */
 export const PROTOCOL_OPTIONS: ProtocolOption[] = [
-  { id: 'wireguard', label: 'WireGuard', logo: './brand/protocols/wireguard.svg', caption: msg('Kernel VPN over UDP'), blurb: msg('Fast, UDP, kernel VPN. The default.') },
-  { id: 'amneziawg', label: 'AmneziaWG', logo: './brand/protocols/amneziawg.svg', caption: msg('Obfuscated WireGuard'), blurb: msg('WireGuard with obfuscated handshakes.') },
-  { id: 'v2ray', label: 'V2Ray', logo: './brand/protocols/v2ray.png', caption: msg('WebSocket or gRPC'), blurb: msg('TLS proxy over WebSocket / gRPC.') },
-  { id: 'xray', label: 'Xray', logo: './brand/protocols/xray.svg', caption: msg('VLESS or VMess'), blurb: msg('Faster V2Ray fork (VLESS / VMess).') },
-  { id: 'openvpn', label: 'OpenVPN', logo: './brand/protocols/openvpn.svg', caption: msg('Broad device support'), blurb: msg('The classic, works almost everywhere.') },
-  { id: 'hysteria2', label: 'Hysteria2', logo: './brand/protocols/hysteria2.svg', caption: msg('QUIC transport'), blurb: msg('QUIC; built for lossy, long links.') },
+  { id: 'wireguard', label: 'WireGuard', logo: './brand/protocols/wireguard.svg', blurb: msg('Fast, UDP, kernel VPN. The default.') },
+  { id: 'amneziawg', label: 'AmneziaWG', logo: './brand/protocols/amneziawg.svg', blurb: msg('WireGuard with obfuscated handshakes.') },
+  { id: 'v2ray', label: 'V2Ray', logo: './brand/protocols/v2ray.png', blurb: msg('TLS proxy over WebSocket / gRPC.') },
+  { id: 'xray', label: 'Xray', logo: './brand/protocols/xray.svg', blurb: msg('Faster V2Ray fork (VLESS / VMess).') },
+  { id: 'openvpn', label: 'OpenVPN', logo: './brand/protocols/openvpn.svg', blurb: msg('The classic, works almost everywhere.') },
+  { id: 'hysteria2', label: 'Hysteria2', logo: './brand/protocols/hysteria2.svg', blurb: msg('QUIC; built for lossy, long links.') },
 ];
+
+/** Every protocol, WireGuard (the main one) first: what the deploy screens tick by default (owner 12-21). */
+export const ALL_PROTOCOLS: VpnServiceType[] = PROTOCOL_OPTIONS.map((option) => option.id);
 
 export function DeploymentProtocolPicker({ value, onChange, values, onChangeValues, compact = false, disabled = false }: {
   compact?: boolean;
@@ -151,13 +153,11 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
                 onChange={() => toggle(option.id)}
               />
               <span className="dl-choice-mark"><img src={option.logo} alt="" draggable={false} /></span>
+              {/* One line per tile on every screen, so all six line up (owner 12-21): what a protocol does is in the
+                  tooltip, and the main one is the highlighted tile and the "Main protocol" list below. */}
               <span className="dl-choice-copy">
                 <span>{t(option.label)}</span>
-                {!compact && (main ? (
-                  <small className="dl-choice-main" title={t('Older client apps connect with this one')}>{t('Main protocol')}</small>
-                ) : (
-                  <small>{t(option.caption)}</small>
-                ))}
+                {main && <span className="sr-only">{t('Main protocol')}</span>}
               </span>
             </label>
           );

@@ -6,7 +6,7 @@
 // PAGES=all calls every read handler the window's pages use (src/main/ipc.ts), each node's ones per node, every minute:
 //          every page open at once, the most a window can ask for.
 // AWAY=1   nobody at the computer (idle 1 h): the scheduler's away pace.
-// SETTINGS='{"…":…}' patches settings.json. OUT=<file> writes the RESULT line as JSON.
+// SETTINGS='{"…":…}' patches settings.json. OUT=<file> writes the RESULT line as JSON. SEED=normal fills the ledgers.
 // Everything is counted from here, so the same file measures any version of the app without changing it:
 // SQLite statements and commits, store.json writes, outside HTTP, IPC handler calls.
 import fs from 'node:fs';
@@ -91,7 +91,16 @@ function countStoreWrites(): void {
   });
 }
 
-const stats = async (): Promise<Record<string, unknown>> => (await direct(`${proxy}/stats`)).json() as Promise<Record<string, unknown>>;
+/** The harness's own calls to the proxy, asked once more: an idle kept-alive socket (after seeding) can be reset. */
+async function toProxy(route: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await direct(`${proxy}${route}`, init);
+  } catch (err) {
+    console.warn(`proxy ${route} asked again: ${(err as Error).message}`);
+    return direct(`${proxy}${route}`, { ...init, headers: { connection: 'close' } });
+  }
+}
+const stats = async (): Promise<Record<string, unknown>> => (await toProxy('/stats')).json() as Promise<Record<string, unknown>>;
 
 // ─── Every page open: the read handlers the window's pages call ───
 // IPC key names (src/shared/types.ts), arguments as the pages send them. A handler a version does not have is skipped and named in the result.
@@ -158,10 +167,26 @@ async function main(): Promise<void> {
   const owner = chain[0].owner;
   const mine = chain.filter((c) => c.owner === owner);
   const source = mine.length >= Math.min(count, 2) ? mine : chain;
+  // SEED=normal|large: the Earnings/Usage/payments ledgers of a busy operator (tools/report-simulation/seed.ts,
+  // 180 days), under the ids of these real devnet nodes. Chain reads stay real; page reads meet real-sized ledgers.
+  let ids: string[] = [];
+  if (process.env.SEED) {
+    const sim = (await import('../report-simulation/seed')) as { seed: (v: string) => Promise<{ nodes: Array<{ id: string }>; db: { prepare: (q: string) => { run: (...a: unknown[]) => { changes: number } } } }> };
+    const seeded = await sim.seed(process.env.SEED);
+    ids = seeded.nodes.map((n) => n.id);
+    // Only the nodes of this profile are scanned for payments: the simulated ones have made-up addresses, and
+    // scanning those would be chain work no real profile does.
+    const keep = ids.slice(0, count);
+    const dropped = seeded.db.prepare(`DELETE FROM earn_scan WHERE node_id NOT IN (${keep.map(() => '?').join(',') || "''"})`).run(...keep).changes;
+    console.log(`ledgers seeded: ${process.env.SEED}, ${ids.length} nodes, payment scans kept for ${keep.length} (${dropped} dropped)`);
+    // The seeding itself is not the app's work.
+    counted.sqlStatements = 0;
+    counted.sqlCommits = 0;
+  }
   const nodes = Array.from({ length: count }, (_, i) => {
     const c = source[i % source.length];
     return {
-      id: randomUUID(), name: `load-${i}`, moniker: `load-${i}`, target: 'local', status: 'online', createdAt: new Date().toISOString(),
+      id: ids[i] ?? randomUUID(), name: `load-${i}`, moniker: `load-${i}`, target: 'local', status: 'online', createdAt: new Date().toISOString(),
       operatorAddress: c.owner, balanceDVPN: 0, port: 20_000 + i * 5, nodePda: c.address, chainNodeId: c.nodeIdHex, registeredOnChain: true,
       serviceType: 'wireguard', gigabytePriceDVPN: 1, hourlyPriceDVPN: 1, leaseHourlyPriceDVPN: 1, remoteUrl: '203.0.113.1',
     };
@@ -170,7 +195,7 @@ async function main(): Promise<void> {
   const marks = Object.fromEntries(nodes.map((n) => [n.id, owner]));
   fs.writeFileSync(path.join(home, 'store.json'), JSON.stringify({ wallet, nodes, events: [], logs: {}, nodeBackups: {}, nodeWallets: marks, verifiedNodeWallets: marks }));
   countStoreWrites();
-  await direct(`${proxy}/reset`, { method: 'POST' });
+  await toProxy('/reset', { method: 'POST' });
 
   const nm = await import('../../src/main/services/node-manager');
   const w = await import('../../src/main/services/wallet');
@@ -211,7 +236,7 @@ async function main(): Promise<void> {
   const s = await stats();
   const mins = Number(s.minutes);
   const result = {
-    nodes: count, pages: pages || 'none', away, minutes: mins,
+    nodes: count, pages: pages || 'none', away, seed: process.env.SEED ?? 'none', minutes: mins,
     perMinute: +(Number(s.calls) / mins).toFixed(2), creditsPerMonth: Math.round((Number(s.credits) / mins) * 43_200),
     ...s,
     sqlStatementsPerMinute: +(counted.sqlStatements / mins).toFixed(1), sqlCommitsPerMinute: +(counted.sqlCommits / mins).toFixed(2),

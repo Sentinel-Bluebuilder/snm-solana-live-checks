@@ -8,7 +8,7 @@ import { MIcon } from '../components/MIcon';
 import { TrustServerKey, serverKeyChanged } from '../components/TrustServerKey';
 import { emptySecret, secretEntered, secretFields, SshSecret } from '../components/SshSecret';
 import { useApp } from '../store/app';
-import { CheckRow, DeploymentCapacity, DeploymentPricing, DeploymentProtocolPicker, deployProtocols, nodePortCount, useMultiProtocol } from '../components/DeploymentForm';
+import { ALL_PROTOCOLS, CheckRow, DeploymentCapacity, DeploymentPricing, DeploymentProtocolPicker, deployProtocols, nodePortCount, useMultiProtocol } from '../components/DeploymentForm';
 import type {
   SSHCredentials,
   SSHTestResult,
@@ -30,7 +30,8 @@ export function DeploySsh() {
     `dvpn-${Math.random().toString(36).slice(2, 6)}`,
   );
   const [service, setService] = useState<VpnServiceType>('wireguard');
-  const [services, setServices] = useState<VpnServiceType[]>(['wireguard']);
+  // Every protocol on by default, WireGuard the main one (owner 12-21).
+  const [services, setServices] = useState<VpnServiceType[]>(ALL_PROTOCOLS);
   const multiProtocol = useMultiProtocol();
   const portCount = nodePortCount(multiProtocol ? services : [service]);
   // First port of the node's 5-port block (api + service listeners).

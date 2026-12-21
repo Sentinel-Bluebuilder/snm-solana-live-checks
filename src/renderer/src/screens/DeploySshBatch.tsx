@@ -6,8 +6,8 @@ import { MIcon } from '../components/MIcon';
 import { TrustServerKey, serverKeyChanged } from '../components/TrustServerKey';
 import { useApp } from '../store/app';
 import { ProtocolTiles } from './DeployLocal';
-import { DeploymentProtocolPicker, deployProtocols, nodePortCount, useMultiProtocol, PROTOCOL_OPTIONS } from '../components/DeploymentForm';
-import { batchFunding, DEFAULT_PARALLEL, MAX_BATCH_ROWS, nextPortForHost, parseBatchCsv, PARALLEL_CHOICES, PUBLIC_RPC_BATCH_LIMIT, runHostPool, TEST_PARALLEL, usesOnlyPublicRpc } from '../lib/batch-pool';
+import { ALL_PROTOCOLS, DeploymentProtocolPicker, deployProtocols, nodePortCount, useMultiProtocol, PROTOCOL_OPTIONS } from '../components/DeploymentForm';
+import { batchFunding, DEFAULT_PARALLEL, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, PARALLEL_CHOICES, PUBLIC_RPC_BATCH_LIMIT, respacePorts, runHostPool, TEST_PARALLEL, usesOnlyPublicRpc } from '../lib/batch-pool';
 import { TablePager, usePager } from '../components/TablePager';
 import { InfoTip } from '../components/InfoTip';
 import './nodes.css';
@@ -56,7 +56,8 @@ export function DeploySshBatch() {
   // Shared deploy params.
   const [service, setService] = useState<VpnServiceType>('wireguard');
   const [nodeKey, setNodeKey] = useState<NodeKeyKind>('separate');
-  const [services, setServices] = useState<VpnServiceType[]>(['wireguard']);
+  // Every protocol on by default, WireGuard the main one (owner 12-21); the main-protocol list shows at once.
+  const [services, setServices] = useState<VpnServiceType[]>(ALL_PROTOCOLS);
   const multiProtocol = useMultiProtocol();
   const [gigabytePrice, setGigabytePrice] = useState('0.002');
   const [hourlyPrice, setHourlyPrice] = useState('0.001');
@@ -104,7 +105,12 @@ export function DeploySshBatch() {
     return (row.privateKeyOverride ?? '').trim().length > 0;
   };
 
-  const validRows = rows.filter((r) => r.host.trim() && r.username.trim() && r.moniker.trim().length >= 3 && r.nodePort >= 1024 && r.nodePort <= 65531);
+  // Nodes on the same server need separate port blocks; a new server starts again at 41000. The block grows with the
+  // protocols (5 ports for one, 11 for all six), so the highest first port and the overlap check follow it.
+  const blockSize = nodePortCount(multiProtocol ? services : [service]);
+  const overlapping = overlappingRowIds(rows, blockSize);
+  const portOk = (r: Row) => Number.isInteger(r.nodePort) && r.nodePort >= 1024 && r.nodePort <= maxFirstPort(blockSize) && !overlapping.has(r.id);
+  const validRows = rows.filter((r) => r.host.trim() && r.username.trim() && r.moniker.trim().length >= 3 && portOk(r));
   const credentialsValid = validRows.length > 0 && validRows.every(rowCredsValid);
   const priceError = pricesError([gigabytePrice, hourlyPrice]);
   const pricesValid = !priceError;
@@ -114,8 +120,6 @@ export function DeploySshBatch() {
   const closedRows = validRows.filter((r) => r.portsClosed && r.status === 'test-fail').length;
   const allTestedOk = validRows.length > 0 && toDeploy.length > 0 && validRows.every((r) => r.status === 'test-ok' || r.status === 'done' || r.portsClosed);
 
-  // Nodes on the same server need separate port blocks; a new server starts again at 41000.
-  const blockSize = nodePortCount(multiProtocol ? services : [service]);
   const portsOnHost = (list: readonly Row[], host: string) =>
     list.filter((r) => r.host.trim().toLowerCase() === host.trim().toLowerCase()).map((r) => r.nodePort);
   // A new row copies the last row's server (several nodes per server is the usual case), so it
@@ -129,7 +133,7 @@ export function DeploySshBatch() {
   const removeRow = (id: string) => setRows((prev) => (prev.length === 1 ? prev : prev.filter((r) => r.id !== id)));
 
   const importPaste = () => {
-    const maxNodePort = 65535 - blockSize + 1;
+    const maxNodePort = maxFirstPort(blockSize);
     const { lines, problems } = parseBatchCsv(paste, maxNodePort);
     if (problems.length > 0) {
       // Nothing is loaded and the text stays open, so the lines can be corrected in place.
@@ -175,6 +179,26 @@ export function DeploySshBatch() {
   /** Another server, port or address: what was tested no longer counts. */
   const editRow = (r: Row, patch: Partial<Row>) =>
     updateRow(r.id, { ...patch, ...(r.status === 'test-ok' || r.status === 'test-fail' ? { status: 'idle' as const, testMessage: undefined, portsClosed: false, skipPortCheck: false } : {}) });
+
+  // More protocols make every block bigger, and a server typed into a row may already carry other rows: rows that now
+  // clash move to that server's next free block. Rows deploying or deployed keep their ports. A port typed by hand is
+  // not moved; it is marked instead.
+  const hostsKey = rows.map((r) => `${r.id}:${r.host.trim().toLowerCase()}`).join('|');
+  useEffect(() => {
+    if (running) return;
+    const fixed = new Set<RowStatus>(['queued', 'deploying', 'done']);
+    const status = new Map(rows.map((r) => [r.id, r.status]));
+    const moved = respacePorts(rows, blockSize, (id) => !fixed.has(status.get(id) ?? 'idle'));
+    if (moved.size === 0) return;
+    setRows((prev) => prev.map((r) => {
+      const port = moved.get(r.id);
+      if (port === undefined) return r;
+      const retest = r.status === 'test-ok' || r.status === 'test-fail';
+      return { ...r, nodePort: port, ...(retest ? { status: 'idle' as const, testMessage: undefined, portsClosed: false, skipPortCheck: false } : {}) };
+    }));
+    // Only a change of block size or servers re-spaces; rows is read fresh inside.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [blockSize, hostsKey, running]);
 
   const testAll = async () => {
     const targets = rows.filter((r) => r.host.trim() && r.username.trim() && r.status !== 'done');
@@ -477,7 +501,7 @@ export function DeploySshBatch() {
           </div>
           {rows.slice(pager.rowStart, pager.rowEnd).map((r) => {
             const tone = statusTone(r.status);
-            const portValid = Number.isInteger(r.nodePort) && r.nodePort >= 1024 && r.nodePort <= 65531;
+            const portValid = portOk(r);
             const credSet = rowCredsValid(r);
             return (
               <div key={r.id} className="grid items-start px-2 py-1.5"
@@ -492,7 +516,7 @@ export function DeploySshBatch() {
                   onChange={(e) => updateRow(r.id, { moniker: e.target.value })} />
                 <input className="field-input text-xs" style={{ minWidth: 0 }} type="number" value={r.nodePort || ''}
                   onChange={(e) => editRow(r, { nodePort: Number(e.target.value) })}
-                  aria-invalid={!portValid} />
+                  aria-invalid={!portValid} title={overlapping.has(r.id) ? t('Ports overlap another node') : undefined} />
                 <input className="field-input mono-inline text-xs" style={{ minWidth: 0 }} value={r.remoteUrlOverride}
                   onChange={(e) => editRow(r, { remoteUrlOverride: e.target.value })}
                   placeholder={applyUrlPattern(remoteUrlPattern, r.host || t('host'), r.nodePort)} />

@@ -1182,7 +1182,9 @@ What the node image of this version can do.
 
 Usage: `deploy.capabilities`
 
-Returns `{ multiProtocol, imageTag }`.
+Returns `{ multiProtocol, imageTag, singleProtocolWhy? }`. `multiProtocol` is true only when a deploy started now may serve
+several protocols: the node image supports them and Settings uses the prebuilt image. When false, `singleProtocolWhy`
+says why.
 
 ### `deploy.status`
 

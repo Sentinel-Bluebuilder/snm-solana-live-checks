@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { batchFunding, MAX_BATCH_ROWS, nextPortForHost, parseBatchCsv, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
+import { batchFunding, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, respacePorts, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
+import { nodePortCount } from '../../src/shared/port-block';
 
 // ─── Batch deploy: several servers at once, never two deploys on one server ───
 
@@ -178,5 +179,40 @@ describe('parseBatchCsv', () => {
     const { lines, problems } = parseBatchCsv('1.1.1.1\r\n\r\n2.2.2.2, root, 22.5\r\n, root\r\n3.3.3.3, root, 22, a, 80\r\n4.4.4.4, root, , b, 65531', 65531);
     expect(lines.map((l) => l.host)).toEqual(['1.1.1.1', '4.4.4.4']);
     expect(problems.map((p) => [p.line, p.kind])).toEqual([[3, 'ssh-port'], [4, 'host'], [5, 'node-port']]);
+  });
+});
+
+// All six protocols are ticked by default on the batch screen (owner 12-21): an 11-port block, not 5.
+describe('port blocks when the protocols change', () => {
+  const ALL = nodePortCount(['wireguard', 'amneziawg', 'v2ray', 'xray', 'openvpn', 'hysteria2']);
+  const row = (id: string, host: string, nodePort: number) => ({ id, host, nodePort });
+
+  it('all six protocols take 11 ports, and the last first port moves down with them', () => {
+    expect(ALL).toBe(11);
+    expect(maxFirstPort(5)).toBe(65531);
+    expect(maxFirstPort(ALL)).toBe(65525);
+  });
+  it('two nodes 5 apart on one server overlap once the block is 11', () => {
+    const rows = [row('a', 'S1', 41000), row('b', 's1 ', 41005), row('c', 'other', 41000)];
+    expect(overlappingRowIds(rows, 5).size).toBe(0);
+    expect([...overlappingRowIds(rows, ALL)].sort()).toEqual(['a', 'b']);
+  });
+  it('rows without a server are never called overlapping', () => {
+    expect(overlappingRowIds([row('a', '', 41000), row('b', ' ', 41000)], ALL).size).toBe(0);
+  });
+  it('re-spacing moves only the later clashing row, to the next free block of that server', () => {
+    const moved = respacePorts([row('a', 's1', 41000), row('b', 's1', 41005), row('c', 's2', 41005)], ALL);
+    expect([...moved]).toEqual([['b', 41011]]);
+  });
+  it('a row that is deploying or deployed is never moved; the next one makes room around it', () => {
+    const moved = respacePorts([row('a', 's1', 41000), row('b', 's1', 41005), row('c', 's1', 41011)], ALL, (id) => id !== 'b');
+    expect(moved.get('b')).toBeUndefined();
+    expect(moved.get('c')).toBe(41022);
+  });
+  it('a port too high for the bigger block moves down to a free one', () => {
+    expect(respacePorts([row('a', 's1', 65530)], ALL).get('a')).toBe(41000);
+  });
+  it('nothing moves when nothing clashes', () => {
+    expect(respacePorts([row('a', 's1', 41000), row('b', 's1', 41011)], ALL).size).toBe(0);
   });
 });

@@ -42,6 +42,7 @@ import { forgetHostKey } from './host-keys';
 import {
   startDeploy,
   cancelDeploy,
+  deployCapabilities,
   primeDeploySettings,
   getDeployProgress,
   listDeployProgress,
@@ -107,8 +108,7 @@ import {
 } from './node-manager';
 import { ownDockerOverview, stopAllSentinel } from './stop-all';
 import { autoSweepTestChannels, sweepTestChannels, testEscrowStatus } from './test-channels';
-import { MULTI_PROTOCOL_READY, PROTOCOLS, parseProtocolList } from './chain';
-import { PREBUILT_IMAGE_TAG } from './prebuilt-image';
+import { PROTOCOLS, parseProtocolList } from './chain';
 import { publishNodeSpecs, readPublishedSpecs } from './node-specs';
 import { listEvents } from './events';
 import { AppLockedError, isLocked, sealText } from './app-password';
@@ -1166,7 +1166,7 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     summary: 'What the node image of this version can do.',
     usage: 'deploy.capabilities',
     args: [],
-    exec: async () => ({ multiProtocol: MULTI_PROTOCOL_READY, imageTag: PREBUILT_IMAGE_TAG }),
+    exec: () => deployCapabilities(),
   },
   {
     name: 'deploy.status',

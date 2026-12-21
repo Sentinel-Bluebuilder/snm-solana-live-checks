@@ -95,7 +95,8 @@ async function signaturesBefore(address: string, before: number): Promise<{ sigs
  * Read the history of one node key and file it. Returns the rows added.
  * Each transaction is fetched once (earnings.ts `keepPastTx`): a later look fetches only the ones still missing and
  * files the whole history again from what is kept, so payouts are still held to what was earned before them.
- * After `TRIES` looks a transaction the server no longer has (old devnet blocks are dropped) is left out for good,
+ * After `TRIES` looks that each found it missing, a transaction the server no longer has (old devnet blocks are
+ * dropped) is left out for good; one that only failed to answer (refused, timed out) is always asked again,
  * instead of reading the whole history again every 10 minutes forever. A key over `MOST` transactions has its
  * oldest left out by design: that history counts as read too.
  */
@@ -103,7 +104,10 @@ export async function readPastOf(nodeId: string, operator: string, firstAt: numb
   const { sigs } = await signaturesBefore(operator, firstAt);
   const kept = pastTxRead(sigs.map((s) => s.signature));
   const fresh: Array<[string, PastMove[]]> = [];
-  let missing = 0;
+  /** null from the server: it no longer has the transaction. */
+  let gone = 0;
+  /** No answer (refused, timed out): always asked again, never given up on. */
+  let failed = 0;
   await Promise.all(sigs.filter((s) => !kept.has(s.signature)).map((s) => oneAtATime(async () => {
     try {
       const tx = await withRetry(
@@ -111,20 +115,20 @@ export async function readPastOf(nodeId: string, operator: string, firstAt: numb
         'node key transaction',
       );
       if (!tx) {
-        missing++;
+        gone++;
         return;
       }
       fresh.push([s.signature, movesOfTx(tx, operator, s.signature)]);
     } catch (err) {
-      missing++;
+      failed++;
       log.debug('node key transaction unreadable, read again later', { nodeId, sig: s.signature, err: (err as Error).message });
     }
   })));
   keepPastTx(fresh);
   const moves = [...[...kept.values()].flat(), ...fresh.flatMap(([, m]) => m)];
-  const tries = missing ? pastTry(nodeId) : 0;
-  const whole = missing === 0 || tries >= TRIES;
-  if (missing && whole) log.warn('earlier withdrawals: transactions the server no longer has are left out', { nodeId, missing, transactions: sigs.length });
+  const tries = gone && !failed ? pastTry(nodeId) : 0;
+  const whole = !failed && (!gone || tries >= TRIES);
+  if (gone && whole) log.warn('earlier withdrawals: transactions the server no longer has are left out', { nodeId, gone, transactions: sigs.length });
   const added = recordPastMoves(nodeId, moves, whole);
   if (added || fresh.length) log.info('earlier withdrawals filed', { nodeId, transactions: sigs.length, fetched: fresh.length, added, complete: whole });
   return added;

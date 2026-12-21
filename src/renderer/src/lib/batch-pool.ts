@@ -101,6 +101,62 @@ export function nextPortForHost(taken: readonly number[], blockSize: number): nu
   return FIRST_NODE_PORT;
 }
 
+/** Highest first port a block fits under: 65535 is the last port, so a bigger block starts lower. */
+export function maxFirstPort(blockSize: number): number {
+  return 65535 - blockSize + 1;
+}
+
+export interface PortRow {
+  id: string;
+  host: string;
+  nodePort: number;
+}
+
+const hostKey = (host: string) => host.trim().toLowerCase();
+
+/** Rows whose port blocks overlap another row on the same server (rows without a server are not compared). */
+export function overlappingRowIds(rows: readonly PortRow[], blockSize: number): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < rows.length; i++) {
+    for (let j = i + 1; j < rows.length; j++) {
+      const a = rows[i];
+      const b = rows[j];
+      if (!hostKey(a.host) || hostKey(a.host) !== hostKey(b.host)) continue;
+      if (a.nodePort < b.nodePort + blockSize && b.nodePort < a.nodePort + blockSize) {
+        out.add(a.id);
+        out.add(b.id);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * New first ports for rows whose block now overlaps an earlier row on the same server, or no longer fits under 65535:
+ * more protocols make every block bigger (5 ports for one protocol, 11 for all six), and a server typed into a row
+ * may already carry other rows. Earlier rows keep their ports; `movable` says which rows may move (not ones deploying
+ * or deployed). Returns only the rows that move.
+ */
+export function respacePorts(rows: readonly PortRow[], blockSize: number, movable: (id: string) => boolean = () => true): Map<string, number> {
+  const moved = new Map<string, number>();
+  const taken = new Map<string, number[]>();
+  for (const row of rows) {
+    const key = hostKey(row.host);
+    if (!key) continue;
+    const used = taken.get(key) ?? [];
+    const clash = used.some((p) => row.nodePort < p + blockSize && p < row.nodePort + blockSize);
+    const tooHigh = row.nodePort > maxFirstPort(blockSize);
+    let port = row.nodePort;
+    if ((clash || tooHigh) && movable(row.id)) {
+      port = nextPortForHost(used, blockSize);
+      moved.set(row.id, port);
+    }
+    used.push(port);
+    taken.set(key, used);
+  }
+  return moved;
+}
+
 /** Above this many nodes in one batch, the free public devnet RPC rate-limits the deploys. */
 export const PUBLIC_RPC_BATCH_LIMIT = 20;
 const PUBLIC_RPC_HOSTS = ['api.devnet.solana.com'];

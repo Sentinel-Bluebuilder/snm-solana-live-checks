@@ -160,6 +160,19 @@ export function defaultLocalHost(): string {
 /** One server however its address was typed: the deploy lock and the port overlap check must agree (audit 19). */
 export const sameServer = (a: string | undefined, b: string | undefined): boolean => !!a?.trim() && a.trim().toLowerCase() === b?.trim().toLowerCase();
 
+/**
+ * What a deploy started now can do. Several protocols need the multi-protocol node image, and one the app can check
+ * (prebuilt): the deploy screens and the CLI offer exactly what startDeploy accepts. Before, a source-built image was
+ * offered several protocols and every such deploy was refused.
+ */
+export async function deployCapabilities(): Promise<{ multiProtocol: boolean; imageTag: string; singleProtocolWhy?: string }> {
+  if (!MULTI_PROTOCOL_READY) return { multiProtocol: false, imageTag: PREBUILT_IMAGE_TAG, singleProtocolWhy: 'This version runs one protocol per node.' };
+  if (process.env.SNM_MULTI_PROTOCOL !== '1' && (await getSettings()).nodeImageSource === 'source') {
+    return { multiProtocol: false, imageTag: PREBUILT_IMAGE_TAG, singleProtocolWhy: `Several protocols need the prebuilt node image ${MULTI_PROTOCOL_MIN_IMAGE} or later; Settings uses a source-built image.` };
+  }
+  return { multiProtocol: true, imageTag: PREBUILT_IMAGE_TAG };
+}
+
 export async function startDeploy(req: DeployRequest, onProgress: ProgressFn): Promise<{ jobId: string; nodeId: string }> {
   const lockKey = req.target === 'remote' ? `remote:${req.ssh?.host.trim().toLowerCase() ?? ''}` : 'local';
   if (starting.has(lockKey)) throw new Error('A deployment is already being prepared on this host.');
