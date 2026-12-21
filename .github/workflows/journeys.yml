@@ -148,6 +148,7 @@ jobs:
         env:
           JOURNEYS: ${{ inputs.journeys }}
           SIZES: ${{ inputs.sizes }}
+          JOURNEY_NO_DOCKER: '1'
         run: |
           ARGS=(--app "$GITHUB_WORKSPACE/release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana" --sizes "${SIZES:-1024x640,1280x720}" --out "$RUNNER_TEMP/journeys-out")
           [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")

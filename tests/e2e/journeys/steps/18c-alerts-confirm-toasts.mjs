@@ -85,7 +85,16 @@ export async function run(t, ctx) {
   // ─── Manage Docker: advice that works, a harmless question, toasts ───
   await t.click('Manage Docker', { sel: '.nav-item' });
   await t.until(`!!document.querySelector('.docker-console') || !!document.querySelector('.docker-page')`, 'Manage Docker page', 60000);
-  if (!(await t.page.js(`!!document.querySelector('.docker-console')`))) throw new Error('Manage Docker says Docker is off, but this runner has Docker running');
+  const consoleShown = await t.page.js(`!!document.querySelector('.docker-console')`);
+  // The macOS journeys runner has no Docker (journeys.yml sets JOURNEY_NO_DOCKER=1 there): check the Docker-off page
+  // instead. Clean up and its toasts are shared renderer code, covered by the Linux and Windows rows.
+  if (process.env.JOURNEY_NO_DOCKER === '1') {
+    if (consoleShown) throw new Error('JOURNEY_NO_DOCKER=1 but Manage Docker shows Docker running');
+    await t.check('docker off page', { keep: true });
+    console.log('skip  Clean up question and toasts: no Docker on this runner (JOURNEY_NO_DOCKER=1)');
+    return;
+  }
+  if (!consoleShown) throw new Error('Manage Docker says Docker is off, but this runner has Docker running');
   await t.until(`[...document.querySelectorAll('.docker-console button')].some((b) => b.textContent.includes('Stop all'))`, 'Stop all button', 20000);
   const stopAll = await t.page.js(`(() => { const b = [...document.querySelectorAll('.docker-console button')].find((e) => e.textContent.includes('Stop all')); return { disabled: b.disabled, title: b.title }; })()`);
   if (!stopAll.disabled || stopAll.title !== 'No node is running.') throw new Error(`with no node running, Stop all must be held back and say why: ${JSON.stringify(stopAll)}`);
