@@ -1,0 +1,112 @@
+name: Quick checks
+
+# Campaign phase 6 (memory/FINAL-TEST-PLAN.md section 6): screen checks on the PACKAGED Linux app through
+# `npm run inspect` (tools/inspect/run.mjs --app). Simulation data only: no wallet, no secret, nothing reaches the chain.
+#  - speed:   every page with the 128-node (normal) and 1,100-node (large) data sets, both sizes; a page that
+#             takes over 2 s to open and settle fails the run.
+#  - screens: every page x 1024x640 and 1280x720 x 11 languages, one job per theme; a screen that does not open,
+#             settle, resize or capture fails the run (design notes are kept in problems.txt, report only).
+on:
+  workflow_dispatch:
+    inputs:
+      checks:
+        description: 'speed, screens or all'
+        required: false
+        default: 'all'
+      langs:
+        description: 'Languages for the screens check (comma list or all)'
+        required: false
+        default: 'all'
+      max_ms:
+        description: 'Page open limit in ms for the speed check'
+        required: false
+        default: '2000'
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: ${{ matrix.check }} (${{ matrix.theme }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { check: speed, theme: 'dark' }
+          - { check: screens, theme: 'dark' }
+          - { check: screens, theme: 'light' }
+    steps:
+      - name: Skip unasked check
+        id: want
+        env:
+          CHECKS: ${{ inputs.checks }}
+          CHECK: ${{ matrix.check }}
+        run: |
+          if [ "$CHECKS" = all ] || [[ ",$CHECKS," == *",$CHECK,"* ]]; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "run=0" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.want.outputs.run == '1'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.want.outputs.run == '1'
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and package (linux dir, fuses as shipped)
+        if: steps.want.outputs.run == '1'
+        run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --linux dir --publish never
+          ls release/linux-unpacked/sentinel-node-manager-solana
+      - name: Display
+        if: steps.want.outputs.run == '1'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+      - name: Inspect
+        if: steps.want.outputs.run == '1'
+        env:
+          CHECK: ${{ matrix.check }}
+          THEME: ${{ matrix.theme }}
+          LANGS: ${{ inputs.langs }}
+          MAX_MS: ${{ inputs.max_ms }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/inspect-data"
+          ARGS=(--app "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana" --user-data-dir "$RUNNER_TEMP/inspect-data" --sizes 1024x640,1280x720 --themes "$THEME" --mask)
+          if [ "$CHECK" = speed ]; then ARGS+=(--data normal,large --max-ms "${MAX_MS:-2000}"); else ARGS+=(--data normal --langs "${LANGS:-all}"); fi
+          cat > "$RUNNER_TEMP/run.sh" <<SH
+          eval "\$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          xvfb-run -a -s "-screen 0 1400x900x24" node tools/inspect/run.mjs $(printf '%q ' "${ARGS[@]}")
+          SH
+          dbus-run-session -- bash "$RUNNER_TEMP/run.sh" | tee "$RUNNER_TEMP/inspect.txt"
+          exit "${PIPESTATUS[0]}"
+      - name: Summary
+        if: always() && steps.want.outputs.run == '1'
+        run: |
+          {
+            echo "### ${{ matrix.check }} (${{ matrix.theme }})"
+            grep -E '^[0-9]+ screens' "$RUNNER_TEMP/inspect.txt" || echo "no total line"
+            echo '```'
+            grep -E '^FAIL|^BLOCKING' "$RUNNER_TEMP/inspect.txt" | head -60 || true
+            cat "$RUNNER_TEMP"/inspect-data/inspect/*/failures.txt 2>/dev/null | head -60 || true
+            echo '```'
+            echo "Slowest pages:"
+            echo '```'
+            grep -E '^ok ' "$RUNNER_TEMP/inspect.txt" | awk '{print $3, $2}' | sort -rn | head -10 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.want.outputs.run == '1'
+        with:
+          name: quick-${{ matrix.check }}-${{ matrix.theme }}
+          path: |
+            ${{ runner.temp }}/inspect-data/inspect/*/report.json
+            ${{ runner.temp }}/inspect-data/inspect/*/problems.txt
+            ${{ runner.temp }}/inspect-data/inspect/*/failures.txt
+            ${{ runner.temp }}/inspect.txt
+          if-no-files-found: warn
+          retention-days: 14

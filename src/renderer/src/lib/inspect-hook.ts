@@ -21,10 +21,14 @@ const frame = () => new Promise<void>(resolve => {
 /**
  * Resolves when no app read is pending, fonts are loaded and the page structure has not changed for two frames.
  * Text and attribute changes count only in the first 1.5 s: clocks, "x s ago" and charts tick for ever.
- * `quiet` says whether everything was still at the end.
+ * `quiet` says whether everything was still at the end. `readyMs` = from `since` (default: the call) to the first
+ * check that found no read pending and no skeleton, after two frames: when a user sees the page's data.
+ * Unlike `ms` it has no 1.5 s floor from ticking clocks, so it is the number a page-speed limit is held to.
  */
-async function settle(timeoutMs = 10_000): Promise<{ settled: boolean; quiet: boolean; ms: number }> {
+async function settle(timeoutMs = 10_000, since?: number): Promise<{ settled: boolean; quiet: boolean; ms: number; readyMs: number | null }> {
   const started = performance.now();
+  let readyAt: number | null = null;
+  const readyMs = () => readyAt === null ? null : Math.round(readyAt - (since ?? started));
   let changed = performance.now();
   let ticked = performance.now();
   const observer = new MutationObserver(list => {
@@ -37,17 +41,18 @@ async function settle(timeoutMs = 10_000): Promise<{ settled: boolean; quiet: bo
   try {
     await document.fonts.ready;
     for (;;) {
-      if (performance.now() - started > timeoutMs) return { settled: false, quiet: false, ms: Math.round(performance.now() - started) };
+      if (performance.now() - started > timeoutMs) return { settled: false, quiet: false, ms: Math.round(performance.now() - started), readyMs: readyMs() };
       const pending = window.api.inspect.pending();
       const mark = changed;
       await frame();
       await frame();
       const skeleton = !!document.querySelector('.er-skeleton, .skeleton, [aria-busy="true"]');
+      if (readyAt === null && pending === 0 && window.api.inspect.pending() === 0 && !skeleton) readyAt = performance.now();
       // Page fades and slides end where a user sees them. A hidden window never advances them, so they are
       // finished here; endless ones (spinners, the globe) are left alone.
       finishAnimations();
       if (pending === 0 && window.api.inspect.pending() === 0 && mark === changed && !skeleton) {
-        return { settled: true, quiet: performance.now() - ticked > 50, ms: Math.round(performance.now() - started) };
+        return { settled: true, quiet: performance.now() - ticked > 50, ms: Math.round(performance.now() - started), readyMs: readyMs() };
       }
       await new Promise(r => setTimeout(r, 30));
     }
@@ -91,15 +96,17 @@ export function installInspectHook(): void {
         useApp.getState().navigate({ name: next.name === 'help' ? 'settings' : 'help' } as Route);
         await frame();
       }
+      const navigated = performance.now();
       useApp.getState().navigate(next);
       // The router must hold the page asked for before anything is measured.
       for (let i = 0; i < 100 && JSON.stringify(useApp.getState().route) !== wanted; i++) await frame();
-      let result = await settle();
+      let result = await settle(10_000, navigated);
       if (click) {
         const button = document.querySelectorAll<HTMLElement>(click.selector)[click.index];
         if (!button) throw new Error(`Tab ${click.index + 1} not found in ${click.selector}`);
+        const clicked = performance.now();
         button.click();
-        result = await settle();
+        result = await settle(10_000, clicked);
       }
       const shown = useApp.getState().route;
       const active = document.querySelector('nav [aria-current="page"], aside [aria-current="page"], .nav-item.active, .nav-item.is-active');
