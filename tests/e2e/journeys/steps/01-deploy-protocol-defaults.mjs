@@ -74,10 +74,11 @@ export async function run(t, ctx) {
   }
   await pickMain(t, 'xray');
   p = await picker(t, 'local');
-  if (p.primary !== 'xray' || p.list?.value !== 'xray' || p.checked[0] !== 'xray') throw new Error('the list must set the main protocol: ' + JSON.stringify(p));
+  // Tiles keep their places; the chosen order (main first) is the list's order.
+  if (p.primary !== 'xray' || p.list?.value !== 'xray' || p.list?.options[0] !== 'xray') throw new Error('the list must set the main protocol: ' + JSON.stringify(p));
   await tile(t, 'WireGuard'); // ticked again: joins at the end, main unchanged
   p = await picker(t, 'local');
-  if (p.primary !== 'xray' || p.checked.at(-1) !== 'wireguard') throw new Error('ticking again must not move the main: ' + JSON.stringify(p));
+  if (p.primary !== 'xray' || p.list?.options.at(-1) !== 'wireguard' || p.list?.options.length !== 6) throw new Error('ticking again must not move the main: ' + JSON.stringify(p));
   for (const name of ['AmneziaWG', 'V2Ray', 'OpenVPN', 'Hysteria2', 'WireGuard']) await tile(t, name);
   p = await picker(t, 'local');
   if (p.checked.join() !== 'xray' || p.list || p.disabled.join() !== 'xray') {
