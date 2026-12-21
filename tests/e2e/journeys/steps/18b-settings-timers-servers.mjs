@@ -102,8 +102,11 @@ export async function run(t, ctx) {
   await t.check('settings image download');
 
   // ─── Docker off: a socket nobody answers on ───
-  const sock = path.join(path.dirname(ctx.profile), `dead-docker-${process.pid}-${ctx.width}.sock`);
-  fs.rmSync(sock, { force: true });
+  // Windows has no socket files (listen on one is EACCES) and the app accepts only a named pipe there.
+  const sock = process.platform === 'win32'
+    ? `\\\\.\\pipe\\dead-docker-${process.pid}-${ctx.width}`
+    : path.join(path.dirname(ctx.profile), `dead-docker-${process.pid}-${ctx.width}.sock`);
+  if (process.platform !== 'win32') fs.rmSync(sock, { force: true });
   const dead = net.createServer((c) => c.destroy());
   await new Promise((ok, no) => { dead.once('error', no); dead.listen(sock, ok); });
   try {
@@ -160,6 +163,6 @@ export async function run(t, ctx) {
     await save(t, { dockerSocket: '' }, 'Docker socket automatic');
   } finally {
     dead.close();
-    fs.rmSync(sock, { force: true });
+    if (process.platform !== 'win32') fs.rmSync(sock, { force: true });
   }
 }
