@@ -36,11 +36,16 @@ rm -rf "$DL"
 # colima puts its VM under $XDG_CONFIG_HOME/colima when that is set; lanes.yml sets it to a deep workspace path and
 # lima's ssh socket path then passes macOS's 104-char UNIX_PATH_MAX (run 50772625702). Pin it to a short home.
 export COLIMA_HOME="$HOME/.colima"
+# colima only honours COLIMA_HOME when the directory already exists (else it falls back to XDG_CONFIG_HOME):
+# run 50784143359 still put the VM under the workspace. Create it, and hide XDG_CONFIG_HOME from colima too.
+mkdir -p "$COLIMA_HOME"
 SOCK_PROBE="$COLIMA_HOME/_lima/colima/ssh.sock.1234567890123456"
 [ "${#SOCK_PROBE}" -lt 104 ] || { echo "::error::colima socket path too long: $SOCK_PROBE"; exit 1; }
 if ! docker info >/dev/null 2>&1; then
-  colima start --vm-type vz --mount-type virtiofs --cpu "${COLIMA_CPU:-3}" --memory "${COLIMA_MEM_GB:-8}" --disk 60
+  env -u XDG_CONFIG_HOME colima start --vm-type vz --mount-type virtiofs --cpu "${COLIMA_CPU:-3}" \
+    --memory "${COLIMA_MEM_GB:-8}" --disk 60
 fi
+[ -S "$COLIMA_HOME/default/docker.sock" ] || { echo "::error::colima socket not under $COLIMA_HOME"; ls -la "$COLIMA_HOME"; exit 1; }
 # root's docker (sudo -n docker) finds the VM through the default socket too, not only through HOME's context.
 sudo ln -sf "$COLIMA_HOME/default/docker.sock" /var/run/docker.sock
 
