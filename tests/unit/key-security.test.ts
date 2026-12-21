@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   // A promise since Electron 44.
   read: (): Promise<string> => Promise.resolve(h.text),
   handlers: new Map<string, (...a: unknown[]) => unknown>(),
+  partitions: new Map<string, object>(),
   request: undefined as undefined | ((w: unknown, p: string, cb: (ok: boolean) => void) => void),
 }));
 vi.mock('electron', () => ({
@@ -15,7 +16,7 @@ vi.mock('electron', () => ({
   BrowserWindow: { getAllWindows: () => [] },
   clipboard: { readText: () => h.read(), clear: () => { h.text = ''; } },
   ipcMain: { handle: (c: string, f: (...a: unknown[]) => unknown) => { h.handlers.set(c, f); } },
-  session: { defaultSession: { setPermissionRequestHandler: (f: typeof h.request) => { h.request = f; }, setPermissionCheckHandler: () => undefined } },
+  session: { fromPartition: (name: string) => h.partitions.get(name) ?? h.partitions.set(name, { name }).get(name), defaultSession: { setPermissionRequestHandler: (f: typeof h.request) => { h.request = f; }, setPermissionCheckHandler: () => undefined } },
 }));
 vi.mock('../../src/main/services/logger', () => ({ log: { debug: vi.fn(), warn: vi.fn(), info: vi.fn(), error: vi.fn() } }));
 
@@ -101,6 +102,17 @@ describe('only the app window may call the app', () => {
     for (const f of [null, { url: 'https://example.com', parent: null }, { url: own, parent: {} }]) {
       expect(() => call(f)).toThrow('Window unavailable');
     }
+  });
+
+  it('answers a live-only call from the simulation with the simulation text, and never runs it', () => {
+    guard.guardIpc({ file });
+    let ran = false;
+    ipcMain.handle('node:remove', () => { ran = true; return 'removed'; });
+    const sim = session.fromPartition('node-manager-samples');
+    const call = (senderFrame: unknown) => h.handlers.get('node:remove')!({ senderFrame, sender: { session: sim } });
+    expect(() => call({ url: own, parent: null })).toThrow('This action is unavailable in simulation.');
+    for (const f of [null, { url: 'https://example.com', parent: null }, { url: own, parent: {} }]) expect(() => call(f)).toThrow('Window unavailable');
+    expect(ran).toBe(false);
   });
 
   it('gives the window the clipboard and nothing else', () => {

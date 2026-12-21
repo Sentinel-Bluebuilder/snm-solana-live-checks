@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import { IPC } from '../../shared/types';
-import { isAppPage } from './window-guard';
+import { isAppPage, SAMPLE_PARTITION } from './window-guard';
 import { log } from './logger';
 import { SampleReadQueue } from './simulation-queue';
 
@@ -72,7 +72,7 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
   const output = path.join(app.getAppPath(), 'out');
   const view = new WebContentsView({ webPreferences: {
     preload: path.join(output, 'preload/index.cjs'), sandbox: true, contextIsolation: true,
-    nodeIntegration: false, partition: 'node-manager-samples', additionalArguments: ['--sample-node-data'],
+    nodeIntegration: false, partition: SAMPLE_PARTITION, additionalArguments: ['--sample-node-data'],
   } });
   const contents = view.webContents;
   const url = sender.getURL();

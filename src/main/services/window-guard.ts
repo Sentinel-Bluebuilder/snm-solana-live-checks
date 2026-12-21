@@ -9,6 +9,9 @@ const WHILE_LOCKED = new Set<string>([
   IPC.SECURITY_STATUS, IPC.SECURITY_UNLOCK, IPC.SECURITY_FORGET_PASSWORD, IPC.SYSTEM_SET_LANGUAGE, IPC.SYSTEM_LOW_GRAPHICS,
 ]);
 
+/** The simulation view's own session. Its page may only reach the sample reads it registers itself. */
+export const SAMPLE_PARTITION = 'node-manager-samples';
+
 // Rules 5, 13 and 17 of Electron's security checklist (electron/electron docs/tutorial/security.md).
 
 /** True only for the app's own page: the built index.html, or the dev server while developing. */
@@ -34,6 +37,10 @@ export function guardIpc(page: { file: string; devUrl?: string }): void {
   const handle = ipcMain.handle.bind(ipcMain);
   ipcMain.handle = (channel, listener) => handle(channel, (event: IpcMainInvokeEvent, ...args: unknown[]) => {
     const frame = event.senderFrame;
+    // A channel the simulation does not answer falls through to here: refuse it in words the user understands.
+    if (event.sender.session === session.fromPartition(SAMPLE_PARTITION) && frame && !frame.parent && isAppPage(frame.url, page)) {
+      throw new Error('This action is unavailable in simulation.');
+    }
     if (event.sender.session !== session.defaultSession || !frame || frame.parent || !isAppPage(frame.url, page)) {
       log.warn('refused a call that did not come from the app window', { channel });
       throw new Error('Window unavailable');
