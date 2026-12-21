@@ -2,7 +2,18 @@
 //
 //   node tests/e2e/campaign/measure-lane.mjs --keyfile K --public-ip IP --lane N --proxy http://172.17.0.1:18899
 //        --counts FILE --cdp 9333 --out measure-lane-N.json [--looking-min 15] [--sessions 6] [--collect-min 15]
-//        [--away-min 25]
+//        [--away-min 25] [--variant one|full|history|upgrade|soak]
+//
+// Variants (both sides of a pair always run the same one):
+//   one      the phases below, one local node (eff1, eff2)
+//   full     2 local nodes; adds faults (the app's server refuses 429, 503, then hangs, then recovers; the node and
+//            client keep theirs) and hidden (window closed to the tray 20 min, then shown again: one read on return)
+//   history  a node over SSH on this runner builds a history (paid sessions + withdrawals), then a NEW computer:
+//            empty profile, same wallet, the server reconnected (nodes.adopt). Counts the app's first read of the
+//            node's earlier withdrawals and checks the ledger it files equals the one the first computer kept
+//   upgrade  the old app (--start-old) earns and withdraws, the new one opens the same profile, then the old again:
+//            the ledger is equal at each switch, the node stays online, no database or ledger error in the log
+//   soak     one node, paid sessions, then --soak-min (240) with nobody there: calls per hour, memory, file sizes
 //
 // The REAL app (Electron under Xvfb, loaded with tools/rpc-load/app-count.cjs) with a real node in Docker on this
 // runner and a real paying client, on devnet. Every RPC call of the app, the node and the test client goes through
@@ -41,6 +52,25 @@ const SESSIONS = Number(opt('sessions', '6'));
 const COLLECT_MIN = Number(opt('collect-min', '15'));
 const AWAY_MIN = Number(opt('away-min', '25'));
 const PORT = Number(opt('port', '47000'));
+const VARIANT = opt('variant', 'one');
+const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : '1'));
+const SSH_USER = opt('ssh-user');
+const SSH_KEY = opt('ssh-key');
+/** Scripts of lanes.yml: stop the app cleanly, start it (new), start the old app on the same profile. */
+const STOP_APP = opt('stop-app');
+const START_APP = opt('start-app');
+const START_OLD = opt('start-old');
+/** The app's profile folder (XDG_CONFIG_HOME): history moves it aside for the new computer. */
+const PROFILE = opt('profile');
+const WINDOW_CMD = opt('window-cmd');
+const APP_LOG = opt('app-log');
+const SOAK_MIN = Number(opt('soak-min', '240'));
+const HIDDEN_MIN = Number(opt('hidden-min', '20'));
+const HISTORY_SESSIONS = Number(opt('history-sessions', '15'));
+if (!['one', 'full', 'history', 'upgrade', 'soak'].includes(VARIANT)) {
+  console.error(`unknown variant ${VARIANT}`);
+  process.exit(2);
+}
 if (!KEYFILE || !PUBLIC_IP || !COUNTS) {
   console.error('usage: measure-lane.mjs --keyfile K --public-ip IP --counts FILE [--lane N] [--proxy URL] [--cdp 9333]');
   process.exit(2);
@@ -164,19 +194,23 @@ function sampleContainers() {
 }
 const sampler = setInterval(sampleContainers, 5_000);
 
-let nodeId;
+/** The lane's nodes (ids in the app running now). */
+let nodeIds = [];
 let online = false;
-let removed = false;
-const report = { lane: LANE, started: new Date().toISOString(), proxy: PROXY.replace(/\/\/.*@/, '//'), phases: [], errors: [] };
+const removedIds = new Set();
+const report = { lane: LANE, variant: VARIANT, started: new Date().toISOString(), proxy: PROXY.replace(/\/\/.*@/, '//'), phases: [], errors: [] };
 function save() {
   writeFileSync(OUT, JSON.stringify(report, null, 2));
   if (!SUMMARY) return;
   const rounds = report.phases.map((p, n) => ({ n, kind: `measure-${p.phase}`, verdict: p.ok ? 'PASS' : 'FAIL', detail: p.detail, seconds: Math.round(p.minutes * 60) }));
   const count = (v) => rounds.filter((r) => r.verdict === v).length;
-  writeFileSync(SUMMARY, JSON.stringify({ lane: LANE, rounds, deploys: nodeId ? 1 : 0, rssMb: [], summary: { pass: count('PASS'), fail: count('FAIL'), void: 0, total: rounds.length } }, null, 2));
+  writeFileSync(SUMMARY, JSON.stringify({ lane: LANE, rounds, deploys: nodeIds.length, rssMb: [], summary: { pass: count('PASS'), fail: count('FAIL'), void: 0, total: rounds.length } }, null, 2));
 }
 
+/** Anything a phase wants kept in its report entry (set inside fn). */
+let phaseExtra;
 async function phase(name, fn) {
+  phaseExtra = undefined;
   await fetch(`${PROXY}/mark?phase=${name}`, { method: 'POST' });
   const appBefore = appCounts();
   const t0 = Date.now();
@@ -204,12 +238,17 @@ async function phase(name, fn) {
     if (d && !k.startsWith('172.17.0.1')) hosts[k] = d;
   }
   const usage = await call('settings.rpcUsage', 60_000).catch((err) => ({ error: err.message }));
+  // A phase that restarts the app starts its counts again: deltas across a restart mean nothing.
+  const restarted = typeof appAfter.since === 'number' && typeof appBefore.since === 'number' && appAfter.since !== appBefore.since;
   report.phases.push({
     phase: name, ok, detail: String(detail).slice(0, 400), minutes: +minutes.toFixed(2),
     app: {
       sqlStatements: delta('sqlStatements'), sqlCommits: delta('sqlCommits'), storeWrites: delta('storeWrites'),
       ipcCalls: delta('ipcCalls'), ipc, httpOutsideRpc: hosts, systemIdleSecAtEnd: appAfter.systemIdleSec ?? null,
+      restarted, window: appAfter.window ?? null, mainRssMb: appAfter.mainRssMb ?? null, appMemMb: appAfter.appMemMb ?? null,
+      files: appAfter.files ?? null,
     },
+    extra: phaseExtra,
     appRpcUsage: usage,
   });
   console.log(`${ok ? 'OK  ' : 'FAIL'}  ${name.padEnd(8)} ${minutes.toFixed(1)} min  ${String(detail).slice(0, 160)}`);
@@ -235,15 +274,18 @@ async function waitStatus(nodeId, want, ms) {
   throw new Error(`node ${nodeId.slice(0, 8)} not ${want} after ${ms / 1000} s (last: ${last})`);
 }
 
-/** Starts the removal of the lane's node, once; the bond unlocks later and is left for the sweep's ledger. */
-async function removeNode(why) {
-  if (!nodeId || removed) return;
-  removed = true;
-  console.log(`      · removing node ${nodeId.slice(0, 8)} (${why})`);
-  await call(`nodes.remove ${nodeId}`, 180_000);
-  for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(5_000)) {
-    const still = ((await call('nodes.list')) ?? []).find((x) => x.id === nodeId);
-    if (!still || still.removalStage) break;
+/** Starts the removal of every node of the lane, once each; bonds unlock later and are left for the sweep's ledger. */
+async function removeNodes(why) {
+  for (const id of nodeIds) {
+    if (removedIds.has(id)) continue;
+    removedIds.add(id);
+    console.log(`      · removing node ${id.slice(0, 8)} (${why})`);
+    await call(`nodes.remove ${id}`, 180_000);
+    for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(5_000)) {
+      const still = ((await call('nodes.list')) ?? []).find((x) => x.id === id);
+      if (!still || still.removalStage) break;
+    }
+    await sleep(TX_GAP_MS);
   }
 }
 // A crash anywhere still removes the node, so no lane leaves a node running on its money.
@@ -257,7 +299,7 @@ async function crash(err) {
   report.errors.push({ phase: 'driver', error: String(err?.message ?? err).slice(0, 400) });
   try {
     save();
-    await removeNode('driver crashed');
+    await removeNodes('driver crashed');
   } catch (e) {
     console.log(`      · removal after the crash failed: ${e.message}`);
   }
@@ -265,25 +307,55 @@ async function crash(err) {
 }
 
 // ─── Run ───
-await connectCli();
-await connectPage();
-// /reset answers plain text, not JSON.
-await fetch(`${PROXY}/reset`, { method: 'POST' });
+const container = (ip) => /^172\.17\.0\.(?!1$)\d+$/.test(ip);
+/** app / node / client, from the proxy's source address. */
+const kindOf = (ip) => (!container(ip) ? 'app' : /^sentinel-sol-/.test(who[ip] ?? '') ? 'node' : 'client');
+function bySourceKind(bySource = {}) {
+  const out = { app: { calls: 0, refused: 0 }, node: { calls: 0, refused: 0 }, client: { calls: 0, refused: 0 } };
+  for (const [ip, c] of Object.entries(bySource)) {
+    out[kindOf(ip)].calls += c.calls;
+    out[kindOf(ip)].refused += c.refused;
+  }
+  return out;
+}
+const appMethods = (bySource = {}) => {
+  const m = {};
+  for (const [ip, c] of Object.entries(bySource)) if (kindOf(ip) === 'app') for (const [k, v] of Object.entries(c.methods)) m[k] = (m[k] ?? 0) + v;
+  return m;
+};
+const run = (script) => execFileSync('bash', [script], { stdio: 'inherit', env: process.env });
 
-await phase('setup', async () => {
-  await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY] })}'`);
-  const w = await call(`wallet.importKey --file "${KEYFILE}"`);
-  await touch();
-  return `wallet ${String(w?.address ?? '?').slice(0, 6)}…, every RPC through the proxy`;
-});
+/** Stop the app cleanly and start `script` (the same profile unless moved), then reconnect CLI and window. */
+async function restartWith(script, between) {
+  try {
+    cli?.close();
+  } catch (err) {
+    console.log(`      · CLI close: ${err.message}`);
+  }
+  cli = undefined;
+  try {
+    page?.close();
+  } catch (err) {
+    console.log(`      · window socket close: ${err.message}`);
+  }
+  run(STOP_APP);
+  if (between) await between();
+  run(script);
+  await connectCli();
+  await connectPage();
+}
 
-await phase('deploy', async () => {
+async function deployNode(i) {
+  const moniker = `ms${LANE}${i}-${Date.now().toString(36).slice(-4)}`;
+  const where = VARIANT === 'history'
+    ? `--target remote --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`
+    : '--target local';
   const started = await call(
-    `deploy.start --target local --moniker ms${LANE}-${Date.now().toString(36).slice(-4)} --gb 0.002 --hr 0.001 --lease 0.001 ` +
-      `--service wireguard --port ${PORT} --host ${PUBLIC_IP} --skip-port-check`,
+    `deploy.start ${where} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ` +
+      `--service wireguard --port ${PORT + 10 * i} --host ${PUBLIC_IP} --skip-port-check`,
     120_000,
   );
-  nodeId = started.nodeId;
+  nodeIds.push(started.nodeId);
   for (const until = Date.now() + 40 * 60_000; ; await sleep(5_000)) {
     if (Date.now() > until) throw new Error('deploy did not finish in 40 min');
     await touch().catch(() => undefined);
@@ -291,12 +363,117 @@ await phase('deploy', async () => {
     if (st?.phase === 'done') break;
     if (st?.phase === 'error' || st?.phase === 'cancelled') throw new Error(`deploy ${st.phase}: ${(st.log ?? '').slice(-300)}`);
   }
-  await waitStatus(nodeId, 'online', 300_000);
+  await waitStatus(started.nodeId, 'online', 300_000);
+  return started.nodeId;
+}
+
+/** Revenue held for the node on chain now (tDVPN): nodes.status reads it live; nodes.get has no such field. */
+const revenueOf = async (id) => Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
+async function withdrawAll() {
+  const done = [];
+  for (const id of nodeIds) {
+    if (removedIds.has(id)) continue;
+    const rev = await revenueOf(id);
+    if (rev > 0) {
+      await call(`nodes.withdraw --nodeId ${id}`, 300_000);
+      done.push(`${id.slice(0, 8)} ${rev}`);
+      await sleep(TX_GAP_MS);
+    }
+  }
+  return done.length ? `withdrew ${done.join(', ')}` : 'no revenue to withdraw';
+}
+async function sessions(n) {
+  const results = [];
+  for (const id of nodeIds) {
+    for (let i = 0; i < n; i++) {
+      await touch().catch(() => undefined);
+      const r = await call(`nodes.test ${id}`, 900_000).catch((err) => ({ ok: false, error: err.message }));
+      results.push(r?.ok ? 'ok' : `failed: ${String(r?.error ?? r?.unsupported ?? '?').slice(0, 80)}`);
+      await sleep(TX_GAP_MS);
+    }
+  }
+  const good = results.filter((r) => r === 'ok').length;
+  if (!good) throw new Error(`no paid session worked: ${results.join('; ')}`);
+  return `${good}/${results.length} paid sessions${good < results.length ? `: ${results.filter((r) => r !== 'ok').join('; ')}` : ''}`;
+}
+/** The ledger as the Earnings page totals it (tDVPN). */
+async function ledger() {
+  const s = await call('earnings.summary --range all --split none', 120_000);
+  const payouts = await call('earnings.payouts --range all', 120_000).catch((err) => ({ error: err.message }));
+  return { earned: s?.earned, paid: s?.paid, payouts: s?.payouts, lifetime: s?.lifetime, payoutRows: Array.isArray(payouts) ? payouts.length : payouts?.rows?.length ?? null };
+}
+const same = (a, b) => Math.abs(Number(a ?? 0) - Number(b ?? 0)) < 0.0000015;
+function ledgerDiff(want, got) {
+  const bad = ['earned', 'paid', 'lifetime'].filter((k) => !same(want[k], got[k]));
+  return bad.length ? bad.map((k) => `${k} ${want[k]} -> ${got[k]}`).join(', ') : '';
+}
+/** Lines of the app log, after `from` bytes, that name a database or ledger error. */
+function logErrorsSince(from) {
+  if (!APP_LOG) return [];
+  try {
+    const text = readFileSync(APP_LOG, 'utf8').slice(from);
+    return text.split('\n').filter((l) => /\berror\b/i.test(l) && /sqlite|database|ledger|earn|migrat|schema/i.test(l)).slice(0, 10);
+  } catch (err) {
+    return [`app log unreadable: ${err.message}`];
+  }
+}
+const logSize = () => {
+  try {
+    return readFileSync(APP_LOG, 'utf8').length;
+  } catch (err) {
+    console.log(`      · app log: ${err.message}`);
+    return 0;
+  }
+};
+async function lookAround(minutes) {
+  const until = Date.now() + minutes * 60_000;
+  let opened = 0;
+  for (let i = 0; Date.now() < until; i++) {
+    const t = Date.now();
+    await open(PAGES[i % PAGES.length]).catch((err) => console.log(`      · page ${JSON.stringify(PAGES[i % PAGES.length])}: ${err.message}`));
+    opened += 1;
+    await hold(Math.max(0, Math.min(60_000 - (Date.now() - t), until - Date.now())) / 60_000, true);
+  }
+  return `${opened} pages opened`;
+}
+/**
+ * The app's servers: the proxy first. A node deployed over SSH is refused a private address (the app hands it only
+ * public servers), so history adds the devnet server second; settings.rpcUsage shows any app call that went there.
+ */
+const rpcUrls = () => (VARIANT === 'history' && process.env.DEVNET_RPC_URL ? [PROXY, process.env.DEVNET_RPC_URL] : [PROXY]);
+const windowCmd = (cmd) => writeFileSync(WINDOW_CMD, cmd);
+
+// ─── Run ───
+await connectCli();
+await connectPage();
+// /reset answers plain text, not JSON.
+await fetch(`${PROXY}/reset`, { method: 'POST' });
+if (VARIANT === 'upgrade') {
+  if (!START_OLD || !STOP_APP) throw new Error('upgrade needs --start-old and --stop-app');
+  await phase('old-app', async () => {
+    await restartWith(START_OLD);
+    return 'the old app started on the profile';
+  });
+}
+
+await phase('setup', async () => {
+  await call(`settings.set --json '${JSON.stringify({ rpcUrls: rpcUrls() })}'`);
+  const w = await call(`wallet.importKey --file "${KEYFILE}"`);
+  await touch();
+  return `wallet ${String(w?.address ?? '?').slice(0, 6)}…, every RPC through the proxy`;
+});
+
+await phase('deploy', async () => {
+  const out = [];
+  for (let i = 0; i < NODES; i++) {
+    out.push(`${(await deployNode(i)).slice(0, 8)} online`);
+    await sleep(TX_GAP_MS);
+  }
   online = true;
-  return `node ${nodeId.slice(0, 8)} online`;
+  return `${VARIANT === 'history' ? 'over SSH: ' : ''}node ${out.join(', ')}`;
 });
 if (!online) {
-  await removeNode('deploy failed').catch((err) => console.log(`      · removal failed: ${err.message}`));
+  await removeNodes('deploy failed').catch((err) => console.log(`      · removal failed: ${err.message}`));
   report.finished = new Date().toISOString();
   report.stats = await proxy('/stats');
   report.sources = who;
@@ -305,57 +482,187 @@ if (!online) {
   process.exit(1);
 }
 
-await phase('looking', async () => {
-  const until = Date.now() + LOOKING_MIN * 60_000;
-  let opened = 0;
-  for (let i = 0; Date.now() < until; i++) {
-    const t = Date.now();
-    await open(PAGES[i % PAGES.length]).catch((err) => console.log(`      · page ${JSON.stringify(PAGES[i % PAGES.length])}: ${err.message}`));
-    opened += 1;
-    await hold(Math.max(0, 60_000 - (Date.now() - t)) / 60_000, true);
+if (VARIANT === 'one' || VARIANT === 'full') {
+  await phase('looking', () => lookAround(LOOKING_MIN));
+}
+
+if (VARIANT !== 'history') {
+  await phase('paid', async () => {
+    await open({ name: 'node-details', id: '$first', section: 'Overview' }).catch((err) => console.log(`      · node page: ${err.message}`));
+    return sessions(SESSIONS);
+  });
+}
+
+if (VARIANT === 'one' || VARIANT === 'full') {
+  await phase('collect', async () => {
+    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+    await hold(COLLECT_MIN, true);
+    return `${COLLECT_MIN} min serving, someone at the window`;
+  });
+}
+
+// ─── full: faults on the app's server, then the window hidden ───
+if (VARIANT === 'full') {
+  for (const [fail, minutes] of [['429', 3], ['503', 3], ['hang', 2]]) {
+    await phase(`fault-${fail}`, async () => {
+      await fetch(`${PROXY}/mode?fail=${fail}&scope=app`, { method: 'POST' });
+      await hold(minutes, true);
+      const st = await proxy('/stats');
+      const k = bySourceKind(st.byPhase?.[`fault-${fail}`]);
+      phaseExtra = { bySource: k, appMethods: appMethods(st.byPhase?.[`fault-${fail}`]) };
+      return `server ${fail} for the app ${minutes} min: app ${k.app.calls} calls (${(k.app.calls / minutes).toFixed(1)}/min), node ${k.node.calls}, client ${k.client.calls}`;
+    });
   }
-  return `${opened} pages opened`;
-});
-
-await phase('paid', async () => {
-  await open({ name: 'node-details', id: '$first', section: 'Overview' }).catch((err) => console.log(`      · node page: ${err.message}`));
-  const results = [];
-  for (let i = 0; i < SESSIONS; i++) {
-    await touch().catch(() => undefined);
-    const r = await call(`nodes.test ${nodeId}`, 900_000).catch((err) => ({ ok: false, error: err.message }));
-    results.push(r?.ok ? `ok ${r.downloadedBytes} B` : `failed: ${String(r?.error ?? r?.unsupported ?? '?').slice(0, 80)}`);
-    await sleep(TX_GAP_MS);
+  await phase('recover', async () => {
+    const t0 = Date.now();
+    await fetch(`${PROXY}/mode?fail=none`, { method: 'POST' });
+    let firstGood;
+    for (const until = t0 + 5 * 60_000; Date.now() < until && firstGood === undefined; await sleep(2_000)) {
+      await touch().catch(() => undefined);
+      const st = await proxy('/stats');
+      const t = Math.max(0, ...Object.entries(st.okAt ?? {}).filter(([ip]) => kindOf(ip) === 'app').map(([, at]) => at));
+      if (t > t0) firstGood = Math.round((t - t0) / 1000);
+    }
+    await hold(Math.max(0, 5 * 60_000 - (Date.now() - t0)) / 60_000, true);
+    const health = [];
+    for (const id of nodeIds) health.push(`${id.slice(0, 8)} ${(await call(`nodes.status ${id}`, 120_000))?.health ?? '?'}`);
+    phaseExtra = { firstGoodAnswerSec: firstGood ?? null, health };
+    if (firstGood === undefined) throw new Error(`no good answer to the app within 5 min of the server coming back (${health.join(', ')})`);
+    return `first good answer ${firstGood} s after the server came back; nodes ${health.join(', ')}`;
+  });
+  if (WINDOW_CMD) {
+    await phase('hidden', async () => {
+      await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+      windowCmd('hide');
+      await sleep(6_000);
+      const hiddenAtStart = await evaluate('document.hidden').catch((err) => `unknown: ${err.message}`);
+      await hold(HIDDEN_MIN, false);
+      const hiddenAtEnd = await evaluate('document.hidden').catch((err) => `unknown: ${err.message}`);
+      phaseExtra = { hiddenAtStart, hiddenAtEnd, window: appCounts().window ?? null };
+      if (hiddenAtStart !== true || hiddenAtEnd !== true) throw new Error(`window closed to the tray but document.hidden was ${hiddenAtStart} / ${hiddenAtEnd}`);
+      return `${HIDDEN_MIN} min closed to the tray (document.hidden true)`;
+    });
+    await phase('return', async () => {
+      windowCmd('show');
+      await sleep(3_000);
+      await touch().catch(() => undefined);
+      await hold(3, true);
+      return `window shown again, 3 min someone there (document.hidden ${await evaluate('document.hidden').catch((err) => err.message)})`;
+    });
   }
-  const good = results.filter((r) => r.startsWith('ok')).length;
-  if (!good) throw new Error(`no paid session worked: ${results.join('; ')}`);
-  return `${good}/${SESSIONS} paid sessions: ${results.join('; ')}`;
-});
+}
 
-await phase('collect', async () => {
-  await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
-  await hold(COLLECT_MIN, true);
-  return `${COLLECT_MIN} min serving, someone at the window`;
-});
+if (VARIANT === 'one' || VARIANT === 'full') {
+  await phase('away', async () => {
+    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+    await hold(AWAY_MIN, false);
+    const hidden = await evaluate('document.hidden').catch((err) => `unknown: ${err.message}`);
+    return `${AWAY_MIN} min without input (document.hidden ${hidden}, system idle ${appCounts().systemIdleSec} s)`;
+  });
+}
 
-await phase('away', async () => {
-  await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
-  await hold(AWAY_MIN, false);
-  const hidden = await evaluate('document.hidden').catch((err) => `unknown: ${err.message}`);
-  return `${AWAY_MIN} min without input (document.hidden ${hidden}, system idle ${appCounts().systemIdleSec} s)`;
-});
+// ─── soak: hours with nobody there ───
+if (VARIANT === 'soak') {
+  await phase('soak', async () => {
+    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+    const samples = [];
+    const t0 = Date.now();
+    for (let m = 0; m < SOAK_MIN; m += 10) {
+      await hold(Math.min(10, SOAK_MIN - m), false);
+      const st = await proxy('/stats');
+      const c = appCounts();
+      samples.push({ min: Math.round((Date.now() - t0) / 60_000), rpc: bySourceKind(st.byPhase?.soak), sqlStatements: c.sqlStatements, ipcCalls: c.ipcCalls, mainRssMb: c.mainRssMb, appMemMb: c.appMemMb, files: c.files });
+      phaseExtra = { samples };
+      save();
+    }
+    const first = samples[0];
+    const last = samples[samples.length - 1];
+    return `${SOAK_MIN} min nobody there: app ${last.rpc.app.calls} calls (${(last.rpc.app.calls / (SOAK_MIN / 60)).toFixed(1)}/h), memory ${first.appMemMb} -> ${last.appMemMb} MB`;
+  });
+}
+
+// ─── history: a node with a past, then a new computer ───
+if (VARIANT === 'history') {
+  let before;
+  await phase('build-history', async () => {
+    await open({ name: 'node-details', id: '$first', section: 'Overview' }).catch((err) => console.log(`      · node page: ${err.message}`));
+    const parts = [];
+    const rounds = 3;
+    for (let r = 0; r < rounds; r++) {
+      parts.push(await sessions(Math.ceil(HISTORY_SESSIONS / rounds)));
+      parts.push(await withdrawAll());
+    }
+    before = await ledger();
+    phaseExtra = { ledger: before };
+    if (!(before.paid > 0)) throw new Error(`no withdrawal reached the ledger: ${JSON.stringify(before)} (${parts.join('; ')})`);
+    return `${parts.join('; ')}; ledger earned ${before.earned}, paid ${before.paid} in ${before.payouts} payouts`;
+  });
+  if (!before) throw new Error('no history was built');
+  await phase('new-computer', async () => {
+    if (!PROFILE || !START_APP || !STOP_APP) throw new Error('history needs --profile, --start-app and --stop-app');
+    // The first computer's profile is kept aside (its keys are saved at the end like any lane's).
+    await restartWith(START_APP, async () => execFileSync('mv', [PROFILE, `${PROFILE}.first-computer`]));
+    nodeIds = [];
+    await fetch(`${PROXY}/reset`, { method: 'POST' });
+    await call(`settings.set --json '${JSON.stringify({ rpcUrls: rpcUrls() })}'`);
+    await call(`wallet.importKey --file "${KEYFILE}"`);
+    const r = await call(`nodes.adopt --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`, 600_000);
+    const list = (await call('nodes.list')) ?? [];
+    nodeIds = list.map((n) => n.id);
+    if (!nodeIds.length) throw new Error(`nodes.adopt recovered nothing: ${JSON.stringify(r).slice(0, 300)}`);
+    return `empty profile, same wallet, server reconnected: ${r?.outcome ?? '?'}, ${nodeIds.length} node(s) back`;
+  });
+  await phase('first-read', async () => {
+    let after;
+    const t0 = Date.now();
+    // The app reads the earlier withdrawals in the background (at most every 10 min); someone is at the window.
+    for (const until = t0 + 25 * 60_000; Date.now() < until; ) {
+      await lookAround(5);
+      after = await ledger();
+      if (!ledgerDiff(before, after)) break;
+    }
+    const st = await proxy('/stats');
+    const m = appMethods(st.byPhase?.['first-read']);
+    phaseExtra = { ledgerBefore: before, ledgerAfter: after, appMethods: m, minutes: Math.round((Date.now() - t0) / 60_000) };
+    const diff = ledgerDiff(before, after);
+    if (diff) throw new Error(`the new computer's ledger differs from the first one's: ${diff}`);
+    return `ledger equal after ${phaseExtra.minutes} min (earned ${after.earned}, paid ${after.paid}); app getSignaturesForAddress ${m.getSignaturesForAddress ?? 0}, getTransaction ${m.getTransaction ?? 0}, getTokenAccountsByOwner ${m.getTokenAccountsByOwner ?? 0}`;
+  });
+}
+
+// ─── upgrade: old -> new -> old on one profile ───
+if (VARIANT === 'upgrade') {
+  let l0;
+  await phase('earn-old', async () => {
+    const w = await withdrawAll();
+    l0 = await ledger();
+    phaseExtra = { ledger: l0 };
+    return `${w}; ledger earned ${l0.earned}, paid ${l0.paid}`;
+  });
+  for (const [name, script] of [['to-new', START_APP], ['back-to-old', START_OLD]]) {
+    await phase(name, async () => {
+      const from = logSize();
+      await restartWith(script);
+      await hold(10, true);
+      const l = await ledger();
+      const health = [];
+      for (const id of nodeIds) health.push((await call(`nodes.status ${id}`, 120_000))?.health ?? '?');
+      const errors = logErrorsSince(from);
+      phaseExtra = { ledger: l, health, logErrors: errors };
+      const diff = l0 ? ledgerDiff(l0, l) : 'no ledger before';
+      if (diff || errors.length || !health.every((h) => /online/i.test(String(h)))) {
+        throw new Error(`after the switch: ${diff || 'ledger equal'}; nodes ${health.join(', ')}; log errors ${errors.length}: ${errors.join(' | ').slice(0, 200)}`);
+      }
+      return `ledger equal (earned ${l.earned}, paid ${l.paid}), nodes ${health.join(', ')}, no database error in the log`;
+    });
+  }
+}
 
 await phase('removal', async () => {
   await touch().catch(() => undefined);
-  const n = await call(`nodes.get ${nodeId}`);
-  const rev = Number(n?.revenueDVPN ?? 0);
-  let out = 'no revenue to withdraw';
-  if (rev > 0) {
-    await call(`nodes.withdraw --nodeId ${nodeId}`, 300_000);
-    out = `withdrew ${rev}`;
-    await sleep(TX_GAP_MS);
-  }
-  await removeNode('end of measurement');
-  return `${out}; removal started (bond unlock not waited for)`;
+  const out = await withdrawAll();
+  await removeNodes('end of measurement');
+  return `${out}; removal started for ${nodeIds.length} node(s) (bond unlock not waited for)`;
 });
 
 clearInterval(sampler);

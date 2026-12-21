@@ -38,6 +38,14 @@ on:
         description: 'JSON lane -> FULL 40-character commit sha of the app that lane builds (checkout reads a short one as a branch name), e.g. {"0":"<base sha>","1":"<candidate sha>"} (measure: before/after side by side). A lane not named builds this commit; the measuring tools always come from this commit.'
         type: string
         default: '{}'
+      variant:
+        description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there). Both sides of a pair run the same.'
+        type: string
+        default: one
+      upgrade_from:
+        description: 'measure upgrade: FULL 40-character sha of the old app, built next to the lane app'
+        type: string
+        default: ''
       os:
         description: Runner of the lane jobs (mac = macos-15-intel, its own SSH server with Docker in a colima VM; windows = windows-latest, the same in a WSL2 Ubuntu VM)
         type: choice
@@ -155,6 +163,22 @@ jobs:
           npm ci || { sleep 20; npm ci; }
           npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
           npm run build
+      # measure upgrade: the old app, built next to the lane app, opens the same profile.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ inputs.driver == 'measure' && (inputs.variant == 'upgrade' || fromJSON(startsWith(inputs.variant, '{') && inputs.variant || '{}')[format('{0}', matrix.lane)] == 'upgrade') }}
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.upgrade_from }}
+          path: .old-app
+      - name: Build the old app
+        if: ${{ inputs.driver == 'measure' && (inputs.variant == 'upgrade' || fromJSON(startsWith(inputs.variant, '{') && inputs.variant || '{}')[format('{0}', matrix.lane)] == 'upgrade') }}
+        working-directory: .old-app
+        run: |
+          test -n "${{ inputs.upgrade_from }}" || { echo "::error::variant upgrade needs upgrade_from"; exit 1; }
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
+          npm run build
+          echo "old app commit $(git rev-parse --short HEAD)"
       - name: SSH from this runner to itself
         run: |
           case "$LANE_OS" in
@@ -194,7 +218,10 @@ jobs:
           export SNM_AUTO_START_CLI=1 SNM_AUTO_START_CLI_TOKEN=i-understand-this-opens-a-local-control-channel
           if [ "$LANE_DRIVER" = measure ]; then
             # Counted from inside main (no app source change) and driven over its debugging port, on a fixed screen.
-            export SNM_COUNT_FILE="$RUNNER_TEMP/app-count.json"
+            export SNM_COUNT_FILE="$RUNNER_TEMP/app-count.json" SNM_WINDOW_CMD="$RUNNER_TEMP/window-cmd"
+            rm -f "$SNM_WINDOW_CMD"
+            # APP_DIR: the old app of variant upgrade (app-start-old.sh); the lane app otherwise.
+            cd "${APP_DIR:-$GITHUB_WORKSPACE}"
             xvfb-run -a -s '-screen 0 1280x800x24' npx --no-install electron -r "$RUNNER_TEMP/app-count.cjs" . --no-sandbox \
               --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
           elif [ "$LANE_OS" = mac ]; then
@@ -219,7 +246,7 @@ jobs:
           # kill -9 the whole app (xvfb-run, electron and its helpers), then start it again
           pid=$(cat "$RUNNER_TEMP/app.pid")
           pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null
-          pkill -9 -f '[Ee]lectron \. --no-sandbox' 2>/dev/null
+          pkill -9 -f '[Ee]lectron (-r [^ ]+ )?\. --no-sandbox' 2>/dev/null
           sleep 3
           bash "$RUNNER_TEMP/app-start.sh"
           EOF
@@ -235,10 +262,12 @@ jobs:
           fi
           # a clean stop: TERM, up to 30 s for the app to save and quit, then kill -9
           pid=$(cat "$RUNNER_TEMP/app.pid")
-          pkill -TERM -f '[Ee]lectron \. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
-          for i in $(seq 1 30); do pgrep -f '[Ee]lectron \. --no-sandbox' >/dev/null || exit 0; sleep 1; done
-          pkill -9 -f '[Ee]lectron \. --no-sandbox' 2>/dev/null; pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; exit 0
+          # (-r <hook>): the measure app is started with the counting hook in front of the app folder.
+          pkill -TERM -f '[Ee]lectron (-r [^ ]+ )?\. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
+          for i in $(seq 1 30); do pgrep -f '[Ee]lectron (-r [^ ]+ )?\. --no-sandbox' >/dev/null || exit 0; sleep 1; done
+          pkill -9 -f '[Ee]lectron (-r [^ ]+ )?\. --no-sandbox' 2>/dev/null; pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; exit 0
           EOF
+          printf 'APP_DIR="$GITHUB_WORKSPACE/.old-app" bash "$RUNNER_TEMP/app-start.sh"\n' > "$RUNNER_TEMP/app-start-old.sh"
           cat > "$RUNNER_TEMP/lane.sh" <<'EOF'
           set -eu
           # Linux: a secrets keyring for safeStorage; Mac: the runner's login keychain is already unlocked; Windows: DPAPI.
@@ -263,7 +292,10 @@ jobs:
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
             node tests/e2e/campaign/measure-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --public-ip "$PUBLIC_IP" \
               --lane "${{ matrix.lane }}" --proxy http://172.17.0.1:18899 --counts "$RUNNER_TEMP/app-count.json" --cdp 9333 \
-              --out "$RUNNER_TEMP/measure-lane-${{ matrix.lane }}.json" --summary "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
+              --out "$RUNNER_TEMP/measure-lane-${{ matrix.lane }}.json" --summary "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
+              --variant "${{ startsWith(inputs.variant, '{') && fromJSON(inputs.variant)[format('{0}', matrix.lane)] || !startsWith(inputs.variant, '{') && inputs.variant || 'one' }}" --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" \
+              --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" --start-old "$RUNNER_TEMP/app-start-old.sh" \
+              --profile "$XDG_CONFIG_HOME" --window-cmd "$RUNNER_TEMP/window-cmd" --app-log "$RUNNER_TEMP/app.log"
             RC=$?
           elif [ "${{ inputs.driver }}" = cli-combos ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
