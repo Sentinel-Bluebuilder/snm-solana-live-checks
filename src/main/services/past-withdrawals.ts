@@ -102,7 +102,7 @@ async function signaturesBefore(address: string, before: number): Promise<{ sigs
  */
 export async function readPastOf(nodeId: string, operator: string, firstAt: number): Promise<number> {
   const { sigs } = await signaturesBefore(operator, firstAt);
-  const kept = pastTxRead(sigs.map((s) => s.signature));
+  const kept = pastTxRead(operator, sigs.map((s) => s.signature));
   const fresh: Array<[string, PastMove[]]> = [];
   /** null from the server: it no longer has the transaction. */
   let gone = 0;
@@ -124,7 +124,7 @@ export async function readPastOf(nodeId: string, operator: string, firstAt: numb
       log.debug('node key transaction unreadable, read again later', { nodeId, sig: s.signature, err: (err as Error).message });
     }
   })));
-  keepPastTx(fresh);
+  keepPastTx(operator, fresh);
   const moves = [...[...kept.values()].flat(), ...fresh.flatMap(([, m]) => m)];
   const tries = gone && !failed ? pastTry(nodeId) : 0;
   const whole = !failed && (!gone || tries >= TRIES);

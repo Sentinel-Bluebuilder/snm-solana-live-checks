@@ -1354,20 +1354,21 @@ export interface PastMove {
   destination?: string;
 }
 
-/** Nodes read on this computer whose history from before is not on record yet, with the time of their first reading. */
 /**
- * The moves of node-key transactions already read (`past_tx:<sig>`, [] for one without moves). A finished
+ * The moves of node-key transactions already read (`past_tx:<operator>:<sig>`, [] for one without moves). A finished
  * transaction never changes, so it is fetched from the chain once, also when the rest of its history was not.
+ * Per key: the same transaction can be a payout for one node key and nothing for another (a key paying a key).
  */
-export function pastTxRead(sigs: readonly string[]): Map<string, PastMove[]> {
+export function pastTxRead(operator: string, sigs: readonly string[]): Map<string, PastMove[]> {
   const out = new Map<string, PastMove[]>();
   const handle = db();
   if (!handle || !sigs.length) return out;
   try {
     for (let i = 0; i < sigs.length; i += 500) {
       const part = sigs.slice(i, i + 500);
-      const rows = handle.prepare(`SELECT key, value FROM earn_meta WHERE key IN (${part.map(() => '?').join(',')})`).all(...part.map((s) => `past_tx:${s}`)) as Array<{ key: string; value: string }>;
-      for (const r of rows) out.set(r.key.slice('past_tx:'.length), JSON.parse(r.value) as PastMove[]);
+      const prefix = `past_tx:${operator}:`;
+      const rows = handle.prepare(`SELECT key, value FROM earn_meta WHERE key IN (${part.map(() => '?').join(',')})`).all(...part.map((s) => prefix + s)) as Array<{ key: string; value: string }>;
+      for (const r of rows) out.set(r.key.slice(prefix.length), JSON.parse(r.value) as PastMove[]);
     }
   } catch (err) {
     log.debug('read node-key transactions not listed', { err: (err as Error).message });
@@ -1376,13 +1377,13 @@ export function pastTxRead(sigs: readonly string[]): Map<string, PastMove[]> {
 }
 
 /** Keep what was read of these transactions, in one write. */
-export function keepPastTx(read: ReadonlyArray<[sig: string, moves: PastMove[]]>): void {
+export function keepPastTx(operator: string, read: ReadonlyArray<[sig: string, moves: PastMove[]]>): void {
   const handle = db();
   if (!handle || !read.length) return;
   try {
     const put = handle.prepare('INSERT OR REPLACE INTO earn_meta (key, value) VALUES (?, ?)');
     handle.transaction(() => {
-      for (const [sig, moves] of read) put.run(`past_tx:${sig}`, JSON.stringify(moves));
+      for (const [sig, moves] of read) put.run(`past_tx:${operator}:${sig}`, JSON.stringify(moves));
     })();
   } catch (err) {
     log.debug('read node-key transactions not kept, read again later', { err: (err as Error).message });
@@ -1403,6 +1404,7 @@ export function pastTry(nodeId: string): number {
   }
 }
 
+/** Nodes read on this computer whose history from before is not on record yet, with the time of their first reading. */
 export function pastNotRead(ids: readonly string[]): Array<{ id: string; firstAt: number }> {
   const handle = db();
   if (!handle) return [];

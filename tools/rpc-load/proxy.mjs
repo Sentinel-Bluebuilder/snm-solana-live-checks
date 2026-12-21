@@ -10,7 +10,8 @@ import http from 'node:http';
 import net from 'node:net';
 import tls from 'node:tls';
 
-const upstream = new URL(process.env.UPSTREAM ?? 'https://api.devnet.solana.com');
+// `||`: an unset secret arrives as an empty string.
+const upstream = new URL(process.env.UPSTREAM || 'https://api.devnet.solana.com');
 const port = Number(process.env.PORT ?? 18899);
 const host = process.env.HOST ?? '127.0.0.1';
 /** Helius price list: a program scan costs 10 credits, the other calls the app makes cost 1. */

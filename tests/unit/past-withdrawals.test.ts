@@ -36,6 +36,8 @@ vi.mock('../../src/main/services/chain-read', () => ({ readProgramParams: async 
 // The chain, counted: the history of the node key and each of its transactions.
 const chainFake = {
   sigs: [] as Array<{ signature: string; blockTime: number; err: null }>,
+  /** History of one address, where it differs from `sigs`. */
+  sigsOf: new Map<string, Array<{ signature: string; blockTime: number; err: null }>>(),
   txs: new Map<string, ParsedTransactionWithMeta | null>(),
   txCalls: 0,
   sigCalls: 0,
@@ -47,9 +49,9 @@ vi.mock('../../src/main/services/solana-client', () => ({
   withRpcTimeout: (fn: () => Promise<unknown>) => fn(),
   withRetry: (fn: () => Promise<unknown>) => fn(),
   connection: async () => ({
-    getSignaturesForAddress: async () => {
+    getSignaturesForAddress: async (key: { toBase58(): string }) => {
       chainFake.sigCalls++;
-      return chainFake.sigs;
+      return chainFake.sigsOf.get(key.toBase58()) ?? chainFake.sigs;
     },
     getParsedTransaction: async (sig: string) => {
       chainFake.txCalls++;
@@ -248,6 +250,35 @@ describeLedger('reading the history from the chain', () => {
     expect(chainFake.txCalls).toBe(1);
     expect(e.pastNotRead([node.id])).toEqual([]);
     expect(e.lifetimeEarned(node.id)).toBe(5 * 1_000);
+  });
+
+  it('a transaction two node keys share is filed by each key for itself', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    const OP2 = 'SysvarC1ock11111111111111111111111111111111';
+    const other = { ...node, id: '44444444-4444-4444-8444-444444444444', moniker: 'back-2', name: 'back-2' };
+    e.recordReading(node, NOW, 0);
+    e.recordReading(other, NOW, 0);
+    // Each key earned 1,000 first; then one transaction where the first key sends 500 to the second.
+    const earned = (to: string, time: number) => tx({ pre: [[1, VAULT, 1_000], [2, to, 0]], post: [[1, VAULT, 0], [2, to, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time });
+    const sig = (signature: string, at: number) => ({ signature, blockTime: at, err: null });
+    chainFake.txs.clear();
+    chainFake.txs.set('w-a', earned(OP, T0));
+    chainFake.txs.set('w-b', earned(OP2, T0));
+    chainFake.txs.set('shared', tx({ pre: [[2, OP, 1_000], [4, OP2, 1_000]], post: [[2, OP, 500], [4, OP2, 1_500]], time: T0 + 60 }));
+    chainFake.sigsOf.set(OP, [sig('shared', T0 + 60), sig('w-a', T0)]);
+    chainFake.sigsOf.set(OP2, [sig('shared', T0 + 60), sig('w-b', T0)]);
+    // The receiving key is read first: for it the transaction has no moves. The sender must still file its payout.
+    try {
+      await pw.readPastOf(other.id, OP2, NOW);
+      await pw.readPastOf(node.id, OP, NOW);
+    } finally {
+      chainFake.sigsOf.clear();
+    }
+    expect(e.lifetimeEarned(node.id)).toBe(1_000);
+    expect(e.lifetimeEarned(other.id)).toBe(1_000);
+    expect(e.payoutList('all', NOW, other.id)).toHaveLength(0);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(1); // was 0: the receiver's "no moves", kept under the bare signature
   });
 
   it('the same answers as reading everything in one look', async () => {
