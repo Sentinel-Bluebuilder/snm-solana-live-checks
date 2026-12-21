@@ -159,6 +159,22 @@ it('a command line already waiting when the app is locked does not run', async (
   expect(h.ran).toEqual(['first']);
 });
 
+it('the client that set the password or locked the app gets its answer before the sign-out', async () => {
+  // security.setPassword over the command line closed the connection before the result was written, so the
+  // client could not tell whether the password was set (live CLI lane on Actions, 2026-12-21).
+  const { endpoint } = await startCliServer();
+  const c = await open(endpoint!);
+  c.send({ type: 'hello', client: 'agent', password: 'right one' });
+  await c.waitFor('welcome');
+  h.onRun = () => h.signOut[0]();
+  c.send({ type: 'run', line: 'security.setPassword --password x', id: 7 });
+  await vi.waitFor(() => expect(c.isClosed()).toBe(true));
+  const tail = c.messages.slice(-2);
+  expect(tail[0]).toMatchObject({ type: 'result', ok: true, id: 7 });
+  expect(tail[1]).toMatchObject({ type: 'auth-required', retry: false });
+  expect(h.ran).toEqual(['security.setPassword --password x']);
+});
+
 it('keeps a letter whose bytes arrive in two pieces', async () => {
   const { endpoint } = await startCliServer();
   const c = await open(endpoint!);

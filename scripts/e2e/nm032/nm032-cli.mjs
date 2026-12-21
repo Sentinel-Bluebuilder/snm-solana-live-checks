@@ -42,7 +42,8 @@ export function discoverEndpoint() {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function connectCli(endpoint = discoverEndpoint()) {
+// `password`: the app password, sent in the hello when the app has one (docs/CLI.md). Default SNM_APP_PASSWORD.
+export async function connectCli(endpoint = discoverEndpoint(), { password = process.env.SNM_APP_PASSWORD } = {}) {
   const socket = net.createConnection(endpoint);
   let buf = '';
   let nextId = 0;
@@ -90,7 +91,7 @@ export async function connectCli(endpoint = discoverEndpoint()) {
         if (msg.mode === 'watcher') reject(new Error(`CLI server busy (held by ${msg.holder})`));
         else resolve(msg);
       };
-      socket.write(JSON.stringify({ type: 'hello', client: 'agent' }) + '\n');
+      socket.write(JSON.stringify({ type: 'hello', client: 'agent', ...(password ? { password } : {}) }) + '\n');
     });
   });
 

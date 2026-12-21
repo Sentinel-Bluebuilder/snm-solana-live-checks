@@ -54,6 +54,9 @@ let lastError: string | null = null;
 let seq = 0;
 /** Goes up at every sign-out: a login that was still being checked then does not count. */
 let signOuts = 0;
+/** The connection whose command is running now: a sign-out it causes waits until its answer is written. */
+let runningSocket: net.Socket | null = null;
+let signOutAfterAnswer = false;
 const watcherSockets = new Map<net.Socket, WalletState | null>();
 
 function broadcastState(): void {
@@ -244,15 +247,25 @@ function signOutClients(): void {
     broadcastState();
   }
   for (const sock of signedOut) {
-    try {
-      sock.write(JSON.stringify({ type: 'auth-required', error: 'The app was locked or its password changed. Connect again and enter the password.', retry: false }) + '\n');
-      sock.end();
-      setTimeout(() => sock.destroy(), 2_000).unref();
-    } catch (err) {
-      log.debug('cli sign-out write failed', { err: (err as Error).message });
+    // The client that ran security.setPassword or security.lock gets its answer first (live lane 2026-12-21: it was
+    // cut off mid-request and could not tell whether the password was set). Its right to run commands is gone now.
+    if (sock === runningSocket) {
+      signOutAfterAnswer = true;
+      continue;
     }
+    sayGoodbye(sock);
   }
   if (signedOut.length) log.info('command-line clients signed out', { count: signedOut.length });
+}
+
+function sayGoodbye(sock: net.Socket): void {
+  try {
+    sock.write(JSON.stringify({ type: 'auth-required', error: 'The app was locked or its password changed. Connect again and enter the password.', retry: false }) + '\n');
+    sock.end();
+    setTimeout(() => sock.destroy(), 2_000).unref();
+  } catch (err) {
+    log.debug('cli sign-out write failed', { err: (err as Error).message });
+  }
 }
 onSignOut(signOutClients);
 
@@ -470,7 +483,16 @@ async function handleLine(
       kind: 'input',
       text: `$ ${scrubSecrets(cmdLine)}`,
     }, wallet);
-    const result = await runCommand(cmdLine, wallet?.address ?? null);
+    runningSocket = socket;
+    signOutAfterAnswer = false;
+    let result: Awaited<ReturnType<typeof runCommand>>;
+    try {
+      result = await runCommand(cmdLine, wallet?.address ?? null);
+    } finally {
+      runningSocket = null;
+    }
+    const goodbyeAfter = signOutAfterAnswer;
+    signOutAfterAnswer = false;
     const sameWallet = (await readStore()).wallet === wallet;
     if (sameWallet && result.ok) {
       broadcastEvent({
@@ -488,6 +510,7 @@ async function handleLine(
     // An optional request id is echoed so a client can drop a late reply to a request it timed out.
     const id = typeof msg.id === 'string' || typeof msg.id === 'number' ? { id: msg.id } : {};
     socket.write(JSON.stringify({ type: 'result', ...result, ...id }) + '\n');
+    if (goodbyeAfter) sayGoodbye(socket);
     return;
   }
 

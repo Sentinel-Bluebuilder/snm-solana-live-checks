@@ -799,14 +799,25 @@ async function main() {
     assert(funded, 'never saw the funding step');
     const cancelled = await call(`deploy.cancel ${started.jobId}`);
     assert(cancelled === true, 'cancel returned false');
+    // Two right outcomes. Cancelled before open_node landed: the key is swept and the record forgotten. Cancelled just
+    // after it landed (a race the local target wins often, probe6 12-21): the app closes the node on chain and keeps
+    // the record, the only key to the bond, until the bond unlocks an hour later (not waited for, owner rule 12-21).
     let gone = false;
-    for (let i = 0; i < 40 && !gone; i++) {
+    let closing = null;
+    for (let i = 0; i < 40 && !gone && !closing; i++) {
       await sleep(5_000);
       // A forgotten node is refused like any id the wallet does not own (owner rule 12-14).
       const r = await cli.run(`nodes.get ${started.nodeId}`, 60_000);
       gone = r.ok ? r.text.trim() === 'null' : /Node not found in the connected wallet/.test(r.error ?? '');
+      const rec = r.ok && !gone ? JSON.parse(r.text) : null;
+      if (rec?.removalStage && rec.nodePda && !(await rpc('getAccountInfo', [rec.nodePda, { encoding: 'base64', commitment: 'confirmed' }])).value) {
+        closing = rec;
+      }
     }
-    assert(gone, 'node record still present 200 s after cancel');
+    if (closing) {
+      return `cancel landed after open_node: node ${closing.nodePda.slice(0, 8)}… closed on chain, record kept in removal (${closing.removalStage}) until the bond unlocks (left locked)`;
+    }
+    assert(gone, 'node record still present 200 s after cancel, and the node is not closed on chain');
     const lam = (await rpc('getBalance', [key, { commitment: 'confirmed' }])).value;
     const tokens = await rpc('getTokenAccountsByOwner', [key, { programId: 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb' }, { encoding: 'jsonParsed' }]);
     assert(lam <= 5_000 && tokens.value.length === 0, `key still holds ${lam} lamports / ${tokens.value.length} token account(s)`);

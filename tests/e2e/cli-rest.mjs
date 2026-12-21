@@ -459,30 +459,47 @@ const phases = {
     const PW1 = 'cli-rest-pass-1';
     const PW2 = 'cli-rest-pass-2';
     let pw = null;
+    // Setting, changing or locking signs every command-line client out after its answer: log in again, as a client
+    // must (docs/CLI.md), with the password in the hello.
+    const relogin = async (password) => {
+      await sleep(500);
+      cli?.close();
+      cli = await connectCli(undefined, { password: password ?? undefined });
+    };
     try {
       await check('security.status, setPassword, lock, unlock, change, removePassword', async () => {
         const s0 = await call('security.status');
         assert(s0.on === false, `a password is already set: ${JSON.stringify(s0)}`);
-        assert((await call(`security.setPassword --password "${PW1}"`)).on === true, 'setPassword did not turn it on');
+        const set = await call(`security.setPassword --password "${PW1}"`);
         pw = PW1;
+        assert(set.on === true, `setPassword answered ${JSON.stringify(set)}`);
+        await relogin(pw);
+        assert((await call('security.status')).on === true, 'not on after a new login');
         assert((await call('security.lock')).locked === true, 'lock did not lock');
+        await relogin(pw);
+        const lockedOut = await refused('nodes.list');
+        assert(/locked/i.test(lockedOut), `a locked app ran nodes.list: ${lockedOut}`);
         const wrong = await refused('security.unlock --password "not-the-password"');
-        assert(wrong, 'a wrong password unlocked');
         assert((await call(`security.unlock --password "${PW1}"`)).locked === false, 'the right password did not unlock');
         const noCurrent = await refused(`security.setPassword --password "${PW2}"`);
         assert(noCurrent, 'a new password was taken without the present one');
         assert((await call(`security.setPassword --password "${PW2}" --current-password "${PW1}"`)).on === true, 'change failed');
         pw = PW2;
-        assert((await refused(`security.removePassword --password "${PW1}"`)), 'the old password removed it');
+        await relogin(pw);
+        assert(await refused(`security.removePassword --password "${PW1}"`), 'the old password removed it');
         assert((await call(`security.removePassword --password "${PW2}"`)).on === false, 'removePassword did not turn it off');
         pw = null;
-        return `wrong password: ${wrong.slice(0, 80)}`;
+        await relogin(null);
+        assert((await call('security.status')).on === false, 'still on after removal');
+        return `answered before each sign-out; locked: ${lockedOut.slice(0, 60)}; wrong: ${wrong.slice(0, 60)}`;
       });
     } finally {
       if (pw) {
+        await relogin(pw).catch((err) => console.log(`  (password cleanup: login failed: ${err.message})`));
         const r = await cli.run(`security.unlock --password "${pw}"`, 30_000);
         const r2 = await cli.run(`security.removePassword --password "${pw}"`, 30_000);
         console.log(`  (password cleanup: unlock ${r.ok}, remove ${r2.ok}${r2.ok ? '' : ` ${r2.error}`})`);
+        await relogin(null).catch((err) => console.log(`  (password cleanup: plain login failed: ${err.message})`));
       }
     }
     await check('poll.set, poll.run, poll.watch, poll.reset', async () => {
