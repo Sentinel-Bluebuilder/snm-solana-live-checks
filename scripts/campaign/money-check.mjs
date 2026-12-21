@@ -107,6 +107,21 @@ export async function checkWallet(conn, addr, sinceSec, known) {
       }
     }
   }
+  // Money that went to an address and came back from it (a deploy cancelled after its node key was funded: the app
+  // sweeps the key back, probe3 12-21) is explained only when every tDVPN came back and the SOL short is at most the
+  // fees of a few transactions. Anything else stays UNEXPLAINED.
+  const RETURN_FEE_LAMPORTS = 100_000;
+  const returned = new Set();
+  for (const k of new Set(rows.filter((x) => x.kind === 'UNEXPLAINED').flatMap((x) => x.others))) {
+    const mine = rows.filter((x) => x.kind === 'UNEXPLAINED' && x.others.includes(k));
+    if (mine.length < 2 || !mine.some((x) => x.solDelta < 0) || !mine.some((x) => x.solDelta > 0 || x.dvpnDelta > 0n)) continue;
+    const sol = mine.reduce((t, x) => t + x.solDelta, 0);
+    const dvpn = mine.reduce((t, x) => t + x.dvpnDelta, 0n);
+    if (dvpn === 0n && sol <= 0 && sol >= -RETURN_FEE_LAMPORTS) {
+      for (const x of mine) x.kind = 'returned';
+      returned.add(k);
+    }
+  }
   if (startSol === null) startSol = now.lamports;
   if (startDvpn === null) startDvpn = now.base; // tDVPN never moved in the window
   const sumSol = rows.reduce((t, r) => t + r.solDelta, 0);
@@ -121,6 +136,7 @@ export async function checkWallet(conn, addr, sinceSec, known) {
     program: { sol: lamportsToSol(sum('program', 'solDelta')), tdvpn: baseToDvpn(sum('program', 'dvpnDelta')) },
     known: { sol: lamportsToSol(sum('known', 'solDelta')), tdvpn: baseToDvpn(sum('known', 'dvpnDelta')) },
     nodeKeys: { sol: lamportsToSol(sum('node-key', 'solDelta')), tdvpn: baseToDvpn(sum('node-key', 'dvpnDelta')), keys: [...nodeKeys] },
+    returned: { sol: lamportsToSol(sum('returned', 'solDelta')), tdvpn: baseToDvpn(sum('returned', 'dvpnDelta')), via: [...returned] },
     unexplained: rows.filter((r) => r.kind === 'UNEXPLAINED').map((r) => r.sig),
     complete: startSol + sumSol === now.lamports && startDvpn + sumDvpn === now.base,
   };

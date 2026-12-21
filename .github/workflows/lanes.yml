@@ -160,6 +160,8 @@ jobs:
             # Every CLI phase live against the lane wallet, nodes on this runner over SSH; unlocks are not waited for
             # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+            # A host firewall as on a real server, so the app's own port rules are checked (P4); SSH stays open first.
+            sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3
             TEST_KEYFILE="$RUNNER_TEMP/lane.json" HELIUS_RPC_URL="$DEVNET_RPC_URL" node tests/e2e/cli-e2e.mjs --target remote \
               --ssh-host 127.0.0.1 --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" --ssh-port 22 \
               --public-host "$PUBLIC_IP" --skip-port-check > "$RUNNER_TEMP/cli-e2e.log" 2>&1

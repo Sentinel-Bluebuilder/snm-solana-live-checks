@@ -625,9 +625,10 @@ async function main() {
     return r.error;
   });
   await check('wallet.send rejects zero amount', async () => {
-    const r = await call(`wallet.send --to ${wallet.address} --amount 0`);
-    assert(r.ok === false, JSON.stringify(r));
-    return r.error;
+    // Refused before anything is sent: a CLI error, not a send result.
+    const e = await callFails(`wallet.send --to ${wallet.address} --amount 0`);
+    assert(/nothing to send|amount/i.test(e), e);
+    return e;
   });
   await check('deploy.start rejects an unknown protocol', async () => callFails('deploy.start --target local --moniker x --gb 1 --hr 1 --service ipsec --port 20000'));
   await check('deploy.start rejects a port block past 65535', async () => callFails('deploy.start --target local --moniker x --gb 1 --hr 1 --service wireguard --port 65533'));
@@ -801,7 +802,9 @@ async function main() {
     let gone = false;
     for (let i = 0; i < 40 && !gone; i++) {
       await sleep(5_000);
-      gone = !(await call(`nodes.get ${started.nodeId}`));
+      // A forgotten node is refused like any id the wallet does not own (owner rule 12-14).
+      const r = await cli.run(`nodes.get ${started.nodeId}`, 60_000);
+      gone = r.ok ? r.text.trim() === 'null' : /Node not found in the connected wallet/.test(r.error ?? '');
     }
     assert(gone, 'node record still present 200 s after cancel');
     const lam = (await rpc('getBalance', [key, { commitment: 'confirmed' }])).value;
@@ -823,8 +826,11 @@ async function main() {
   });
   await check('nodes.status', async () => {
     const s = await call(`nodes.status ${nodeId}`, 180_000);
-    assert(s.chainStatus === 'listed' && s.reachable, `${s.chainStatus} reachable=${s.reachable} ${s.error ?? ''}`);
-    return `slot ${s.chainHeight} · expires ${s.listingExpiresAt} · ${s.logTail.length} log lines`;
+    // --skip-port-check says users cannot reach this host (a CI runner takes no inbound traffic; nodes.inspect detects
+    // the upstream firewall): listed is required, reachable is reported.
+    const noInbound = flag('skip-port-check');
+    assert(s.chainStatus === 'listed' && (s.reachable || noInbound), `${s.chainStatus} reachable=${s.reachable} ${s.error ?? ''}`);
+    return `slot ${s.chainHeight} · expires ${s.listingExpiresAt} · ${s.logTail.length} log lines${s.reachable ? '' : ' · not reachable from outside (no inbound traffic on this host)'}`;
   });
   await check('nodes.list contains the node', async () => {
     const l = await call('nodes.list');
