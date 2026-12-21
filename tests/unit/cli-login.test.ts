@@ -189,3 +189,23 @@ it('keeps a letter whose bytes arrive in two pieces', async () => {
   await c.waitFor('result');
   expect(h.ran).toEqual(['deploy --moniker "Zürich"']);
 });
+
+// Mac lane 11 (run 50849681426): a script that said bye and connected again at once became a read-only watcher, because
+// the old connection kept the right to run commands until its socket finished closing. A goodbye hands it back now.
+it('a client that says bye gives up the command line before its socket has closed', async () => {
+  h.on = false;
+  const { endpoint } = await startCliServer();
+  const first = await open(endpoint!, true); // keeps its side open, like a slow close
+  first.send({ type: 'hello', client: 'agent' });
+  await first.waitFor('welcome');
+  first.send({ type: 'bye' });
+  await first.waitFor('goodbye');
+  expect(first.isClosed()).toBe(false);
+  const next = await open(endpoint!);
+  next.send({ type: 'hello', client: 'agent' });
+  await next.waitFor('welcome');
+  expect(next.count('busy')).toBe(0);
+  next.send({ type: 'run', line: 'wallet.get' });
+  await next.waitFor('result');
+  expect(h.ran).toEqual(['wallet.get']);
+});

@@ -456,6 +456,15 @@ async function handleLine(
   }
 
   if (msg.type === 'bye') {
+    // The right to run commands goes with the goodbye, not when the socket finishes closing: a script that says bye
+    // and connects again at once was made a read-only watcher of itself (Mac lane 11, run 50849681426).
+    watcherSockets.delete(socket);
+    if (socket === activeShellSocket) {
+      activeShellSocket = null;
+      activeHolder = 'app';
+      broadcastEvent({ source: 'system', kind: 'info', text: 'Shell disconnected. In-app prompt re-enabled.' });
+      broadcastState();
+    }
     socket.write(JSON.stringify({ type: 'goodbye' }) + '\n');
     socket.end();
     return;

@@ -34,7 +34,7 @@ Phases, in order (after cli-e2e.mjs --keep):
               --- stop the app, run --phase lose (edits store.json), start the app ---
   lose        offline: drop the remote node from the app's list
   adopt       nodes.discover, nodes.discovered, nodes.recoveryServers, nodes.adopt
-  docker      docker.start / quit / forceQuit (refused on Linux), stopAllSentinel, start again
+  docker      docker.start / quit / forceQuit (refused with no Docker Desktop), stopAllSentinel, start again
   client      the standalone client: one command, errors, watcher, piped input, agent
   remove      nodes.remove on every node of this app
   bond        waits for the next bond to unlock, nodes.withdrawBond (start it before the 1 h is over)
@@ -491,10 +491,20 @@ const phases = {
     let pw = null;
     // Setting, changing or locking signs every command-line client out after its answer: log in again, as a client
     // must (docs/CLI.md), with the password in the hello.
+    // Apps before the bye fix (cli-server.ts) kept the old connection as the holder until its socket closed: on a
+    // Mac runner the next hello came first and was made a watcher (lane 11, run 50849681426). Retry that for 10 s.
     const relogin = async (password) => {
       await sleep(500);
       cli?.close();
-      cli = await connectCli(undefined, { password: password ?? undefined });
+      for (let i = 1; ; i++) {
+        try {
+          cli = await connectCli(undefined, { password: password ?? undefined });
+          return;
+        } catch (err) {
+          if (i >= 20 || !/CLI server busy/.test(err.message)) throw err;
+          await sleep(500);
+        }
+      }
     };
     try {
       await check('security.status, setPassword, lock, unlock, change, removePassword', async () => {
@@ -851,7 +861,12 @@ const phases = {
   },
 
   async docker() {
-    const real = process.platform !== 'linux' && !NO_LOCAL_DOCKER;
+    // Quit/start is proven only where Docker Desktop runs the engine. A Mac runner's engine is colima (no Desktop):
+    // there, as on Linux, the three must refuse with a reason and leave the engine running (Mac lane 11, run 50849681426).
+    const desktopInstalled = !NO_LOCAL_DOCKER && process.platform !== 'linux' && (await call('docker.overview', 60_000)).desktop?.installed === true;
+    const real = desktopInstalled;
+    state.noDockerDesktop = !desktopInstalled; // read by the client and coverage phases (other processes)
+    await saveState();
     if (NO_LOCAL_DOCKER) {
       await check('docker.start / quit / forceQuit explain themselves with no Docker Desktop here', async () => {
         const a = await call('docker.start');
@@ -861,7 +876,7 @@ const phases = {
         return `${a.error} | ${b.error} | ${c.error}`;
       });
     } else if (!real) {
-      await check('docker.start / quit / forceQuit explain themselves on Linux', async () => {
+      await check(`docker.start / quit / forceQuit explain themselves with no Docker Desktop (${process.platform})`, async () => {
         const a = await call('docker.start');
         const b = await call('docker.quit');
         const c = await call('docker.forceQuit');
@@ -970,7 +985,7 @@ const phases = {
       assert(r.code !== 0, 'the reply says ok:false, but the exit code is 0');
       return `exit ${r.code}`;
     });
-    if (process.platform === 'linux' || NO_LOCAL_DOCKER) {
+    if (process.platform === 'linux' || NO_LOCAL_DOCKER || state.noDockerDesktop) {
       await check('-e with a refused Docker Desktop command ({"quit":false}, {"started":false}) exits 1', async () => {
         for (const c of ['docker.quit', 'docker.forceQuit', 'docker.start']) {
           const r = await exec(['-e', c]);
@@ -1075,7 +1090,7 @@ const phases = {
     }));
     // These cannot succeed here: a clear refusal is the correct result.
     // --refusal-ok: commands this host must refuse (a CI runner has no UPnP router and takes no inbound traffic).
-    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' || NO_LOCAL_DOCKER ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
+    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' || NO_LOCAL_DOCKER || state.noDockerDesktop ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
       ...(NO_LOCAL_DOCKER ? ['docker.diskSpace', 'docker.stopAllSentinel'] : []),
       ...String(opt('refusal-ok', '')).split(',').filter(Boolean)]);
     // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.

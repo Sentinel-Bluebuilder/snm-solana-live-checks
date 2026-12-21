@@ -48,6 +48,7 @@ export async function connectCli(endpoint = discoverEndpoint(), { password = pro
   let buf = '';
   let nextId = 0;
   let onWelcome;
+  let busyHolder; // the server names the holder in its 'busy' line, before the watcher welcome
   const pending = new Map();
 
   socket.on('data', (chunk) => {
@@ -64,7 +65,8 @@ export async function connectCli(endpoint = discoverEndpoint(), { password = pro
         console.error(`[cli] unparseable server line: ${err.message}`);
         continue;
       }
-      if (msg.type === 'welcome' && onWelcome) {
+      if (msg.type === 'busy') busyHolder = msg.holder;
+      else if (msg.type === 'welcome' && onWelcome) {
         onWelcome(msg);
         onWelcome = null;
       } else if (msg.type === 'result' && pending.has(msg.id)) {
@@ -88,7 +90,10 @@ export async function connectCli(endpoint = discoverEndpoint(), { password = pro
       const t = setTimeout(() => reject(new Error('no welcome from the CLI server')), 8000);
       onWelcome = (msg) => {
         clearTimeout(t);
-        if (msg.mode === 'watcher') reject(new Error(`CLI server busy (held by ${msg.holder})`));
+        if (msg.mode === 'watcher') {
+          socket.end(); // a refused client must not stay on as a watcher
+          reject(new Error(`CLI server busy (held by ${busyHolder ?? 'another client'})`));
+        }
         else resolve(msg);
       };
       socket.write(JSON.stringify({ type: 'hello', client: 'agent', ...(password ? { password } : {}) }) + '\n');
