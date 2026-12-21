@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { INSPECT_PAGES, problemLine, type PageReport, type TableReport, type CellReport } from '../../src/shared/inspect';
 import { checkPage, checkShift } from '../../src/main/services/inspect/rules';
+import { measurePage } from '../../src/main/services/inspect/measure';
+import { Window } from 'happy-dom';
 
 const cell = (text: string, start: number, end: number, extra: Partial<CellReport> = {}): CellReport => ({
   text, box: { x: start - 8, y: 0, width: end - start + 16, height: 40 }, textAlign: 'center', lines: 1,
@@ -67,6 +69,46 @@ describe('design notes (report only)', () => {
     expect(rules({ scrollers: [{ selector: '.list', overflow: 800, height: 300, blank: 12, inside: 'main' }] })).toEqual([]);
     expect(rules({ scrollers: [{ selector: 'main.flex-1', overflow: 36, height: 600, blank: 0 }] })).toEqual(['SCROLL-STRAY']);
     expect(rules({ sideways: [{ selector: 'document', overflow: 12, page: true }, { selector: '.strip', overflow: 50, page: false }] })).toEqual(['SCROLL-SIDEWAYS']);
+  });
+  it('counts a last table row to its box, not its text (no "empty" space from the row padding)', () => {
+    // Usage History 1280×720: 6 rows of 44 px in a 138 px scroll box, text ends 15 px above each row's bottom.
+    const win = new Window({ width: 1280, height: 720 });
+    const doc = win.document;
+    // No fill and no line on the rows (happy-dom reports an unset colour as '', which would read as painted).
+    const bare = 'style="background-color: transparent"';
+    const rows = Array.from({ length: 6 }, (_, i) => `<tr ${bare} data-rect="${100 + i * 44},44"><td ${bare} data-rect="${100 + i * 44},44" data-text="${100 + i * 44 + 29}">row ${i}</td></tr>`).join('');
+    doc.body.innerHTML = `<div class="list" style="overflow-y: auto" data-rect="100,138"><table><tbody>${rows}</tbody></table></div>`;
+    const host = doc.querySelector('.list')!;
+    Object.defineProperty(host, 'scrollHeight', { value: 264 });
+    Object.defineProperty(host, 'clientHeight', { value: 138 });
+    // An element without data-rect has no box (not shown), as an unmeasured element would.
+    const rect = (top: number, height: number) => {
+      const width = height ? 600 : 0;
+      return { top, bottom: top + height, left: 0, right: width, width, height, x: 0, y: top, toJSON: () => ({}) };
+    };
+    win.Element.prototype.getBoundingClientRect = function (this: Element) {
+      const [top, height] = (this.getAttribute('data-rect') ?? '0,0').split(',').map(Number);
+      return rect(top, height) as unknown as DOMRect;
+    };
+    win.Range.prototype.getBoundingClientRect = function (this: Range) {
+      const bottom = Number(this.startContainer.parentElement?.getAttribute('data-text') ?? 0);
+      return rect(bottom - 16, 16) as unknown as DOMRect;
+    };
+    win.Range.prototype.getClientRects = function () { return [] as unknown as DOMRectList; };
+    const g = globalThis as Record<string, unknown>;
+    const names = ['window', 'document', 'getComputedStyle', 'NodeFilter', 'location'] as const;
+    const saved = names.map(n => g[n]);
+    Object.assign(g, { window: win, document: doc, getComputedStyle: win.getComputedStyle.bind(win), NodeFilter: win.NodeFilter, location: win.location });
+    try {
+      const list = measurePage().scrollers.find(s => s.selector.startsWith('div.list'));
+      expect(list).toMatchObject({ overflow: 126, height: 138, blank: 0 });
+      // Control: the same rows without their row box (text only) leave 15 px under the last text.
+      for (const tr of Array.from(doc.querySelectorAll('tr'))) tr.removeAttribute('data-rect');
+      expect(measurePage().scrollers.find(s => s.selector.startsWith('div.list'))?.blank).toBe(15);
+    } finally {
+      names.forEach((n, i) => { g[n] = saved[i]; });
+      void win.happyDOM.close();
+    }
   });
   it('reports a moved card after a switch', () => {
     const before = [{ selector: 'section.card#1', box: { x: 0, y: 100, width: 300, height: 200 } }];

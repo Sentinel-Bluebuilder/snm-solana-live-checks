@@ -166,7 +166,7 @@ export function measurePage(): PageReport {
   // ─── page ───
   const root = document.scrollingElement ?? document.documentElement;
   const scrollsDown = (e: Element) => /(auto|scroll)/.test(getComputedStyle(e).overflowY) && e.scrollHeight - e.clientHeight > 1;
-  /** Bottom of the last thing a person can see in it: text, pictures, controls, and boxes with a fill or a line. */
+  /** Bottom of the last thing a person can see in it: text, pictures, controls, table rows, and boxes with a fill or a line. */
   const contentBottom = (host: Element): number => {
     let bottom = host.getBoundingClientRect().top;
     for (const e of Array.from(host.querySelectorAll('*'))) {
@@ -174,7 +174,9 @@ export function measurePage(): PageReport {
       const r = e.getBoundingClientRect();
       if (r.height <= 2 || r.width <= 2 || r.bottom <= bottom) continue;
       const s = getComputedStyle(e);
-      const painted = e.matches('img, svg, canvas, button, input, select, textarea')
+      // A table row counts to its box: its own padding under the text is part of the row a person sees, not empty
+      // space (Usage History 1280×720 read 15 px "empty" under the last 44 px row).
+      const painted = e.matches('img, svg, canvas, button, input, select, textarea, tr, [role=row]')
         || (s.backgroundColor !== 'rgba(0, 0, 0, 0)' && s.backgroundColor !== 'transparent')
         || (parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none');
       if (painted) { bottom = r.bottom; continue; }

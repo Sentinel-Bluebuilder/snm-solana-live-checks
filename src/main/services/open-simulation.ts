@@ -5,6 +5,7 @@ import path from 'node:path';
 import { IPC } from '../../shared/types';
 import { isAppPage } from './window-guard';
 import { log } from './logger';
+import { SampleReadQueue } from './simulation-queue';
 
 type Reply = { id: number; value?: unknown; error?: string };
 type SampleEvent = { event: string; payload: unknown };
@@ -86,6 +87,21 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
   let serial = 0;
   let closed = false;
   let shown = false;
+  // Start-up reads first, one report read in the worker at a time, and a reload drops the old page's waiting reads.
+  const reads = new SampleReadQueue((channel, args) => {
+    const id = ++serial;
+    return new Promise((resolve, reject) => {
+      requests.set(id, { resolve, reject });
+      worker.send({ id, channel, args }, error => {
+        if (error) { requests.delete(id); reject(error); }
+      });
+    });
+  });
+  contents.on('did-start-navigation', (details) => {
+    if (!details.isMainFrame || details.isSameDocument) return;
+    const dropped = reads.dropWaiting();
+    if (dropped) log.debug('simulation: reads of the previous page dropped', { dropped });
+  });
   const resize = () => {
     const [width, height] = win.getContentSize();
     view.setBounds({ x: 0, y: 0, width, height });
@@ -147,13 +163,7 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
             contents.ipc.handle(channel, (event, ...args) => {
               if (event.senderFrame !== contents.mainFrame || !isAppPage(event.senderFrame.url, page)) throw new Error('Window unavailable');
               if (channel === IPC.SIMULATION_SWITCH) { setImmediate(onClosed); return; }
-              const id = ++serial;
-              return new Promise((resolve, reject) => {
-                requests.set(id, { resolve, reject });
-                worker.send({ id, channel, args }, error => {
-                  if (error) { requests.delete(id); reject(error); }
-                });
-              });
+              return reads.read(channel, args);
             });
           }
           await contents.loadURL(url);

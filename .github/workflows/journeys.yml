@@ -48,11 +48,14 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+      - name: SSH from this runner to itself (journey 18b chain-call server)
+        run: bash .github/live/ssh-self.sh
       - name: Run the journeys
         env:
           JOURNEYS: ${{ inputs.journeys }}
           SIZES: ${{ inputs.sizes }}
         run: |
+          export JOURNEY_SSH_USER="$SNM_LIVE_SSH_USER" JOURNEY_SSH_KEY="$SNM_LIVE_SSH_KEY"
           cat > "$RUNNER_TEMP/run.sh" <<'SH'
           eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           ARGS=(--app "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana" --sizes "${SIZES:-1024x640,1280x720}" --out "$RUNNER_TEMP/journeys-out")

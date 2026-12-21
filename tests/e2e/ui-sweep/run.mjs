@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { appInspection, connect, copyLiveProfile, inspectPort, PROJECT, RIG, start, stop } from './driver-rig.mjs';
 
 for (const s of [process.stdout, process.stderr]) s.on('error', (err) => fs.appendFileSync(path.join(RIG, 'run-errors.log'), String(err) + '\n'));
@@ -29,7 +30,8 @@ const BASE = `http://127.0.0.1:${WEB_PORT}`;
 // God mode binds its run to the source it audits and aborts if that source changes. Other sessions edit the
 // project all the time, so it audits the frozen copy the test build was made from.
 const TARGET_ROOT = path.join(RIG, 'src-frozen');
-const LIMITS = { passMs: 60 * 60_000, planMs: 2 * 60_000, doctorMs: 2 * 60_000, dataMs: 3 * 60_000 };
+// A click pass on a page with many dialogs needs more than an hour: CI sets SWEEP_PASS_MIN to the job's time.
+const LIMITS = { passMs: Number(process.env.SWEEP_PASS_MIN ?? 60) * 60_000, planMs: 2 * 60_000, doctorMs: 2 * 60_000, dataMs: 3 * 60_000 };
 fs.mkdirSync(OUT, { recursive: true });
 const log = (...a) => { const l = a.join(' '); console.log(l); fs.appendFileSync(path.join(OUT, 'run.log'), l + '\n'); };
 
@@ -116,10 +118,28 @@ async function writeProfile() {
       defaultMode: 'audit', safeControlKinds: ['same-origin-link', 'tab', 'disclosure', 'button'],
       // God mode clicks what a click reveals (dialogs, menus) by replaying the opener, three clicks deep, and types
       // one letter into search fields. The budget covers a page's own controls plus what they reveal.
-      maximumClicksPerPage: Number(process.env.SWEEP_CLICKS ?? 60), revealedControlDepth: 3, searchFieldText: 'a',
+      maximumClicksPerPage: Number(process.env.SWEEP_CLICKS ?? 60), searchFieldText: 'a',
       // The side menu is the same on every page: one part of the run clicks it, the others leave it alone.
-      ...(process.env.SWEEP_MENU === 'skip' ? { controlDecisions: [{ selector: 'aside nav button', decision: 'blocked',
-        reason: 'shared side menu, clicked in the part that runs with SWEEP_MENU unset' }] } : {}),
+      // Refused by selector, not by label: in gm-run-20/21 a language item switched the app to Arabic, the English
+      // forbidden terms stopped matching, and "Exit simulation" was clicked. That closes the Simulation view god mode is
+      // attached to ("Session with given id not found"), so 25 of 44 pages went blind.
+      controlDecisions: [
+        { selector: '.lang-menu [role="menuitemradio"]', decision: 'blocked', reason: 'changes the language for the rest of the run; forbidden terms are English' },
+        { selector: 'header > button[aria-pressed]', decision: 'blocked', reason: 'Simulation switch: closes the Simulation view the audit is attached to' },
+        ...(process.env.SWEEP_MENU === 'skip' ? [{ selector: 'aside nav button', decision: 'blocked',
+          reason: 'shared side menu, clicked in the part that runs with SWEEP_MENU unset' }] : []),
+        // Row repeats: the same button on every row of a table (or every CLI command) took the click budget before the
+        // page's other controls were reached (gm-run-22: 3,813 of 26,373 clicked). Rows 1-2 stand for the rest.
+        ...KIND === 'clicks' ? [
+          { selector: ':is(table > tbody:nth-of-type(n+3), table > tbody > tr:nth-of-type(n+3)) :is(button, a, summary, [role="button"], [role="link"])',
+            decision: 'blocked', reason: 'same row control as on rows 1-2 of this table, which are clicked' },
+          { selector: 'li.cli-command-entry:nth-of-type(n+3) button.cli-command-tool', decision: 'blocked',
+            reason: 'same command buttons as on the first two commands of the group, which are clicked' },
+        ] : [],
+        // Part 2 of a page: what part 1 clicked (gm-run-22, controls that open nothing) is left alone, so the budget
+        // reaches the controls part 1 did not (tests/e2e/ui-sweep/part2-blocks.json, made from that run).
+        ...partTwoBlocks(routes),
+      ],
       forbiddenTerms: ['deploy', 'withdraw', 'send', 'transfer', 'remove', 'stop', 'restart', 'start', 'claim', 'collect', 'redeem',
         'delist', 'relist', 'pay', 'fund', 'sweep', 'publish', 'repair', 'reconnect', 'prune', 'clean up', 'quit', 'log out', 'logout',
         'sign out', 'lock', 'password', 'export', 'reveal', 'recovery phrase', 'forget', 'import', 'create wallet', 'restore',
@@ -130,6 +150,16 @@ async function writeProfile() {
   fs.mkdirSync(path.dirname(PROFILE), { recursive: true });
   fs.writeFileSync(PROFILE, JSON.stringify(profile, null, 2));
   return routes.length;
+}
+
+// ─── Part 2 of a click page (SWEEP_PART=2): leave alone what part 1 already clicked ───
+function partTwoBlocks(routes) {
+  if (KIND !== 'clicks' || process.env.SWEEP_PART !== '2') return [];
+  const file = path.join(path.dirname(fileURLToPath(import.meta.url)), 'part2-blocks.json');
+  const blocks = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const keys = [...new Set(routes.flatMap((route) => blocks[route] ?? []))];
+  log(`  part 2: ${keys.length} controls clicked in part 1 are left alone`);
+  return keys.map((selector) => ({ selector, decision: 'blocked', reason: 'clicked in part 1 of this page' }));
 }
 
 // ─── A capture lock left by one of this runner's own audits that died (its pid is gone) ───
