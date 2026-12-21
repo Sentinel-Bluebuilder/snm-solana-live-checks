@@ -6,7 +6,7 @@ import { Keypair } from '@solana/web3.js';
 // @ts-expect-error plain .mjs script, no types
 import { deriveLane } from '../../scripts/campaign/lib.mjs';
 // @ts-expect-error plain .mjs script, no types
-import { knownLaneAddresses } from '../../scripts/campaign/money-check.mjs';
+import { campaignLaneOf, knownLaneAddresses } from '../../scripts/campaign/money-check.mjs';
 
 const campaign = Keypair.fromSeed(new Uint8Array(32).fill(7));
 const addr = (rc: string, n: number) => deriveLane(campaign, rc, n).publicKey.toBase58();
@@ -41,5 +41,30 @@ describe('money check known lane wallets', () => {
   it('an unrelated address stays unknown', () => {
     const known: Set<string> = knownLaneAddresses(campaign, 'rc1');
     expect(known.has(Keypair.generate().publicKey.toBase58())).toBe(false);
+  });
+});
+
+// 12-21: rc1 lanes, Mac lane 11, efficiency lanes and an "rc1-killcheck" lane shared the campaign wallet; each run's
+// check called the others' fund and sweep transfers UNEXPLAINED. The memo names the lane; the key proves it.
+describe('a campaign transfer vouched for by its memo', () => {
+  const campaign = Keypair.generate();
+  const lane = (rc: string, n: number) => deriveLane(campaign, rc, n).publicKey.toBase58();
+  const stranger = Keypair.generate().publicKey.toBase58();
+
+  it('any rc label: the memo lane is the counterparty', () => {
+    for (const [rc, n] of [['rc1', 11], ['rc1-killcheck', 12], ['eff2', 3], ['rc7', 0]] as const) {
+      expect(campaignLaneOf(`snm-campaign ${rc} lane-${n} run-123 sol`, campaign, [lane(rc, n)])).toMatchObject({ rc, lane: n });
+      expect(campaignLaneOf(`snm-campaign ${rc} lane-${n} sweep tdvpn`, campaign, [lane(rc, n)])).not.toBeNull();
+    }
+  });
+  it('a memo cannot vouch for an address that is not its lane', () => {
+    expect(campaignLaneOf('snm-campaign rc1 lane-3 run-1 sol', campaign, [stranger])).toBeNull();
+    expect(campaignLaneOf('snm-campaign rc1 lane-3 run-1 sol', campaign, [lane('rc1', 4)])).toBeNull();
+    expect(campaignLaneOf('snm-campaign rc1 lane-3 run-1 sol', Keypair.generate(), [lane('rc1', 3)])).toBeNull();
+  });
+  it('no memo, another memo, or no campaign key: nothing is vouched for', () => {
+    expect(campaignLaneOf(null, campaign, [lane('rc1', 0)])).toBeNull();
+    expect(campaignLaneOf('snm-campaign gather', campaign, [lane('rc1', 0)])).toBeNull();
+    expect(campaignLaneOf('snm-campaign rc1 lane-0 sol', null, [lane('rc1', 0)])).toBeNull();
   });
 });

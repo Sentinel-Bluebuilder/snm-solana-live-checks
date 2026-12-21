@@ -69,7 +69,28 @@ async function signsForProgram(conn, addr) {
   return yes;
 }
 
-export async function checkWallet(conn, addr, sinceSec, known) {
+/**
+ * A campaign transfer names its lane in the memo ("snm-campaign <rc> lane-<n> ..."): fund.mjs and sweep.mjs write it.
+ * The lane's address is derived from the campaign key, so a memo cannot vouch for an address that is not that lane.
+ * Any run, any rc label, any number of runs at once: rc1 lanes, Mac lane 11, efficiency lanes and a check lane
+ * ("rc1-killcheck") shared the campaign wallet on 12-21 and each run's check called the others' transfers UNEXPLAINED.
+ */
+export function campaignLaneOf(memoText, campaign, others) {
+  const m = /^snm-campaign (\S+) lane-(\d+)\b/.exec(memoText ?? '');
+  if (!m || !campaign) return null;
+  const lane = deriveLane(campaign, m[1], Number(m[2])).publicKey.toBase58();
+  return others.includes(lane) ? { rc: m[1], lane: Number(m[2]), address: lane } : null;
+}
+
+/** The memo text of a parsed transaction, if it carries one. */
+function memoOf(tx) {
+  for (const ix of tx.transaction.message.instructions ?? []) {
+    if ((ix.program === 'spl-memo' || ix.programId?.toBase58?.().startsWith('Memo')) && typeof ix.parsed === 'string') return ix.parsed;
+  }
+  return null;
+}
+
+export async function checkWallet(conn, addr, sinceSec, known, campaign = null) {
   const wallet = addr.toBase58();
   const sigs = await history(conn, addr, sinceSec);
   const now = await balances(conn, addr);
@@ -92,8 +113,9 @@ export async function checkWallet(conn, addr, sinceSec, known) {
     const postTok = touched ? (postRaw ?? 0n) : 0n;
     if (startSol === null) startSol = i >= 0 ? tx.meta.preBalances[i] : 0;
     if (startDvpn === null && touched) startDvpn = preTok;
-    const kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
+    let kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
     const others = keys.filter((k) => k !== wallet && !k.startsWith('11111111') && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute') && !k.startsWith('Sysvar'));
+    if (kind === 'UNEXPLAINED' && campaignLaneOf(memoOf(tx), campaign, others)) kind = 'known';
     rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0, others });
   }
   // A transfer to an address that itself signs dvpn program transactions is the app funding a node's own key
@@ -187,7 +209,7 @@ async function main() {
   for (const w of wallets) known.add(w.toBase58());
   let bad = 0;
   for (const w of wallets) {
-    const r = await checkWallet(conn, w, sinceSec, known);
+    const r = await checkWallet(conn, w, sinceSec, known, a.campaign ? loadKey(a.campaign) : null);
     const ok = r.complete && !r.unexplained.length;
     if (!ok) bad += 1;
     console.log(`MONEY ${ok ? 'OK ' : 'BAD'} ${JSON.stringify(r)}`);
