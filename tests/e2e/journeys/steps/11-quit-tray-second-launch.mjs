@@ -1,6 +1,7 @@
 // Journey 11 (FINAL-TEST-PLAN phase 4): all 8 quit and tray combinations, and a second launch.
 // The 8: Settings → App preferences "Keep running in the tray" on/off × "Stop nodes when the app quits" on/off, each
-// quit two ways: the window's close (window.close(), what the title bar's X does) and a system quit (SIGTERM, what a
+// quit two ways: the title bar's X (WM_DELETE_WINDOW sent to the window over X11, x11-close-window.py; a page's own
+// window.close() would not do: Electron destroys the window without its 'close' event) and a system quit (SIGTERM, what a
 // log-out or shutdown sends; it takes the same app.quit() path as the tray menu's Quit, which no script can click).
 //   Tray on + close: the window hides, the app runs on (5 s later still alive); a second launch of the program on the
 //     same profile exits at once and shows the hidden window again; then a system quit ends it.
@@ -10,9 +11,10 @@
 // After each quit the app starts again on the same profile: both settings kept, the same wallet, no onboarding.
 // Not here: restart with nodes running (needs a paid deploy: the chaos lanes' appKill/restart rounds do it).
 // No money: journey 0's throwaway key file is never funded.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sleep } from '../journey.mjs';
 import { run as firstStart } from './00-key-file-local-deploy.mjs';
 
@@ -22,6 +24,12 @@ const STOP = 'Stop nodes when the app quits';
 const STOP_LINE = 'stopping nodes before quitting';
 const settings = (t) => t.page.js('window.api.settings.get()', 15000);
 const address = (t) => t.page.js('window.api.wallet.get().then((w) => w?.address ?? null)', 15000);
+const CLOSER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'x11-close-window.py');
+/** The title bar's X: the window manager's close request, sent straight to the app's window (no window manager on xvfb). */
+function closeLikeTheX() {
+  if (process.platform !== 'linux') throw new Error('journey 11 closes the window over X11: Linux only');
+  execFileSync('python3', ['-I', CLOSER, 'Sentinel Node Manager'], { stdio: 'pipe', timeout: 15000 });
+}
 const exited = (child) => child.exitCode !== null || child.signalCode !== null;
 
 /** Every app log file of the profile, joined (the log rolls into app1.log, ...). */
@@ -99,7 +107,7 @@ export async function run(t, ctx) {
         const before = count(appLog(ctx.profile), STOP_LINE);
 
         if (how === 'close') {
-          await t.page.js('window.close()').catch(() => null); // the page may go before it answers
+          closeLikeTheX();
           if (tray) {
             await t.until(`document.visibilityState === 'hidden'`, `${combo}: window hidden`, 15000).catch((err) => {
               // Say why: the app quit (no tray), or it runs on but the page never heard it was hidden.
