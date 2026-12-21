@@ -151,7 +151,8 @@ jobs:
             xvfb-run -a node "$U" --phase seed --app "$EXE" --state "$T/seed.json" --log "$T/app-seed.log"
             sudo apt-get install -y -q "$T/new.deb"
             V=$(dpkg-query -W -f '${Version}' "$PKG"); echo "apt now has $V"
-            [ "$V" = "$NEW_VERSION" ] || { echo "FAIL apt did not upgrade (has $V)"; exit 1; }
+            # electron-builder writes the semver pre-release dash as Debian's '~' (0.4.0-rc.ci -> 0.4.0~rc.ci)
+            [ "$V" = "${NEW_VERSION/-/\~}" ] || { echo "FAIL apt did not upgrade (has $V)"; exit 1; }
             EXE=$(dpkg -L "$PKG" | grep -E '^/opt/.*/sentinel-node-manager-solana$' | head -1)
             xvfb-run -a node "$U" --phase verify --app "$EXE" --state "$T/seed.json" --log "$T/app-verify.log" --expect-version "$NEW_VERSION"
           else
