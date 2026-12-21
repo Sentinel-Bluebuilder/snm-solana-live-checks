@@ -290,6 +290,29 @@ describe('a whole check', () => {
     expect(await m.verifyStatus()).toMatchObject({ checkedAt: '', proofs: { source: { state: 'unread', code: 'not-checked' } } });
   });
 
+  it('asks again with the ETag: an unchanged answer is a 304, not one of the 60 calls an hour, and gives the same report', async () => {
+    const m = await load();
+    const tag = (body: unknown, etag: string) => () => new Response(JSON.stringify(body), { headers: { etag } });
+    const repo = { id: 1450139471, private: false, license: { spdx_id: 'MIT' }, created_at: '', pushed_at: '' };
+    answers.set(base, tag(repo, '"r1"'));
+    const first = await m.verifyRun(true);
+    let full = 0;
+    let unchanged = 0;
+    vi.stubGlobal('fetch', async (url: string, init?: { headers?: Record<string, string> }) => {
+      if (url === base && init?.headers?.['if-none-match'] === '"r1"') {
+        unchanged++;
+        return new Response(null, { status: 304 });
+      }
+      full++;
+      return (answers.get(url) ?? json({ message: 'Not Found' }, { status: 404 }))();
+    });
+    const again = await m.verifyRun(true);
+    expect(unchanged).toBe(1);
+    expect(again.repo).toEqual(first.repo);
+    expect(again.proofs.source).toEqual(first.proofs.source);
+    expect(full).toBeGreaterThan(0); // the other routes carried no ETag here
+  });
+
   it('does not ask again within ten minutes, and drops the answer of another version', async () => {
     const m = await load();
     const first = await m.verifyRun();

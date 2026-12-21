@@ -28,10 +28,12 @@ export class GithubError extends Error {
 
 // ─── GitHub ───
 
-async function get(url: string, accept = 'application/vnd.github+json'): Promise<Response> {
+async function get(url: string, accept = 'application/vnd.github+json', etag?: string): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, { headers: { accept, 'user-agent': 'sentinel-node-manager' }, signal: AbortSignal.timeout(20_000) });
+    const headers: Record<string, string> = { accept, 'user-agent': 'sentinel-node-manager' };
+    if (etag) headers['if-none-match'] = etag;
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
   } catch (err) {
     throw new GithubError('offline', (err as Error).message);
   }
@@ -39,15 +41,36 @@ async function get(url: string, accept = 'application/vnd.github+json'): Promise
     const reset = Number(res.headers.get('x-ratelimit-reset'));
     throw new GithubError('rate-limited', reset ? `GitHub answers again at ${new Date(reset * 1000).toISOString()}` : 'too many requests');
   }
-  // 404: no such thing. 422: no such commit or tag.
-  if (!res.ok && res.status !== 404 && res.status !== 422) throw new GithubError('github-error', `GitHub answered ${res.status}`);
+  // 304: unchanged since the answer kept with `etag`. 404: no such thing. 422: no such commit or tag.
+  if (!res.ok && res.status !== 304 && res.status !== 404 && res.status !== 422) throw new GithubError('github-error', `GitHub answered ${res.status}`);
   return res;
 }
 
+/**
+ * GitHub's last answers with their ETag, by address. Asked again with If-None-Match: an unchanged answer comes back
+ * as 304, which GitHub does not count against the 60 calls an hour (docs.github.com, "Use conditional requests").
+ */
+const tagged = new Map<string, { etag: string; body: unknown }>();
+const TAGGED_MAX = 200;
+
 /** The answer, or null when GitHub says there is no such thing. */
 async function api<T>(route: string): Promise<T | null> {
-  const res = await get(`${API}${route}`);
-  return res.ok ? ((await res.json()) as T) : null;
+  const url = `${API}${route}`;
+  const had = tagged.get(url);
+  const res = await get(url, undefined, had?.etag);
+  if (res.status === 304 && had) return had.body as T;
+  if (!res.ok) {
+    tagged.delete(url);
+    return null;
+  }
+  const body = (await res.json()) as T;
+  const etag = res.headers.get('etag');
+  if (etag) {
+    tagged.delete(url);
+    tagged.set(url, { etag, body });
+    if (tagged.size > TAGGED_MAX) tagged.delete(tagged.keys().next().value!);
+  }
+  return body;
 }
 
 async function download(url: string, max: number): Promise<Buffer | null> {
