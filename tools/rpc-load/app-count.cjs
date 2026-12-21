@@ -197,30 +197,47 @@ if (OUT) {
   try {
     const net = require('net');
     const connect = net.Socket.prototype.connect;
+    // Counting must never break a connection: any labelling error is logged once and the call goes on unchanged
+    // (eff5 50898002810: a throw here on Node's normalized [options, cb] form cut the app off from Docker).
+    let labelFailed = false;
     net.Socket.prototype.connect = function (...a) {
-      const o = a[0] && typeof a[0] === 'object' && !Array.isArray(a[0]) ? (a[0][0] ?? a[0]) : { port: a[0], host: a[1] };
-      const key = o.path ? `socket:${String(o.path).split(/[\\/]/).pop()}` : `${o.servername ?? o.host ?? 'localhost'}:${o.port ?? '?'}`;
-      bump(counted.connsByHost, key);
-      liveSockets.set(this, key);
-      this.once('close', () => {
-        liveSockets.delete(this);
-        const b = (closedBytes[key] ??= { up: 0, down: 0 });
-        b.up += this.bytesWritten ?? 0; b.down += this.bytesRead ?? 0;
-      });
+      try {
+        // net.connect / http agents pass one normalized array [options, cb]; callers may pass (options), (port, host)
+        // or (path).
+        const first = Array.isArray(a[0]) ? a[0][0] : a[0];
+        const o = first && typeof first === 'object' ? first
+          : typeof first === 'string' && Number.isNaN(Number(first)) ? { path: first }
+          : { port: first, host: typeof a[1] === 'string' ? a[1] : undefined };
+        const key = o.path ? `socket:${String(o.path).split(/[\\/]/).pop()}` : `${String(o.servername ?? o.host ?? 'localhost')}:${String(o.port ?? '?')}`;
+        bump(counted.connsByHost, key);
+        liveSockets.set(this, key);
+        this.once('close', () => {
+          liveSockets.delete(this);
+          const b = (closedBytes[key] ??= { up: 0, down: 0 });
+          b.up += this.bytesWritten ?? 0; b.down += this.bytesRead ?? 0;
+        });
+      } catch (err) {
+        if (!labelFailed) console.error('[app-count] connection not labelled:', err.message);
+        labelFailed = true;
+      }
       return connect.apply(this, a);
     };
     const tls = require('tls');
     const tlsConnect = tls.connect;
     tls.connect = function (...a) {
       const s = tlsConnect.apply(this, a);
-      const o = a.find((x) => x && typeof x === 'object') ?? {};
-      s.once('secureConnect', () => bump(counted.tlsByHost, `${o.servername ?? o.host ?? '?'}${s.isSessionReused?.() ? ' (resumed)' : ''}`));
+      try {
+        const o = a.find((x) => x && typeof x === 'object' && !Array.isArray(x)) ?? {};
+        s.once('secureConnect', () => bump(counted.tlsByHost, `${String(o.servername ?? o.host ?? '?')}${s.isSessionReused?.() ? ' (resumed)' : ''}`));
+      } catch (err) {
+        console.error('[app-count] TLS not labelled:', err.message);
+      }
       return s;
     };
     const dns = require('dns');
     const lookup = dns.lookup;
     dns.lookup = function (host, ...rest) {
-      bump(counted.dnsByHost, String(host));
+      try { bump(counted.dnsByHost, String(host)); } catch (err) { console.error('[app-count] DNS not labelled:', err.message); }
       return lookup.call(this, host, ...rest);
     };
   } catch (err) {
@@ -234,16 +251,18 @@ if (OUT) {
     for (const fn of ['spawn', 'execFile', 'exec', 'fork', 'spawnSync', 'execFileSync', 'execSync']) {
       const orig = cp[fn];
       if (typeof orig !== 'function') continue;
+      const label = (cmd) => {
+        try { bump(counted.procsByCaller, `${fn} ${String(cmd).trim().split(/\s+/)[0].split(/[\\/]/).pop()} <- ${here(3)}`); } catch (err) { console.error('[app-count] program not labelled:', err.message); }
+      };
       const wrapped = function (cmd, ...rest) {
-        const prog = String(cmd).trim().split(/\s+/)[0].split(/[\\/]/).pop();
-        bump(counted.procsByCaller, `${fn} ${prog} <- ${here(2)}`);
+        label(cmd);
         return orig.call(this, cmd, ...rest);
       };
       // util.promisify(execFile) uses its custom form (stdout + stderr): keep it, counted the same way.
       for (const sym of Object.getOwnPropertySymbols(orig)) {
         const custom = orig[sym];
         wrapped[sym] = typeof custom === 'function' ? function (cmd, ...rest) {
-          bump(counted.procsByCaller, `${fn} ${String(cmd).trim().split(/\s+/)[0].split(/[\\/]/).pop()} <- ${here(2)}`);
+          label(cmd);
           return custom.call(this, cmd, ...rest);
         } : custom;
       }
@@ -259,14 +278,14 @@ if (OUT) {
     const { Client } = require(require.resolve('ssh2', { paths: [process.cwd()] }));
     const sshConnect = Client.prototype.connect;
     Client.prototype.connect = function (cfg, ...rest) {
-      bump(counted.sshByCaller, `connect ${cfg?.host ?? '?'} <- ${here(2)}`);
+      try { bump(counted.sshByCaller, `connect ${String(cfg?.host ?? '?')} <- ${here(2)}`); } catch (err) { console.error('[app-count] SSH not labelled:', err.message); }
       return sshConnect.call(this, cfg, ...rest);
     };
     for (const m of ['exec', 'sftp', 'shell', 'forwardOut']) {
       const orig = Client.prototype[m];
       if (typeof orig !== 'function') continue;
       Client.prototype[m] = function (...a) {
-        bump(counted.sshByCaller, `${m}${m === 'exec' ? ' ' + String(a[0]).trim().split(/\s+/)[0].split(/[\\/]/).pop().slice(0, 30) : ''} <- ${here(2)}`);
+        try { bump(counted.sshByCaller, `${m}${m === 'exec' ? ' ' + String(a[0]).trim().split(/\s+/)[0].split(/[\\/]/).pop().slice(0, 30) : ''} <- ${here(2)}`); } catch (err) { console.error('[app-count] SSH not labelled:', err.message); }
         return orig.apply(this, a);
       };
     }

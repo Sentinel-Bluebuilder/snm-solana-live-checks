@@ -1,0 +1,93 @@
+# Data inventory: every object the app keeps, who writes it, who reads it, how long it stays
+
+Plan step 2b, data efficiency pass 3. It lists every database table and every module-level Map/Set/array in
+`src/main`. For each: what writes it and how often, what reads it and how far back, and the trim rule (or why there
+is none). `tests/unit/data-inventory.test.ts` fails when code adds a table or a module-level Map/Set/array that is
+not named here.
+
+Growth is quoted for one busy node. Live rates come from the measure lanes (`userDataBytes`, 30 s series); sizes
+after 6 months come from `tests/unit/db-growth.test.ts`.
+
+## Database tables (`metrics.sqlite`, one file)
+
+| Table | Writer, rate | Reader, how far back | Kept | Why |
+|-------|--------------|----------------------|------|-----|
+| `node_samples` | node check, 1 row/node/min (5 min away) | charts, at most 30 days; `lastRevenue` fallback | **32 days** + each node's last revenue row (36c35d7) | before: never trimmed, ~50-60 MB/node/year nobody read |
+| `earn_slots` | each reading's increase, per node per quarter hour, only when something changed | Earnings, any range (all time) | for ever | the earnings ledger: the chain keeps only the present amount |
+| `earn_days`, `earn_dayhours` | rebuilt from `earn_slots` (first run, time-zone change), then kept in step | long ranges | for ever | totals of the ledger, so long ranges do not read every quarter hour |
+| `earn_state` | per node, each reading (one row per node, replaced) | the next reading | while the node exists in the ledger | one row per node |
+| `earn_nodes` | per node, name/country/server | Earnings | for ever (kept after removal) | totals must not drop when a node is removed |
+| `earn_payouts` | each withdrawal | Earnings, all time | for ever | money ledger |
+| `earn_payments` | each payment collected (`payments.ts`) | Earnings, all time | for ever | money ledger |
+| `earn_positions`, `earn_scan` | the payment scan's cursor per node | the next scan | one row per node | resume point, so history is read once |
+| `earn_receipt_gaps` | a receipt not read yet | the retry | deleted when read | a work queue |
+| `earn_stream_receipts`, `earn_direct_parts` | per paid session receipt | the P2P / subscription split | for ever | part of the money ledger |
+| `earn_sorted`, `earn_sorted_days` | derived from slots and payments | Earnings by kind | for ever | derived totals |
+| `earn_traffic_slots`, `earn_traffic_days` | per quarter hour with bytes served (`traffic-revenue.ts`); empty days deleted | revenue by traffic | for ever | derived from the ledger |
+| `earn_meta` | flags (`samples_imported`, `days_zone`, ...) | start-up | a few rows | |
+| `use_sessions` | one row per user session served | Usage, session list | for ever | the usage record; grows with sessions served (a node with 1,000 sessions a day: ~35 MB/year). Measured in db-growth |
+| `use_slots` | per node, quarter hour, payment type, protocol; all-zero rows deleted | Usage, any range | for ever | the usage record |
+| `use_days`, `use_hours` | totals of `use_slots` | long ranges | for ever | totals, so long ranges do not read every quarter hour |
+| `use_pending` | a session whose payment type is not known yet | its labelling | deleted when labelled | a work queue |
+| `use_leases` | each lease on a node | Usage, Earnings | for ever | the record of who paid |
+| `use_state`, `use_meta` | one row per node / a few flags | the next reading | small | |
+| `sub_leases` | each lease seen on a node | Subscriptions | for ever (kept after it ends) | the record |
+| `sub_plans`, `sub_plan_nodes`, `sub_providers` | per provider, when asked | Subscriptions | replaced per provider | small |
+
+**Startup cost that grows:** `earnings.ts` `daysInStep` adds up `earn_slots` and `earn_days` in full each time the
+database opens. That is linear in the ledger size; the db-growth test times it at 6 months × 20 nodes.
+
+## In-memory Maps, Sets and arrays (`src/main`, module level)
+
+**Bounded: keyed by node, job, command, server, port or wallet; or cleared when the work ends.**
+- `account-cache.ts`: `kept`, `coming`, `changedAt` (cleared on wallet change and by age)
+- `scheduler.ts`: `jobs`, `listeners`
+- `rpc-gateway.ts`: `servers`, `landedListeners`
+- `solana-client.ts`: `checks` (deleted when the check ends)
+- `deploy.ts`: `jobs`, `starting`, `unfundedDeploys`, `lastProgress`
+- `docker.ts`: `ctlBuilds`, `ctlFailures`, `diskScans` (WeakMap)
+- `earnings.ts`: `lastSlots`, `firstSeen`, `removedNow`, `states`, `knownMeta`
+- `usage.ts`: `noPaging`, `unread`, `statements` (WeakMap)
+- `payments.ts`: `tries`, `retriedGaps`, `queued`
+- `node-manager.ts`:
+  - `sshKeyring`, `startedAt`, `noCredsLogged`, `waitReconnectLogged`, `chainHosts`;
+  - `waitingOnChain`, `deploying`, `verifiedDeployments`, `gasTurns`, `onlyChange`;
+  - `removalsInFlight`, `redeemFailingSince`, `pollFailures`, `hostCleanupLogged`;
+  - `trafficReadings` (WeakMap), `previousTraffic`, `verdictBusy`, `removingOn`.
+- `node-network.ts`: `readings`
+- `node-records.ts`: `kept`, `unreadable`
+- `node-keys.ts`: `reserved`, `recovering` (WeakMap)
+- `host-liveness.ts`: `hostsDown`
+- `relay-state.ts`: `paths`, `downNodes`
+- `network-check.ts`: `outsideByPort`
+- `geoip.ts`: `cache` (this machine and deploy hosts), `networks` (the operator's own servers)
+- `github-verify.ts`: `tagged`
+- `cli-server.ts`: `watcherSockets`
+- `cli-registry.ts`: `paceTokens`
+- `cli-probe.ts`: `layoutCache`
+- `ipc.ts`: `RATE_BUCKETS` (a fixed set of keys)
+- `atomic-file.ts`: `turns`
+- `live-stats.ts`: `subscribers`
+- `app-password.ts`: `signOutListeners`
+- `open-simulation.ts`: `loadedAt` (WeakMap)
+- `adopt.ts`: `discovering`, `node-manager.ts`: `helperRuntimes`, `subscriptions.ts`: `made` (WeakSets: freed with what they hold)
+
+**Constant (built once, never grows):**
+- `chain-read.ts`: `PAID_EVENTS`, `OPEN_EVENTS`
+- `deploy.ts`: `TERMINAL_PHASES`
+- `image-source.ts`: `SKIP_DIRS`
+- `open-simulation.ts`: `sampleEvents`
+- `redact-phrase.ts`: `WORDS`
+- `settings.ts`: `ALLOWED_SETTINGS_KEYS`
+- `simulation-queue.ts`: `SAMPLE_READS_FIRST`, `SAMPLE_READS_SHARED`
+- `window-guard.ts`: `WHILE_LOCKED`
+
+**Checked 2026-12-22:** none is keyed by something unbounded (accounts of the whole program, signatures, outside
+IPs) without being cleared. `payments.ts` `retriedGaps` holds, per node, the signatures of receipts retried. It
+grows only with gaps, which are rare, and resets on restart.
+
+## Still to fill
+- **`store.json`:** each field, its writer, and how often it is written (live: `storeWritesByCaller`).
+- **IPC channels and CLI commands:** payload size per call (live: `ipcBytes`, `broadcastBytes`), each against the
+  50 KB / 1 MB/min limit.
+- **Caches:** freshness per value (`cache-freshness.test.ts`, live `fresh` phase).

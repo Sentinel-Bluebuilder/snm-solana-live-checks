@@ -241,6 +241,7 @@ jobs:
         env:
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
           LANE_DRIVER: ${{ inputs.driver }}
+          LANE_MENU: ${{ inputs.menu }}
         run: |
           mkdir -p "$XDG_CONFIG_HOME"
           cat > "$RUNNER_TEMP/app-start.sh" <<'EOF'
@@ -314,6 +315,15 @@ jobs:
             for i in $(seq 1 30); do ssh -o BatchMode=yes -o ConnectTimeout=5 -i "$SNM_LIVE_SSH_KEY" "$SNM_LIVE_SSH_USER@127.0.0.1" \
               'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
           fi
+          CHAOS_PROXY=""
+          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -q dropSend; then
+            # D2 (memory/TEST-LIST.md): the app's own RPC through the fault proxy of this commit (mode drop-send); deployed
+            # nodes keep the public server (the app never hands a node a private address). Only the upstream's host is printed.
+            HOST=127.0.0.1 PORT=18899 UPSTREAM="$DEVNET_RPC_URL" node tools/rpc-load/proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &
+            for i in $(seq 1 20); do curl -fsS http://127.0.0.1:18899/stats >/dev/null 2>&1 && break; sleep 1; done
+            curl -fsS http://127.0.0.1:18899/stats >/dev/null || { echo "::error::fault proxy did not start"; cat "$RUNNER_TEMP/proxy.log"; exit 1; }
+            CHAOS_PROXY=http://127.0.0.1:18899
+          fi
           if [ "$LANE_DRIVER" = measure ]; then
             # The counting proxy on the Docker bridge: the app (172.17.0.1) and the node and client containers
             # (172.17.0.x) all reach it, so each source is counted apart. Only its upstream's host is ever printed.
@@ -379,7 +389,7 @@ jobs:
               --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
               --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
-              --menu "${{ inputs.menu }}"
+              --menu "${{ inputs.menu }}" --proxy "$CHAOS_PROXY"
             RC=$?
           fi
           # Plan B3: removals are left at "unbonding" (never waited for); keep every node key the app still holds,

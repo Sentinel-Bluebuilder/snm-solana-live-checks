@@ -14,7 +14,7 @@
 
 import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { AppCli, PROGRAM_ID, accountInfo, sleep, waitEndpoint } from '../ci-lib.mjs';
+import { AppCli, MINT, PROGRAM_ID, accountInfo, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 import { pickRound } from './chaos-menu.mjs';
 
 // ─── Args ───
@@ -33,6 +33,8 @@ const NODES = Number(opt('nodes', '2'));
 const CYCLE_EVERY = Number(opt('cycle-every', '7'));
 const MAX_DEPLOYS = Number(opt('max-deploys', '6'));
 const BASE_PORT = Number(opt('base-port', '47000'));
+// The fault proxy (tools/rpc-load/proxy.mjs) the app's RPC goes through, for the dropSend round; empty = straight to devnet.
+const PROXY = opt('proxy', '');
 const RESTART_APP = opt('restart-app');
 const APP_PID_FILE = opt('app-pid-file');
 const OUT = opt('out', 'chaos-report.json');
@@ -292,13 +294,129 @@ const ACTIONS = {
   // killOpened: while open_node is in flight ("Opening the node on chain", 64 %), after 0-2.5 s: the transaction may be
   // on chain before the record says registeredOnChain. Between 74 % and 80 % nothing is written (deploy.ts), so a kill
   // there equals killOpen's 80 % kill; run 50887465923 showed 74 % cannot be caught by reads anyway.
+  // Phase 6b A5 (memory/TEST-LIST.md): kill -9 at the first removal stage seen. Removal stages are saved and resume after a
+  // restart (types.ts RemovalStage): within 8 min the record must be gone or past close (unbonding and later, not waited
+  // for), with the node account closed on chain. A kill before any stage was saved is the user's Remove not taken: the
+  // node must still run, and Remove again must work.
+  async killRemove(id) {
+    if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+    const node = (await call('nodes.list')).find((x) => x.id === id);
+    const pending = call(`nodes.remove ${id}`, 180_000).catch((err) => `remove call cut: ${String(err.message).slice(0, 80)}`);
+    let stage;
+    for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(300)) {
+      stage = (await call('nodes.list')).find((x) => x.id === id)?.removalStage;
+      if (stage) break;
+    }
+    await killAndRestart();
+    void pending;
+    live.splice(live.indexOf(id), 1);
+    const killedAt = stage ? `removal stage "${stage}"` : 'before any removal stage was saved';
+    if (!stage) {
+      const n = (await call('nodes.list')).find((x) => x.id === id);
+      if (n && !n.removalStage) {
+        await waitStatus(id, 'online', 300_000);
+        await removeOne(id);
+        return `killed ${killedAt}: Remove not taken, node still online; Remove again started the removal`;
+      }
+    }
+    let n;
+    const past = ['unbonding', 'withdraw-bond', 'sweep', 'done'];
+    for (const until = Date.now() + 8 * 60_000; Date.now() < until; await sleep(10_000)) {
+      n = (await call('nodes.list')).find((x) => x.id === id);
+      if (!n || past.includes(n.removalStage)) break;
+    }
+    assert(!n || past.includes(n.removalStage), `killed at ${killedAt}: removal stuck at "${n?.removalStage}" 8 min after the restart`);
+    if (node?.nodePda) assert(!(await accountInfo(node.nodePda)), `killed at ${killedAt}: the record moved on, the node account is still open on chain`);
+    removed.push(id);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `killed at ${killedAt}: removal resumed to ${n ? `"${n.removalStage}"` : 'gone'}, node account closed`;
+  },
+  // A6: kill -9 0-4 s into a withdraw of earnings (two transactions: revenue to the node key, then key to the wallet).
+  // tDVPN has no fees, so wallet + node revenue + node key must add up to the same amount before, between and after;
+  // the user's second Withdraw must finish it, and nothing is ever paid twice.
+  async killWithdraw(id) {
+    if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+    if (!(Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0) > 0)) await ACTIONS.session(id);
+    const key = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    assert(key, 'node has no key address');
+    const total = async () => {
+      const [w, st, k] = [await money(), await call(`nodes.status ${id}`, 120_000), await tokenBalance(key)];
+      return { wallet: w.dvpn, revenue: Number(st?.revenueDVPN ?? 0), key: k };
+    };
+    const before = await total();
+    assert(before.revenue > 0, 'no revenue to withdraw after a paid session');
+    const pending = call(`nodes.withdraw --nodeId ${id}`, 300_000).catch((err) => `withdraw call cut: ${String(err.message).slice(0, 80)}`);
+    const waitMs = Math.round(rand() * 4000);
+    await sleep(waitMs);
+    await killAndRestart();
+    void pending;
+    await sleep(45_000); // a transaction already sent lands, or expires
+    const mid = await total();
+    const sum = (x) => x.wallet + x.revenue + x.key;
+    assert(Math.abs(sum(mid) - sum(before)) < 1e-6, `killed ${waitMs} ms into a withdraw: tDVPN not conserved ${JSON.stringify(before)} → ${JSON.stringify(mid)}`);
+    if (mid.revenue > 0 || mid.key > 0) await call(`nodes.withdraw --nodeId ${id}`, 300_000);
+    const after = await total();
+    assert(after.revenue === 0 && after.key < 1e-6, `the second Withdraw left ${after.revenue} revenue and ${after.key} on the node key`);
+    assert(Math.abs(after.wallet - sum(before)) < 1e-6, `wallet ${before.wallet} → ${after.wallet}, expected ${sum(before)} (paid twice or lost)`);
+    await waitStatus(id, 'online', 300_000);
+    return `killed ${waitMs} ms into a withdraw: wallet+revenue+key conserved; ${mid.revenue > 0 || mid.key > 0 ? 'the second Withdraw finished it' : 'it had finished'}; +${(after.wallet - before.wallet).toFixed(6)} tDVPN once`;
+  },
+  // A6: kill -9 0-3 s into a send of 0.01 tDVPN to a key of this lane (swept back on removal): it lands once or not at all.
+  async killSend(id) {
+    if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    assert(to, 'node has no key address');
+    const [w0, t0] = [(await money()).dvpn, await tokenBalance(to)];
+    const pending = call(`wallet.send --to ${to} --amount 0.01`, 180_000).catch((err) => `send call cut: ${String(err.message).slice(0, 80)}`);
+    const waitMs = Math.round(rand() * 3000);
+    await sleep(waitMs);
+    await killAndRestart();
+    void pending;
+    await sleep(45_000);
+    const [w1, t1] = [(await money()).dvpn, await tokenBalance(to)];
+    const got = Math.round((t1 - t0) * 1e6) / 1e6;
+    assert(got === 0 || got === 0.01, `killed ${waitMs} ms into a send of 0.01: the key received ${got}`);
+    assert(Math.abs(w0 - w1 - got) < 1e-6, `wallet ${w0} → ${w1} but the key received ${got}`);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `killed ${waitMs} ms into a send: ${got ? 'landed once' : 'not sent'}, wallet matches`;
+  },
+  // D2 (memory/TEST-LIST.md): a send of 0.01 tDVPN whose answer the proxy cuts after the chain took it. The app must find
+  // out by itself (solana-client.ts checks the signature before any retry): the transfer lands exactly once, and the
+  // answer is success or "unconfirmed" with the signature, never a plain failure that would make the user send again.
+  async dropSend(id) {
+    if (!PROXY) return 'skipped: no --proxy (checked)';
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    assert(to, 'node has no key address');
+    const [w0, t0] = [(await money()).dvpn, await tokenBalance(to)];
+    const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
+    await mode('fail=drop-send&scope=all&times=1');
+    let r;
+    try {
+      r = await call(`wallet.send --to ${to} --amount 0.01`, 300_000).catch((err) => ({ thrown: String(err.message) }));
+    } finally {
+      await mode('fail=none');
+    }
+    await sleep(30_000);
+    const [w1, t1] = [(await money()).dvpn, await tokenBalance(to)];
+    const got = Math.round((t1 - t0) * 1e6) / 1e6;
+    const answer = r?.thrown ? `error "${r.thrown.slice(0, 120)}"` : `ok=${r?.ok} code=${r?.errorCode ?? '-'}`;
+    assert(got === 0 || got === 0.01, `answer cut after the send: the key received ${got} (${answer})`);
+    assert(Math.abs(w0 - w1 - got) < 1e-6, `wallet ${w0} → ${w1} but the key received ${got}`);
+    if (got) {
+      const told = r?.ok === true || (r?.errorCode === 'unconfirmed' && r?.txHash) || /not confirmed|may have arrived|unconfirmed/i.test(r?.thrown ?? '');
+      assert(told, `the send landed, but the app answered ${answer}: a plain failure makes the user pay again`);
+    } else {
+      assert(r?.ok !== true, `the app said sent, but nothing arrived (${answer})`);
+    }
+    return `answer cut: landed ${got ? 'once' : 'not at all'}; the app answered ${answer}`;
+  },
   async killOpened() {
     return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
   },
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -390,6 +508,16 @@ async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
   for (const l of live) await waitStatus(l, 'online', 300_000);
   return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;
 }
+async function killAndRestart() {
+  cli.close();
+  execFileSync('bash', [RESTART_APP], { stdio: 'inherit' }); // kill -9 the app, start it again
+  await connectCli();
+}
+/** tDVPN (Token-2022, 6 decimals) held by an address, read from the chain, not from the app. */
+async function tokenBalance(owner) {
+  const r = await rpc('getTokenAccountsByOwner', [owner, { mint: MINT }, { encoding: 'jsonParsed', commitment: 'confirmed' }]);
+  return (r?.value ?? []).reduce((a, x) => a + Number(x.account.data.parsed.info.tokenAmount.uiAmountString ?? 0), 0);
+}
 async function gone(nodeId, what) {
   for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(5_000)) {
     if (!(await call('nodes.list')).some((x) => x.id === nodeId)) return;
@@ -432,7 +560,7 @@ async function round(n, kind, fn) {
 }
 
 await connectCli();
-await call(`settings.set --json '${JSON.stringify({ rpcUrls: [process.env.DEVNET_RPC_URL, 'https://api.devnet.solana.com'].filter(Boolean) })}'`);
+await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY, process.env.DEVNET_RPC_URL, 'https://api.devnet.solana.com'].filter(Boolean) })}'`);
 const wallet = await call(`wallet.importKey --file "${KEYFILE}"`);
 console.log(`lane ${LANE} wallet ${wallet?.address}`);
 for (let i = 0; i < NODES; i++) await round(0, 'deploy', deployOne);
