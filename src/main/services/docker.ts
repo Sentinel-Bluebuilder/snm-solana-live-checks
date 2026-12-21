@@ -237,11 +237,19 @@ export async function getClient(): Promise<Docker> {
   client = null;
   const candidates = candidateSockets(settings.dockerSocket);
   let probeError: Error | undefined;
+  let windowsEngine = '';
   for (const sock of candidates) {
     try {
       const c = new Docker({ socketPath: sock });
       // ping forces a real handshake with the daemon
       await withDockerTimeout(() => c.ping(), 5_000, 'ping');
+      // Docker Desktop in "Windows containers" mode answers too, but cannot run the Linux node image.
+      const engine = (await withDockerTimeout(() => c.version(), 5_000, 'version')) as { Os?: string };
+      if (engine.Os?.toLowerCase() === 'windows') {
+        windowsEngine = sock;
+        log.info('docker engine runs Windows containers only; skipped', { socket: sock });
+        continue;
+      }
       client = c;
       clientSocketSetting = settings.dockerSocket;
       clientSocket = sock;
@@ -254,6 +262,16 @@ export async function getClient(): Promise<Docker> {
       }
       log.debug('docker socket probe failed', { sock, err: (err as Error).message });
     }
+  }
+  if (windowsEngine) {
+    const err = new Error(
+      'Docker is running Windows containers. Nodes run in a Linux container: right-click the Docker Desktop ' +
+        'icon in the taskbar, choose "Switch to Linux containers", then try again.',
+    ) as Error & { reason?: DockerUnreachableReason; desktop?: DockerDesktopStatus; cause?: Error };
+    err.reason = 'windows-containers';
+    err.desktop = await detectDockerDesktop();
+    err.cause = probeError;
+    throw err;
   }
   // Build a user-actionable error that reflects what's actually missing:
   // Docker Desktop not installed, installed-but-not-running, or a Linux
@@ -280,7 +298,9 @@ export async function getClient(): Promise<Docker> {
 export type DockerUnreachableReason =
   | 'desktop-not-installed'
   | 'desktop-not-running'
-  | 'engine-not-running';
+  | 'engine-not-running'
+  /** Docker Desktop answers but runs Windows containers only; the node image is Linux. */
+  | 'windows-containers';
 
 export interface DockerDesktopStatus {
   /** Docker Desktop is installed on disk (Windows/macOS). Always false on Linux. */

@@ -232,6 +232,9 @@ function dockerRecovery(overview: DockerOverview | null, customSocket: boolean) 
   if (/ETIMEDOUT|timed? out|ESOCKETTIMEDOUT/i.test(error)) {
     return { title: t('Docker took too long to respond'), body: t('If the engine is starting, give it a moment. This page checks again automatically.'), action: 'check' };
   }
+  if (reason === 'windows-containers') {
+    return { title: t('Docker is running Windows containers'), body: t('Nodes run in a Linux container. Right-click the Docker Desktop icon in the taskbar, choose Switch to Linux containers, then refresh.'), action: 'check' };
+  }
   if (customSocket && (disconnected || reason)) {
     return { title: t('Check the Docker socket'), body: t('Check the socket path in Settings, or clear it to let Node Manager find Docker automatically.'), action: 'settings' };
   }

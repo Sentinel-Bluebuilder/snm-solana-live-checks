@@ -315,7 +315,12 @@ export function chainHelperCandidates(o: {
 /** True for the structured "Docker is not there / not running" error from docker.getClient(). */
 export function isDockerUnavailable(err: unknown): boolean {
   const reason = (err as { reason?: string } | null)?.reason;
-  return reason === 'desktop-not-running' || reason === 'desktop-not-installed' || reason === 'engine-not-running';
+  return (
+    reason === 'desktop-not-running' ||
+    reason === 'desktop-not-installed' ||
+    reason === 'engine-not-running' ||
+    reason === 'windows-containers'
+  );
 }
 
 /** Message when neither this computer's Docker nor any connected server can run chain commands. */

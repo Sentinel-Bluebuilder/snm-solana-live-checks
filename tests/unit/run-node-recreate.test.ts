@@ -54,6 +54,7 @@ vi.mock('dockerode', () => {
   return {
     default: class {
       ping = () => step('ping', () => 'OK');
+      version = () => step('version', () => ({ Version: '29', Os: 'linux' }));
       getContainer = (ref: string) => handle(ref);
       getImage = () => ({ inspect: () => step('image', () => ({ Config: { Entrypoint: ['sentinel-dvpnd'] } })) });
       createContainer = (o: { name: string; HostConfig: { PortBindings: Record<string, unknown> } }) =>

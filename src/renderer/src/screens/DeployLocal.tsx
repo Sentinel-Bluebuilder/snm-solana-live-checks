@@ -425,6 +425,8 @@ export function DeployLocal() {
               >
                 {!report ? (reportFailed ? t('Status unavailable') : t('Checking engine…')) : report.dockerReachable ? t('Engine running') : report.dockerReason === 'desktop-not-running' ? (
                   <>{t('Desktop is stopped.')}{!showDockerStart && <> {t('Open Docker Desktop, then refresh.')}</>}</>
+                ) : report.dockerReason === 'windows-containers' ? (
+                  <>{t('Nodes run in a Linux container. Right-click the Docker Desktop icon in the taskbar, choose Switch to Linux containers, then refresh.')}</>
                 ) : report.dockerReason === 'engine-not-running' ? (
                   <>{rich('Start the engine with <0/>, then refresh.', undefined, [<code>sudo systemctl start docker</code>])}</>
                 ) : (

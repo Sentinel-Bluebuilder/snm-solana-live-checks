@@ -4,6 +4,7 @@ const h = vi.hoisted(() => ({ startError: '', removed: 0 }));
 vi.mock('dockerode', () => ({
   default: class {
     ping = async () => 'OK';
+    version = async () => ({ Version: '29', Os: 'linux' });
     createContainer = async () => ({
       attach: async () => ({ on: () => undefined }),
       start: async () => { throw new Error(h.startError); },

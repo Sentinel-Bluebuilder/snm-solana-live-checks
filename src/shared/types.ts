@@ -570,7 +570,8 @@ export interface DeployProgress {
 export type DockerUnreachableReason =
   | 'desktop-not-installed'
   | 'desktop-not-running'
-  | 'engine-not-running';
+  | 'engine-not-running'
+  | 'windows-containers';
 
 export interface DockerDesktopStatus {
   /** Docker Desktop is installed on disk (Windows/macOS). Always false on Linux. */

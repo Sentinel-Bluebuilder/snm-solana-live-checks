@@ -7,6 +7,7 @@ vi.mock('dockerode', () => ({
       h.made.push(o.socketPath);
     }
     ping = async () => 'OK';
+    version = async () => ({ Version: '29', Os: 'linux' });
   },
 }));
 vi.mock('../../src/main/services/settings', () => ({ getSettings: async () => h.settings }));
