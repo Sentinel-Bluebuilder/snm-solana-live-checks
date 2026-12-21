@@ -200,6 +200,7 @@
 }
 .dl-main-pick .field-label { margin: 0; }
 .dl-main-pick .field-input { width: auto; min-width: 140px; padding-block: 4px; }
+.dl-main-pick select:disabled { opacity: 0.55; cursor: not-allowed; }
 .dl-main-pick small { font-size: 11px; color: var(--text-dim); }
 /* Native option popups ignore the field colours; match the Nodes protocol filter. */
 .dl-main-pick option { color: var(--text); background: var(--bg-card-solid); }

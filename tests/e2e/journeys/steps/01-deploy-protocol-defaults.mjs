@@ -1,7 +1,7 @@
 // Journey 1: the protocol picker on every deploy screen (owner 12-21). Every protocol starts ticked with WireGuard
 // the main one, so the "Main protocol" list shows at once; the six tiles are one line each and line up. Then the
 // main-protocol logic is driven by real clicks: unticking the main hands it to the next, the list picks another,
-// down to one protocol the list goes away and the last box cannot be unticked. Nothing is deployed.
+// down to one protocol the list stays, greyed out, and the last box cannot be unticked. Nothing is deployed.
 import { run as firstStart } from './00-key-file-local-deploy.mjs';
 
 const ALL = ['wireguard', 'amneziawg', 'v2ray', 'xray', 'openvpn', 'hysteria2'];
@@ -27,7 +27,7 @@ const READ = `(() => {
     ragged: Object.values(rows).some((row) => new Set(row.map((r) => Math.round(r.bottom))).size > 1),
     descriptions: fs.querySelectorAll('.dl-choice small').length,
     primary: fs.querySelector('.dl-choice[data-primary] input')?.value ?? null,
-    list: sel && sel.getClientRects().length ? { value: sel.value, options: [...sel.options].map((o) => o.value) } : null,
+    list: sel && sel.getClientRects().length ? { value: sel.value, options: [...sel.options].map((o) => o.value), disabled: sel.disabled } : null,
   };
 })()`;
 
@@ -81,8 +81,9 @@ export async function run(t, ctx) {
   if (p.primary !== 'xray' || p.list?.options.at(-1) !== 'wireguard' || p.list?.options.length !== 6) throw new Error('ticking again must not move the main: ' + JSON.stringify(p));
   for (const name of ['AmneziaWG', 'V2Ray', 'OpenVPN', 'Hysteria2', 'WireGuard']) await tile(t, name);
   p = await picker(t, 'local');
-  if (p.checked.join() !== 'xray' || p.list || p.disabled.join() !== 'xray') {
-    throw new Error('down to one protocol: the list goes away and the last box is locked: ' + JSON.stringify(p));
+  // Owner 12-21: the list stays, greyed out and unselectable, showing the one protocol left.
+  if (p.checked.join() !== 'xray' || p.list?.value !== 'xray' || p.list?.disabled !== true || p.disabled.join() !== 'xray') {
+    throw new Error('down to one protocol: the list stays greyed out on it and the last box is locked: ' + JSON.stringify(p));
   }
   await t.check('local one protocol left', { keep: true });
 

@@ -108,7 +108,9 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
     onChangeValues(next);
     onChange(next[0]);
   };
-  const mainPicker = multi && chosen.length > 1 && (
+  // One protocol left: the list stays in place, greyed out, so the main protocol is always shown (owner 12-21).
+  const onlyOne = chosen.length === 1;
+  const mainPicker = multi && (
     <label className="dl-main-pick">
       <span className="field-label">{t('Main protocol')}</span>
       <select
@@ -117,6 +119,7 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
         aria-describedby={`${group}-main-hint`}
         title={t('Older client apps connect with this one.')}
         value={chosen[0]}
+        disabled={onlyOne}
         onChange={(e) => {
           const main = e.target.value as VpnServiceType;
           onChangeValues([main, ...chosen.filter((x) => x !== main)]);
