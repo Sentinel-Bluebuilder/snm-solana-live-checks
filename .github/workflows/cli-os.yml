@@ -1,0 +1,75 @@
+name: CLI on each OS
+
+# Campaign step 5b, first part: every option of every CLI command (tests/e2e/cli-args.mjs: left out, without a value,
+# unknown, surplus, bad and allowed values, help for each) against the real app on Linux, Windows and macOS.
+# No wallet with funds, no node, nothing reaches the chain: no secret is used here.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli-args:
+    name: every CLI option (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15-intel]
+    defaults:
+      run:
+        shell: bash
+    env:
+      SNM_AUTO_START_CLI: '1'
+      SNM_AUTO_START_CLI_TOKEN: i-understand-this-opens-a-local-control-channel
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Antivirus off the work folders (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
+      - run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no
+          npm run build
+      - name: Display and key store (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+      - name: Start the app, wait for its CLI server, run every option
+        run: |
+          cat > "$RUNNER_TEMP/run.sh" <<'SH'
+          set -u
+          case "$RUNNER_OS" in
+            Linux)
+              eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+              xvfb-run -a npx --no-install electron . --no-sandbox > "$RUNNER_TEMP/app.log" 2>&1 & ;;
+            *) npx --no-install electron . > "$RUNNER_TEMP/app.log" 2>&1 & ;;
+          esac
+          node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+          node tests/e2e/cli-args.mjs
+          SH
+          if [ "$RUNNER_OS" = Linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/run.sh"; else bash "$RUNNER_TEMP/run.sh"; fi
+      - name: Summary and app log tail
+        if: always()
+        run: |
+          node tests/e2e/campaign/cli-args-summary.mjs
+          tail -n 80 "$RUNNER_TEMP/app.log" 2>/dev/null || echo "no app log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: cli-args-${{ matrix.os }}
+          path: tests/e2e/cli-args-result.json
+          if-no-files-found: warn
