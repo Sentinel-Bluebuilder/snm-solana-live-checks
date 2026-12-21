@@ -263,19 +263,20 @@ function rebuildDays(handle: Database.Database): void {
     for (const [ts, h] of hours) h.forEach((e, i) => e > 0 && hour.run(ts, i, e));
     handle.exec('DELETE FROM earn_sorted_days');
     const sorted = handle.prepare('SELECT node_id id, slot_ts slot, p2p, subscription FROM earn_sorted').all() as Array<{ id: string } & SortedSlot>;
-    for (const r of sorted) addSortedDay(handle, r.id, r);
+    const addSortedDay = sortedDayWriter(handle);
+    for (const r of sorted) addSortedDay(r.id, r);
     metaSet(handle, 'days_zone', timeZone());
   })();
   if (nodes.size) log.info('earnings day totals built', { nodes: nodes.size });
 }
 
-function addSortedDay(handle: Database.Database, nodeId: string, s: SortedSlot): void {
-  handle
-    .prepare(
-      `INSERT INTO earn_sorted_days (node_id, day_ts, p2p, subscription) VALUES (?, ?, ?, ?)
-       ON CONFLICT(node_id, day_ts) DO UPDATE SET p2p = p2p + excluded.p2p, subscription = subscription + excluded.subscription`,
-    )
-    .run(nodeId, bucketStart(s.slot, 'day'), s.p2p, s.subscription);
+/** Adds sorted quarter hours to their day. Compiled once per sort: per quarter hour it cost seconds on a large ledger. */
+function sortedDayWriter(handle: Database.Database): (nodeId: string, s: SortedSlot) => void {
+  const add = handle.prepare(
+    `INSERT INTO earn_sorted_days (node_id, day_ts, p2p, subscription) VALUES (?, ?, ?, ?)
+     ON CONFLICT(node_id, day_ts) DO UPDATE SET p2p = p2p + excluded.p2p, subscription = subscription + excluded.subscription`,
+  );
+  return (nodeId, s) => add.run(nodeId, bucketStart(s.slot, 'day'), s.p2p, s.subscription);
 }
 
 /** Split a node's entries by payment type again, from its payments. Call after new payments or readings. */
@@ -297,9 +298,10 @@ function sortNodeEarnings(handle: Database.Database, nodeId: string): void {
     handle.prepare('DELETE FROM earn_sorted WHERE node_id = ?').run(nodeId);
     handle.prepare('DELETE FROM earn_sorted_days WHERE node_id = ?').run(nodeId);
     const save = handle.prepare('INSERT INTO earn_sorted (node_id, slot_ts, p2p, subscription) VALUES (?, ?, ?, ?)');
+    const addSortedDay = sortedDayWriter(handle);
     for (const s of sorted) {
       save.run(nodeId, s.slot, s.p2p, s.subscription);
-      addSortedDay(handle, nodeId, s);
+      addSortedDay(nodeId, s);
     }
   })();
 }

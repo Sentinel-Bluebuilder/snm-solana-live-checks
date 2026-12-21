@@ -166,7 +166,15 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
     const link = db.prepare('INSERT INTO sub_plan_nodes VALUES(?,?,?)');
     const provider = db.prepare('INSERT OR IGNORE INTO sub_providers VALUES(?,?,?)');
     const users = Array.from({ length: Math.min(65_536, Math.max(1, nodeCount * sessionsPerNode)) }, (_, i) => address('user' + i));
+    // A first open filed 131,072 sessions one by one into a dozen lookup indexes and took 80 s on an Intel
+    // Mac. Indexes that no insert needs are built once at the end, in the same transaction, with a big cache.
+    const lookups = db.prepare(
+      "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND sql NOT LIKE 'CREATE UNIQUE%'",
+    ).all() as Array<{ name: string; sql: string }>;
+    const cacheSize = db.pragma('cache_size', { simple: true });
+    db.pragma('cache_size = -262144');
     db.transaction(() => {
+      for (const { name } of lookups) db.exec(`DROP INDEX "${name.replaceAll('"', '""')}"`);
       for (const [n, node] of fleet.entries()) {
         const cutoff = archived(n) ? end - 5 * DAY : end;
         const span = cutoff - start;
@@ -269,7 +277,9 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
       const meta = db.prepare('INSERT OR REPLACE INTO earn_meta VALUES(?,?)');
       meta.run('sub_fee_bps', '200');
       meta.run('simulation_cutoff', String(end));
+      for (const { sql } of lookups) db.exec(sql);
     })();
+    db.pragma(`cache_size = ${Number(cacheSize)}`);
     db.pragma('wal_checkpoint(TRUNCATE)');
   }
   // Without table statistics SQLite scanned whole tables, and one slow report held up every other read of this
