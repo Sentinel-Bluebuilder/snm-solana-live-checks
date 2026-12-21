@@ -42,6 +42,9 @@ if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
 }
 const TX_GAP_MS = 7_000;
 const VOID_RE = /\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
+// The app rightly refuses a deploy once the lane's money sits in bonds that unlock an hour after removal, which the
+// campaign does not wait for (owner rule 12-21): that round is VOID with the reason, not a product FAIL (rc1 lane 9).
+const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to start a node/;
 
 // ─── Small helpers ───
 let cli;
@@ -173,12 +176,34 @@ const ACTIONS = {
   },
   async dockerKill(id) {
     const name = `sentinel-sol-${id.slice(0, 12)}`;
-    execFileSync('sudo', ['-n', 'docker', 'kill', name], { stdio: 'pipe' });
+    // Docker's own view, not the app's record: the record said "online" while the container was not running, and the
+    // next kill failed on it (rc1 lane 9, rounds 5 and 20).
+    const state = () => {
+      try {
+        return execFileSync('sudo', ['-n', 'docker', 'inspect', '-f', '{{.State.Status}} restarts={{.RestartCount}} exit={{.State.ExitCode}} err={{.State.Error}}', name], { stdio: 'pipe' }).toString().trim();
+      } catch (err) {
+        return `inspect failed: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`;
+      }
+    };
+    const before = state();
+    assert(before.startsWith('running'), `node container not running before the kill (${before}); the app record says ${(await call(`nodes.get ${id}`)).status}`);
+    try {
+      execFileSync('sudo', ['-n', 'docker', 'kill', name], { stdio: 'pipe' });
+    } catch (err) {
+      throw new Error(`docker kill failed: ${String(err.stderr ?? err.message).trim().slice(0, 300)} (state ${state()})`);
+    }
     await sleep(15_000);
     const n = await call(`nodes.get ${id}`);
     if (n.status !== 'online') await call(`nodes.restart ${id}`, 180_000);
     await waitStatus(id, 'online');
-    return `container killed; app saw ${n.status}; online again`;
+    // Back means the daemon answers again, not only the record.
+    let answers = false;
+    for (const until = Date.now() + 240_000; !answers && Date.now() < until; ) {
+      answers = (await call(`nodes.status ${id}`, 180_000).catch(() => ({}))).answers === true;
+      if (!answers) await sleep(10_000);
+    }
+    assert(answers, `node did not answer within 4 min after the kill (container ${state()})`);
+    return `container killed (was ${before}); app saw ${n.status}; daemon answers again (${state()})`;
   },
   async appKill() {
     if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
@@ -208,6 +233,10 @@ async function round(n, kind, fn) {
   } catch (err) {
     detail = err.message;
     verdict = VOID_RE.test(detail) ? 'VOID' : 'FAIL';
+    if (BUDGET_RE.test(detail)) {
+      verdict = 'VOID';
+      detail = `lane money is in bonds that unlock after removal (not waited for): ${detail.slice(0, 160)}`;
+    }
   }
   const rss = appRss();
   if (rss !== null) report.rssMb.push(rss);
@@ -223,12 +252,25 @@ const wallet = await call(`wallet.importKey --file "${KEYFILE}"`);
 console.log(`lane ${LANE} wallet ${wallet?.address}`);
 for (let i = 0; i < NODES; i++) await round(0, 'deploy', deployOne);
 
+// A deploy needs 0.06 SOL + 1 tDVPN free; a removed node's bond stays locked for the hour the campaign does not wait.
+// A cycle only removes a node when its replacement can be paid, so the lane never spends itself empty (rc1 lane 9:
+// 27 rounds refused for money after a cycle removed the last node).
+const canDeploy = async () => {
+  const w = await call('wallet.refreshBalance').catch(() => null);
+  return !!w && (w.balanceSOL ?? 0) >= 0.07 && (w.balanceDVPN ?? 0) >= 1.05;
+};
+let outOfMoney = false;
 for (let n = 1; n <= ROUNDS && left() > 25; n++) {
   if (!live.length) {
+    if (!(await canDeploy())) {
+      outOfMoney = true;
+      console.log(`lane ${LANE}: no live node and no money for one (bonds locked, not waited for): rounds end at ${n - 1}`);
+      break;
+    }
     await round(n, 'deploy', deployOne);
     continue;
   }
-  if (n % CYCLE_EVERY === 0 && deploys < MAX_DEPLOYS) {
+  if (n % CYCLE_EVERY === 0 && deploys < MAX_DEPLOYS && (await canDeploy())) {
     await round(n, 'cycle', async () => `${await removeOne(live[0])}; ${await deployOne()}`);
     continue;
   }
@@ -243,6 +285,7 @@ report.deploys = deploys;
 report.removed = removed;
 report.left = live;
 report.finished = new Date().toISOString();
+report.outOfMoney = outOfMoney;
 const count = (v) => report.rounds.filter((r) => r.verdict === v).length;
 report.summary = { pass: count('PASS'), fail: count('FAIL'), void: count('VOID'), total: report.rounds.length };
 save();
