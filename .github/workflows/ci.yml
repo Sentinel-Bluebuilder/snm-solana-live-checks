@@ -38,7 +38,9 @@ jobs:
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
           Add-MpPreference -ExclusionProcess 'node.exe' -ErrorAction Stop
 
-      - run: npm ci
+      # Diagnosis (windows agent 12-21): the first npm ci on a fresh Windows runner takes ~4 min, a second one on the
+      # same machine 43 s (cold start, not the packages). Show each install script with timestamps to find the slow one.
+      - run: npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
 
       - name: Typecheck (main + renderer)
         run: npm run typecheck
