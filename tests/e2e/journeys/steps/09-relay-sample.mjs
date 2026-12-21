@@ -136,7 +136,7 @@ export async function run(t, ctx) {
   if ((await fact(t, 'Address')) !== status.relay.publicIp) throw new Error('the relay address left the card after a refused removal');
   await t.check('remove refused in simulation', { keep: true });
 
-  await t.click('Exit simulation', { sel: 'button[aria-pressed]' });
+  await t.click('Exit simulation', { sel: 'button[aria-pressed]', closesPage: true });
   t.attach(live);
   await t.until(`!window.api.simulation.active && !!document.querySelector('.nav-item')`, 'the live window after Exit simulation', 30000);
 }

@@ -78,7 +78,7 @@ export async function run(t, ctx) {
   if ((await fee(t)) !== 777) throw new Error(`simulation fee after Save: ${await fee(t)}, want 777`);
 
   // Simulation out: the live window again, with its own fee.
-  await t.click('Exit simulation', { sel: 'button[aria-pressed]' });
+  await t.click('Exit simulation', { sel: 'button[aria-pressed]', closesPage: true });
   t.attach(live);
   const gone = Date.now() + 30000;
   while ((await pages(ctx.port, 'window.api?.simulation?.active === true')).some((p) => p.value)) {

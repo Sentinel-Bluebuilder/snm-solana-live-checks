@@ -186,7 +186,7 @@ export async function run(t, ctx) {
   await t.until(`document.querySelector(${q(SWITCH)})?.getAttribute('aria-checked') === ${q(was)} && !document.querySelector(${q(SWITCH)}).disabled`, 'the HNS switch back as it was', 15000);
   await t.check('hns refused in simulation', { keep: true });
 
-  await t.click('Exit simulation', { sel: 'button[aria-pressed]' });
+  await t.click('Exit simulation', { sel: 'button[aria-pressed]', closesPage: true });
   t.attach(live);
   await t.until(`!window.api.simulation.active && !!document.querySelector('.nav-item')`, 'the live window after Exit simulation', 30000);
 }

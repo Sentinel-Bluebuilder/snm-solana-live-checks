@@ -147,6 +147,18 @@ export function journey({ page, outDir, size }) {
     visible: () => page.js(`[...document.querySelectorAll('button, a, input, select, h1, h2, [role=dialog]')].filter((e) => e.getClientRects().length).map((e) => e.tagName + ' ' + (e.textContent || e.placeholder || e.name || '').replace(/\\s+/g, ' ').trim().slice(0, 50))`),
     /** Real pointer click on the visible control (button, link, role=button, label) whose text contains `label`. */
     async click(label, opts = {}) {
+      // A control that closes its own page (Exit simulation destroys the sample view): the input may never be
+      // acknowledged. Pressed and then gone is the expected end; the caller checks the window it lands on.
+      if (opts.closesPage) {
+        const { closesPage, ...rest } = opts;
+        const box = await t.locate(label, rest);
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 }, 5000)
+          .catch((err) => { if (!/^cdp (closed|timeout)/.test(err.message)) throw err; });
+        return;
+      }
       // A toast (top-right by design, gone after 5-12 s) may sit over a header button: wait like a person would.
       const end = Date.now() + 20000;
       for (;;) {
@@ -159,7 +171,13 @@ export function journey({ page, outDir, size }) {
         }
       }
     },
-    async clickNow(label, { within = '', exact = false, sel = 'button, a, [role=button], [role=tab], label, summary, [role=menuitem], [role=option]' } = {}) {
+    async clickNow(label, opts = {}) {
+      await page.clickAt(await t.locate(label, opts));
+      await sleep(150);
+      await t.settle();
+    },
+    /** The box of the visible, enabled, uncovered control whose text contains `label` (scrolled into view). */
+    async locate(label, { within = '', exact = false, sel = 'button, a, [role=button], [role=tab], label, summary, [role=menuitem], [role=option]' } = {}) {
       const box = await page.js(`(() => {
         const scope = ${q(within)} ? [...document.querySelectorAll(${q(within)})].pop() : document;
         if (!scope) return null;
@@ -177,9 +195,7 @@ export function journey({ page, outDir, size }) {
       })()`);
       if (!box) throw new Error(`no enabled control "${label}" ${within ? 'in ' + within : ''}; visible: ${(await t.visible()).join(' | ')}`);
       if (box.covered) throw new Error(`"${label}" is covered by ${box.covered}`);
-      await page.clickAt(box);
-      await sleep(150);
-      await t.settle();
+      return box;
     },
     /** Types into the field found by selector (focus by click, then real key input). */
     async type(selector, value) {

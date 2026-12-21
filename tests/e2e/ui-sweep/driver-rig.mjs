@@ -148,7 +148,11 @@ export async function session(url) {
       errors.push({ kind: 'log', text: (d.params.entry.text + ' ' + (d.params.entry.url ?? '')).slice(0, 600) });
     }
   };
+  // A page that closes (Exit simulation destroys its view) never answers: fail what it still owes at once.
+  let closed = false;
+  ws.onclose = () => { closed = true; for (const f of [...wait.values()]) f({ error: { message: 'cdp closed: the page went away' } }); wait.clear(); };
   const send = (method, params = {}, ms = 30000) => new Promise((ok, fail) => {
+    if (closed) { fail(new Error('cdp closed: the page went away (' + method + ')')); return; }
     const n = ++id;
     const t = setTimeout(() => { wait.delete(n); fail(new Error('cdp timeout: ' + method)); }, ms);
     wait.set(n, (d) => { clearTimeout(t); d.error ? fail(new Error(d.error.message)) : ok(d.result); });

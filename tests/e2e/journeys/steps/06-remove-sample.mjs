@@ -144,7 +144,7 @@ export async function run(t, ctx) {
   if (await button(t, 'Remove node')) throw new Error('a removed node still offers Remove node');
   await t.check('removed', { keep: true });
 
-  await t.click('Exit simulation', { sel: 'button[aria-pressed]' });
+  await t.click('Exit simulation', { sel: 'button[aria-pressed]', closesPage: true });
   t.attach(live);
   await t.until(`!window.api.simulation.active && !!document.querySelector('.nav-item')`, 'the live window after Exit simulation', 30000);
 }
