@@ -17,6 +17,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeF
 import path from 'node:path';
 import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 import { pickRound } from './chaos-menu.mjs';
+import { attachWhere, journey } from '../journeys/journey.mjs';
 
 // ─── Args ───
 const argv = process.argv.slice(2);
@@ -495,6 +496,75 @@ const ACTIONS = {
     for (const l of live) await waitStatus(l, 'online', 300_000);
     assert(!problem, `${what}: ${problem}`);
     return `${what}: the app started, ${before.length} node(s) kept, wallet reads; profile put back`;
+  },
+  // G1 (memory/TEST-LIST.md): a real double click on "Confirm and send" in the window (the app's own debugging port,
+  // app-start.sh --remote-debugging-port=9333). 0.000001 tDVPN to this lane's node key must leave once: the node key
+  // gains exactly that and the wallet loses exactly that.
+  async windowDoubleSend(id) {
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    if (!to) return 'node has no key address yet (checked)';
+    const page = await attachWhere(9333, '!!window.api && !!document.querySelector(".nav-item")', { ms: 60_000, what: 'the app window', width: 1280, height: 720 });
+    const t = journey({ page, outDir: process.env.RUNNER_TEMP || '.', size: 'lane' });
+    const DIALOG = 'dialog.wl-dialog[open]';
+    const [w0, k0] = [(await money()).dvpn, await tokenBalance(to)];
+    try {
+      await t.click('Wallet', { sel: '.nav-item' });
+      await t.until(`!!document.querySelector('.wl-actions')`, 'Wallet page', 20_000);
+      await t.click('Send', { within: '.wl-actions', sel: 'button' });
+      await t.until(`!!document.querySelector('${DIALOG}')`, 'Send funds dialog', 10_000);
+      await t.type(`${DIALOG} input[placeholder="Solana wallet address"]`, to);
+      await t.type(`${DIALOG} #wl-token`, '0.000001');
+      await t.click('Review transfer', { within: DIALOG, sel: 'button' });
+      const box = await t.locate('Confirm and send', { within: DIALOG, sel: 'button' });
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      // Two presses as a person's double click makes them: clickCount 1 then 2, no wait between.
+      for (const clickCount of [1, 2]) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
+      }
+      await t.until(`/Transfer (confirmed|not confirmed)/.test(document.querySelector('${DIALOG} h2')?.textContent ?? '')`, 'the send result', 120_000);
+      const title = await page.js(`document.querySelector('${DIALOG} h2')?.textContent.trim()`);
+      assert(title === 'Transfer confirmed', `double-clicked send ended "${title}"`);
+    } finally {
+      for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }).catch((err) => console.log(`escape: ${err.message}`));
+      page.close?.();
+    }
+    await sleep(15_000);
+    const [w1, k1] = [(await money()).dvpn, await tokenBalance(to)];
+    const got = Math.round((k1 - k0) * 1e6);
+    const left = Math.round((w0 - w1) * 1e6);
+    assert(got === 1 && left === 1, `double click on Confirm and send: the node key got ${got / 1e6}, the wallet lost ${left / 1e6} (want 0.000001 once)`);
+    return 'double click on "Confirm and send" in the window: 0.000001 tDVPN left once';
+  },
+  // J9 (memory/TEST-LIST.md): the window and the CLI give the same answer for the same read, back to back: the wallet,
+  // every node's record and the earnings summary (top-level numbers). Moving values (times, ages) are left out.
+  async windowVsCli() {
+    const page = await attachWhere(9333, '!!window.api', { ms: 60_000, what: 'the app window', width: 1280, height: 720 });
+    const diffs = [];
+    const MOVING = /at$|time|^ts$|ago|latency|seen|updated|uptime|readat|checked|elapsed|ms$|^since/i;
+    const compare = (what, a, b) => {
+      for (const k of Object.keys(a ?? {})) {
+        if (MOVING.test(k) || !(k in (b ?? {}))) continue;
+        const [x, y] = [a[k], b[k]];
+        if (x === null || ['string', 'number', 'boolean'].includes(typeof x)) {
+          if (typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) > 1e-9 : x !== y) diffs.push(`${what}.${k}: window ${JSON.stringify(x)}, CLI ${JSON.stringify(y)}`);
+        }
+      }
+    };
+    try {
+      compare('wallet', await page.js('window.api.wallet.get()', 30_000), await call('wallet.get'));
+      const [wn, cn] = [await page.js('window.api.nodes.list()', 30_000), await call('nodes.list')];
+      const ids = (l) => (l ?? []).map((n) => n.id).sort().join(',');
+      if (ids(wn) !== ids(cn)) diffs.push(`node ids: window ${ids(wn)}, CLI ${ids(cn)}`);
+      for (const n of wn ?? []) compare(`node ${n.id.slice(0, 8)}`, n, (cn ?? []).find((x) => x.id === n.id));
+      compare('earnings 30d', await page.js(`window.api.earnings.summary({ range: '30d', split: 'hosting' })`, 60_000),
+        await call('earnings.summary --range 30d --split hosting', 120_000));
+    } finally {
+      page.close?.();
+    }
+    assert(!diffs.length, `window and CLI differ: ${diffs.slice(0, 6).join('; ')}`);
+    return 'window and CLI agree on the wallet, every node record and the 30-day earnings';
   },
   // C2 (memory/TEST-LIST.md): the Docker engine that runs this lane's nodes is stopped (service and socket) with
   // nodes in the profile. Every read still answers within a minute, no node keeps reading "online" for 5 min, the app
@@ -1027,7 +1097,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -1133,19 +1203,20 @@ async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false, crash =
 // A11: restart the Docker engine of the node server through the lane's SSH login (the runner itself on Linux, the
 // WSL2 VM on Windows), then wait until it answers again. systemd's restart returns once dockerd is back up.
 // C3: Docker Desktop quit (pipe gone, engine stopped) or its engine stopped (pipe up, 502), held for a drawn 5-60 s,
-// then started again; the stand-in script waits until the engine answers. Synchronous, like the server restart.
+// then started again; the stand-in script waits until the engine answers. Mac (A11): colima-local.sh, quit = colima stop. Synchronous, like the server restart.
 function outageLocal() {
   const [down, up] = pick([['quit', 'start'], ['engine-stop', 'engine-start']]);
   const holdMs = 5_000 + Math.floor(rand() * 55_000);
   const step = (what) => {
     try {
-      execFileSync('bash', [LOCAL_DOCKER, what], { stdio: 'inherit', timeout: 180_000 });
+      // colima start took 122 s on macos-15-intel (12-22): 5 min.
+      execFileSync('bash', [LOCAL_DOCKER, what], { stdio: 'inherit', timeout: 300_000 });
     } catch (err) {
-      throw new Error(`Docker Desktop stand-in ${what} failed: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`);
+      throw new Error(`local Docker stand-in ${what} failed: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`);
     }
   };
   step(down);
-  console.log(`        · Docker Desktop ${down === 'quit' ? 'quit' : 'engine stopped'} for ${Math.round(holdMs / 1000)} s`);
+  console.log(`        · local Docker ${down === 'quit' ? 'quit' : 'engine stopped'} for ${Math.round(holdMs / 1000)} s`);
   execFileSync(process.execPath, ['-e', `setTimeout(()=>{},${holdMs})`]);
   step(up);
 }

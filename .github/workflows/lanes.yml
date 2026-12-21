@@ -56,7 +56,7 @@ on:
         options: [linux, mac, windows]
         default: linux
       local_docker:
-        description: 'windows chaos only (TEST-LIST C3): no SSH server; nodes deploy LOCALLY on a Docker Desktop stand-in (.github/live/docker-desktop-wsl.sh) and engineDeploy/engineRemove quit Docker Desktop or stop its engine mid-action'
+        description: 'chaos only. windows (TEST-LIST C3): no SSH server; nodes deploy LOCALLY on a Docker Desktop stand-in (.github/live/docker-desktop-wsl.sh). mac (A11): nodes deploy LOCALLY on colima (.github/live/colima-local.sh). engineDeploy/engineRemove then quit Docker Desktop / colima or stop its engine mid-action'
         type: boolean
         default: false
 
@@ -91,6 +91,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      # Every app commit a lane builds must exist in THIS (public) repo before any money moves: run 50922717513 lane 9
+      # got a private-repo sha ("not our ref") and failed at checkout after being funded.
+      - name: App commits named in refs exist here
+        if: ${{ inputs.refs != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFS: ${{ inputs.refs }}
+        run: |
+          for sha in $(node -e "console.log(Object.values(JSON.parse(process.env.REFS||'{}')).join(' '))"); do
+            echo "$sha" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::refs: '$sha' is not a full 40-character sha"; exit 1; }
+            gh api "repos/${{ github.repository }}/commits/$sha" --jq .sha >/dev/null \
+              || { echo "::error::refs: $sha is not a commit of ${{ github.repository }} (a private-repo sha? use the public 'Test copy' commit)"; exit 1; }
+          done
       - run: npm ci --ignore-scripts || { sleep 20; npm ci --ignore-scripts; }
       - name: Fund each lane, 7 s apart (tops up only what is missing)
         id: f
@@ -148,7 +161,7 @@ jobs:
             tools/rpc-load
             tests/e2e/campaign/measure-lane.mjs
             tests/e2e/campaign/save-lane-nodes.mjs
-            .github/live/ssh-self-mac.sh
+            .github/live/
           sparse-checkout-cone-mode: false
       - name: Measuring tools from this commit
         if: ${{ inputs.driver == 'measure' }}
@@ -166,8 +179,9 @@ jobs:
             || { echo "::error::app commit $(git rev-parse --short HEAD) lacks the CLI helpers or the page hook the measure driver needs"; exit 1; }
           cp .measure-tools/tools/rpc-load/proxy.mjs .measure-tools/tools/rpc-load/app-count.cjs "$RUNNER_TEMP/"
           cp .measure-tools/tests/e2e/campaign/measure-lane.mjs tests/e2e/campaign/measure-lane.mjs
-          # An older app commit (rc1) has no Mac SSH script: the lane's own runner setup comes from this commit too.
-          mkdir -p .github/live && cp .measure-tools/.github/live/ssh-self-mac.sh .github/live/
+          # An older app commit (rc1) has no Mac or Windows SSH script (run 50922717513 lane 8: ssh-self-windows.sh
+          # missing): the lane's whole runner setup comes from this commit too.
+          mkdir -p .github/live && cp -R .measure-tools/.github/live/. .github/live/
           # rc1 also lacks the node-key saver the lane runs at its end (eff3 lane 0: MODULE_NOT_FOUND).
           [ -f tests/e2e/campaign/save-lane-nodes.mjs ] || cp .measure-tools/tests/e2e/campaign/save-lane-nodes.mjs tests/e2e/campaign/
           rm -rf .measure-tools
@@ -423,6 +437,7 @@ jobs:
             [ "$LANE_OS" != mac ] || CPROF="$HOME/Library/Application Support"
             LOCAL_DOCKER_ARG=""
             if [ "$LANE_OS" = windows ] && [ "${{ inputs.local_docker }}" = true ]; then LOCAL_DOCKER_ARG="--local-docker $PWD/.github/live/docker-desktop-wsl.sh"; fi
+            if [ "$LANE_OS" = mac ] && [ "${{ inputs.local_docker }}" = true ]; then LOCAL_DOCKER_ARG="--local-docker $PWD/.github/live/colima-local.sh"; fi
             XDG_CONFIG_HOME="$CPROF" node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
               --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
