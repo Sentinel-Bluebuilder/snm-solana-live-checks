@@ -5,6 +5,7 @@ import { fmtDVPN, fmtSol, fmtSpendable } from '../lib/format';
 import { ATA_RENT_LAMPORTS, LAMPORTS_PER_SOL, maxSendableSol, solReserveLamports } from '../../../shared/sol-reserve';
 import type { SendTxResult, WalletState } from '../../../shared/types';
 import { intlLocale, msg, t } from '../i18n';
+import { MEMO_MAX_BYTES, memoBytes } from '../../../shared/memo';
 
 interface Props {
   wallet: WalletState;
@@ -40,9 +41,11 @@ export function WalletTransfer({ wallet, onBusy, onTitle, onDone }: Props) {
     : tokenValue > wallet.balanceDVPN ? t('Amount exceeds your tDVPN balance.') : '';
   const solError = sol && !/^(?:\d+(?:\.\d{0,9})?|\.\d{1,9})$/.test(sol) ? t('Enter a positive amount with up to 9 decimal places.')
     : solValue > maxSol ? t('Available after fees and rent: {maxSol} SOL.', { maxSol: fmtSol(maxSol) }) : '';
+  const memoSize = memoBytes(memo);
+  const memoError = memoSize > MEMO_MAX_BYTES ? t('Memo is too long: {bytes} of {max} bytes.', { bytes: memoSize, max: MEMO_MAX_BYTES }) : '';
   const hasAmount = tokenValue > 0 || solValue > 0;
   const reserveError = hasAmount && availableSol < reserve ? t('Keep at least {reserve} SOL for network fees and rent.', { reserve: fmtSol(reserve) }) : '';
-  const valid = !!recipient && hasAmount && !recipientError && !tokenError && !solError && !reserveError;
+  const valid = !!recipient && hasAmount && !recipientError && !tokenError && !solError && !reserveError && !memoError;
   const sent = result?.ok === true;
   /** It may have arrived: a second press here could pay twice, so the window only offers to look. */
   const unsure = result?.errorCode === 'unconfirmed';
@@ -150,7 +153,8 @@ export function WalletTransfer({ wallet, onBusy, onTitle, onDone }: Props) {
             {solError && <small className="wl-error">{solError}</small>}
           </div>
         </div>
-        <label><span>{t('Memo')}{' '}<small>{t('(optional)')}</small></span><input className="field-input" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={t('Add a memo')} /></label>
+        <label><span>{t('Memo')}{' '}<small>{t('(optional)')}</small></span><input className="field-input" value={memo} onChange={(e) => setMemo(e.target.value)} placeholder={t('Add a memo')} aria-invalid={!!memoError} />
+          {memoError && <small className="wl-error">{memoError}</small>}</label>
         {reserveError && <p className="wl-error" role="alert">{reserveError}</p>}
       </div>
       <footer className="wl-dialog-foot">

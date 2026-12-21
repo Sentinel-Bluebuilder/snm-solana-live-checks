@@ -825,6 +825,8 @@ export interface SendTxResult {
   errorCode?:
     | 'insufficient-funds'
     | 'invalid-amount'
+    /** Longer than MEMO_MAX_BYTES (shared/memo.ts). */
+    | 'invalid-memo'
     | 'invalid-address'
     | 'timeout'
     /** It may have arrived: `txHash` names it, look before sending again. */

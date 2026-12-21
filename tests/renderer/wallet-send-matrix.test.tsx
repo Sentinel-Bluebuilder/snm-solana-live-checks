@@ -113,6 +113,27 @@ describe('H2: what must not go out', () => {
     expect(reviewButton().disabled).toBe(true);
   });
 
+  // A memo longer than a Solana transaction can carry passed Review and failed at send as "transaction too large".
+  it.each([['513 letters', 'a'.repeat(513)], ['171 three-byte signs (513 bytes)', '€'.repeat(171)]])('memo of %s', (_why, memo) => {
+    mount();
+    type('Recipient address', TO);
+    type('tDVPN amount', '1');
+    type(/^Memo/, memo);
+    expect(reviewButton().disabled).toBe(true);
+    expect(screen.getByText(/Memo is too long/).textContent).toMatch(/512 bytes/);
+  });
+
+  it('a memo of exactly 512 bytes can be reviewed and is sent whole', async () => {
+    mount();
+    type('Recipient address', TO);
+    type('tDVPN amount', '1');
+    type(/^Memo/, '€'.repeat(170) + 'ab');
+    fireEvent.click(reviewButton());
+    fireEvent.click(sendButton());
+    await screen.findByRole('button', { name: 'Done' });
+    expect(send.mock.calls[0][0].memo).toBe('€'.repeat(170) + 'ab');
+  });
+
   it('a wallet with no SOL for the fee', () => {
     mount({ balanceSOL: 0 });
     type('Recipient address', TO);

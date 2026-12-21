@@ -43,6 +43,7 @@ import { log } from './logger';
 import { osKeySaved } from './os-key';
 import { AppLockedError, checkPassword, isLocked, passwordOn, openText, resealed, sealText, underPassword } from './app-password';
 import { IPC, type SendTxRequest, type PhraseWallets, type SendTxResult, type WalletDraft, WalletState } from '../../shared/types';
+import { MEMO_MAX_BYTES, memoBytes } from '../../shared/memo';
 
 function broadcastWallet(w: WalletState | null): void {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send(IPC.WALLET_CHANGED, w);
@@ -587,6 +588,9 @@ export async function sendTokens(req: SendTxRequest): Promise<SendTxResult> {
   // Below one base unit the chain moves nothing: the send paid a fee, sent nothing and was filed as sent.
   if ((req.amountDVPN > 0 && displayToBase(req.amountDVPN) === 0n) || (amountSOL > 0 && solToLamports(amountSOL) === 0)) {
     return { ok: false, error: 'The amount is smaller than the smallest unit (0.000001 tDVPN, 0.000000001 SOL).', errorCode: 'invalid-amount' };
+  }
+  if (req.memo !== undefined && (typeof req.memo !== 'string' || memoBytes(req.memo) > MEMO_MAX_BYTES)) {
+    return { ok: false, error: 'Memo is too long: at most 512 bytes.', errorCode: 'invalid-memo' };
   }
   let wallet: string | undefined;
   try {

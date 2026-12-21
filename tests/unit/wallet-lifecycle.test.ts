@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { Keypair } from '@solana/web3.js';
+import { ComputeBudgetProgram, Keypair, Transaction } from '@solana/web3.js';
 import { keypairFromMnemonic, nodeKeysFromMnemonic, newMnemonic } from '../../src/main/services/keys';
 
 const io = vi.hoisted(() => ({
@@ -216,6 +216,22 @@ describe('wallet identity and vault updates', () => {
     for (const req of [{ amountDVPN: 0.0000004 }, { amountDVPN: 0, amountSOL: 0.0000000004 }, { amountDVPN: 0.0000001, amountSOL: 0.01 }]) {
       await expect(wallet.sendTokens({ to: addrB, ...req }), JSON.stringify(req)).resolves.toMatchObject({ ok: false, errorCode: 'invalid-amount' });
     }
+  });
+
+  it('refuses a memo longer than 512 bytes before anything is signed, and nothing is filed as a failed send', async () => {
+    for (const memo of ['a'.repeat(513), '€'.repeat(171)]) {
+      await expect(wallet.sendTokens({ to: addrB, amountDVPN: 1, memo })).resolves.toMatchObject({ ok: false, errorCode: 'invalid-memo', error: expect.stringContaining('512 bytes') });
+    }
+  });
+
+  it('the largest send (SOL + tDVPN + new account + priority fee + 512-byte memo) still fits one transaction', () => {
+    const from = Keypair.generate();
+    const to = Keypair.generate().publicKey;
+    const ixs = [ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 1_000_000 }),
+      ...wallet.transferInstructions(from.publicKey, to, 1_000_000n, 1_000_000, '€'.repeat(170) + 'ab')];
+    const tx = new Transaction({ feePayer: from.publicKey, recentBlockhash: Keypair.generate().publicKey.toBase58() }).add(...ixs);
+    tx.sign(from);
+    expect(tx.serialize().length).toBeLessThanOrEqual(1232);
   });
 
   it('leaves an unreadable vault on disk until an explicit logout', async () => {
