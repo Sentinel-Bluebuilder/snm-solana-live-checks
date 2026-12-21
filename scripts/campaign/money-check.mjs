@@ -143,6 +143,22 @@ export async function checkWallet(conn, addr, sinceSec, known) {
   return report;
 }
 
+/** Lanes any campaign run may use (lanes.yml takes lane numbers 0..12 today; room to grow). */
+const LANE_SLOTS = 32;
+
+/**
+ * Every lane wallet a campaign run may fund from the same campaign wallet while this check runs: lanes 0..31 of
+ * this rc, and for rcN also of rc1..rc(N+1) (other OS lanes and a newer rc's runs share the campaign wallet).
+ * rc1 run 50753696091 knew only its lanes 0-9 and called lane 11's fund/sweep transfers UNEXPLAINED.
+ */
+export function knownLaneAddresses(campaign, rc) {
+  const m = /^rc(\d+)$/.exec(rc);
+  const rcs = m ? Array.from({ length: Number(m[1]) + 1 }, (_, i) => `rc${i + 1}`) : [rc];
+  const out = new Set();
+  for (const name of rcs) for (let n = 0; n < LANE_SLOTS; n++) out.add(deriveLane(campaign, name, n).publicKey.toBase58());
+  return out;
+}
+
 async function main() {
   const a = parseArgs(process.argv.slice(2));
   if (!a.since) throw new Error('usage: money-check.mjs --since <ISO time> [--known a,b] (<wallet> ... | --campaign <key> --rc rcN --lanes A-B)');
@@ -155,6 +171,7 @@ async function main() {
     const campaign = loadKey(a.campaign);
     known.add(campaign.publicKey.toBase58());
     wallets.push(campaign.publicKey);
+    for (const k of knownLaneAddresses(campaign, a.rc)) known.add(k);
     const [lo, hi] = String(a.lanes ?? '0-11').split('-').map(Number);
     for (let n = lo; n <= (hi ?? lo); n++) {
       const lane = deriveLane(campaign, a.rc, n).publicKey;
