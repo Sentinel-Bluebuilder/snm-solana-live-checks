@@ -1293,7 +1293,8 @@ Usage: `nodes.get <nodeId>`
 |---|---|---|
 | `<nodeId>` | yes | Node id |
 
-Returns the node, or `null` when the app has none with this id.
+Returns the node. An id the connected wallet does not own, or that the app does not know, is refused with
+`Node not found in the connected wallet.`, as by every node command.
 
 ### `nodes.status`
 

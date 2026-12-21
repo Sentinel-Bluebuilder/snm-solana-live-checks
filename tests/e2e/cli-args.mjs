@@ -110,10 +110,10 @@ for (const c of commands) {
     if (a.flag && !BOOL.has(a.name)) await refuse('option without a value', `${lineOf(c, a.name)}${around(c, a.name)} --${a.name}`, c.name === 'nodes.backupMnemonic' ? undefined : new RegExp(a.name, 'i'));
     if (BOOL.has(a.name)) await refuse('bad yes/no value', `${lineOf(c)}${around(c, a.name)} --${a.name}=perhaps`, new RegExp(a.name, 'i'));
   }
-  // nodes.get answers null for an unknown id, as the reference says.
-  if (c.args.some((a) => a.required && ['nodeId', 'node'].includes(a.name)) && c.name !== 'nodes.get') await refuse('unknown node id', lineOf(c));
+  // Every node command, nodes.get included, refuses an id the connected wallet does not own (owner 12-14: a wallet
+  // sees only its own nodes), with one message.
+  if (c.args.some((a) => a.required && ['nodeId', 'node'].includes(a.name))) await refuse('unknown node id', lineOf(c), /Node not found in the connected wallet/);
 }
-await accept('unknown node id', `nodes.get ${NO_NODE}`, (b) => b === null);
 await refuse('unknown command', 'nodes.teleport', /Unknown command/);
 await refuse('open quote', 'wallet.qrSvg --text "abc', /quote/);
 
@@ -210,8 +210,13 @@ await accept('allowed value', `nodes.unwatch ${ADDR}`, (b) => b.removed === true
 await accept('nothing to remove', `nodes.unwatch ${ADDR}`, (b) => b.removed === false);
 await accept('nothing to remove', 'logins.forget --ssh-host 192.0.2.1', (b) => b.removed === false);
 const restore = JSON.parse(before);
+// A Docker socket the app accepts must exist: Docker's own where there is one, else the app's CLI socket, a real Unix
+// socket on any Mac or Linux (macOS runners have no Docker; cli-os.yml 12-21).
+const unixSocket = (await fs.stat('/var/run/docker.sock').then(() => true, () => false))
+  ? '/var/run/docker.sock'
+  : path.join(os.homedir(), '.sentinel-node-manager-solana', 'cli.sock');
 for (const [k, values] of Object.entries({
-  priorityFeeMicroLamports: [0, 10000000], nodeImageSource: ['source', 'prebuilt'], dockerSocket: [process.platform === 'win32' ? '//./pipe/docker_engine' : '/var/run/docker.sock', ''],
+  priorityFeeMicroLamports: [0, 10000000], nodeImageSource: ['source', 'prebuilt'], dockerSocket: [process.platform === 'win32' ? '//./pipe/docker_engine' : unixSocket, ''],
   walletRefreshIntervalSec: [10, 600, 60], nodeRefreshIntervalSec: [15, 600, 60], stopNodesOnQuit: [true, false], stopCliServerOnQuit: [false, true],
   minimizeToTrayOnClose: [false, true], seenOnboarding: [true], trayHintShown: [true],
 })) {
