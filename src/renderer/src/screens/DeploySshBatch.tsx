@@ -62,6 +62,8 @@ export function DeploySshBatch() {
   const [gigabytePrice, setGigabytePrice] = useState('0.002');
   const [hourlyPrice, setHourlyPrice] = useState('0.001');
   const [remoteUrlPattern, setRemoteUrlPattern] = useState('{host}:{port}');
+  // Ticked by default, as on the single-server screen: without it every server loses its login at each app restart.
+  const [rememberLogin, setRememberLogin] = useState(true);
 
   // A batch is two servers or more, so the list opens with two rows.
   const { rows, setRows, updateRow, running, stopping } = useBatch();
@@ -277,6 +279,7 @@ export function DeploySshBatch() {
           remoteUrl: effectiveRemoteUrl(row, remoteUrlPattern) || undefined,
           ssh: credsForRow(row),
           skipPortCheck: row.skipPortCheck,
+          rememberLogin,
         });
         if (!isCurrentRun()) return;
         // A frame that beat the job id here was taken for a single deploy: clear it from the top bar.
@@ -307,9 +310,9 @@ export function DeploySshBatch() {
     return validRows.map((r) => {
       const url = effectiveRemoteUrl(r, remoteUrlPattern);
       const auth = r.authOverride === 'password' ? '--ssh-password "<password>"' : '--ssh-key-file "<path to the private key file>"';
-      return `deploy.start --target remote --moniker ${r.moniker} --gb ${Number(gigabytePrice) || 0} --hr ${Number(hourlyPrice) || 0} ${multiProtocol && services.length > 1 ? `--protocols ${services.join(',')}` : `--service ${multiProtocol ? services[0] : service}`}${nodeKeyField(nodeKey).nodeKey ? ' --node-key wallet' : ''} --port ${r.nodePort}${url ? ` --host ${url}` : ''} --ssh-host ${r.host.trim()} --ssh-user ${r.username.trim()} --ssh-port ${r.port} ${auth}`;
+      return `deploy.start --target remote --moniker ${r.moniker} --gb ${Number(gigabytePrice) || 0} --hr ${Number(hourlyPrice) || 0} ${multiProtocol && services.length > 1 ? `--protocols ${services.join(',')}` : `--service ${multiProtocol ? services[0] : service}`}${nodeKeyField(nodeKey).nodeKey ? ' --node-key wallet' : ''} --port ${r.nodePort}${url ? ` --host ${url}` : ''}${rememberLogin ? ' --remember' : ''} --ssh-host ${r.host.trim()} --ssh-user ${r.username.trim()} --ssh-port ${r.port} ${auth}`;
     });
-  }, [validRows, gigabytePrice, hourlyPrice, service, services, multiProtocol, remoteUrlPattern, nodeKey]);
+  }, [validRows, gigabytePrice, hourlyPrice, service, services, multiProtocol, remoteUrlPattern, nodeKey, rememberLogin]);
 
   const cliBlock = useMemo(() => cliCommands.join('\n\n'), [cliCommands]);
 
@@ -442,6 +445,10 @@ export function DeploySshBatch() {
               {priceError && <span className="block" role="alert" style={{ color: 'var(--warn)' }}>{priceError}</span>}
               {t('Set the SSH key or password per host using the credentials button on each row. Both prices must be greater than 0 (the lease price defaults to the hourly price).')}
             </div>
+            <label className="col-span-12 flex items-start gap-2 text-[13px]" style={{ color: 'var(--text)', lineHeight: 1.4 }}>
+              <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} className="mt-0.5" />
+              <span>{t('Remember login on this computer')}</span>
+            </label>
           </div>
         </div>
       )}

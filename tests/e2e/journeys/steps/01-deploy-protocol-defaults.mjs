@@ -100,6 +100,9 @@ export async function run(t, ctx) {
   await t.until(`!!document.querySelector('#batch-shared-settings fieldset.dl-protocols')`, 'batch settings', 15000);
   expectDefaults(await picker(t, 'Batch'), 'Batch');
   await t.check('batch protocols default', { keep: true });
+  // Batch keeps the server logins by default too (a restart lost them before).
+  const remember = await t.page.js(`[...document.querySelectorAll('#batch-shared-settings label')].find((l) => l.textContent.includes('Remember login on this computer'))?.querySelector('input')?.checked ?? null`);
+  if (remember !== true) throw new Error('batch: "Remember login on this computer" must be there and ticked, got ' + remember);
   // All six take 11 ports: two rows on one server must not overlap.
   await t.page.js(`(() => { const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
     for (const i of [...document.querySelectorAll('input[placeholder="1.2.3.4"]')].slice(0, 2)) {
