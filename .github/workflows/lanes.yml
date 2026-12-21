@@ -34,13 +34,19 @@ on:
         type: choice
         options: [chaos, cli-e2e, cli-rest, cli-combos]
         default: chaos
+      os:
+        description: Runner of the lane jobs (mac = macos-15-intel, its own SSH server with Docker in a colima VM)
+        type: choice
+        options: [linux, mac]
+        default: linux
 
 permissions:
   contents: read
   actions: read
 
+# One queue per OS: a Mac run never replaces the pending Linux run (a group keeps only one pending run).
 concurrency:
-  group: campaign-lanes
+  group: campaign-lanes-${{ inputs.os || 'linux' }}
   cancel-in-progress: false
 
 env:
@@ -91,7 +97,7 @@ jobs:
     name: lane ${{ matrix.lane }}
     needs: fund
     if: ${{ !inputs.skip_chaos }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.os == 'mac' && 'macos-15-intel' || 'ubuntu-latest' }}
     timeout-minutes: 350
     strategy:
       fail-fast: false
@@ -100,6 +106,7 @@ jobs:
     env:
       XDG_CONFIG_HOME: ${{ github.workspace }}/.live-profile
       SNM_CI_DEADLINE_MIN: '330'
+      LANE_OS: ${{ inputs.os || 'linux' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -117,8 +124,16 @@ jobs:
           npx --no-install install-electron --no
           npm run build
       - name: SSH from this runner to itself
-        run: bash .github/live/ssh-self.sh
+        run: |
+          if [ "$LANE_OS" = mac ]; then bash .github/live/ssh-self-mac.sh; else bash .github/live/ssh-self.sh; fi
+      - name: Host for WireGuard nodes and their test client (Mac, docker in colima)
+        if: ${{ inputs.os == 'mac' }}
+        run: |
+          sudo -n docker version --format 'docker {{.Server.Version}}'
+          IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
+          echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
       - name: Host for WireGuard nodes and their test client
+        if: ${{ inputs.os != 'mac' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
@@ -140,27 +155,32 @@ jobs:
           mkdir -p "$XDG_CONFIG_HOME"
           cat > "$RUNNER_TEMP/app-start.sh" <<'EOF'
           export SNM_AUTO_START_CLI=1 SNM_AUTO_START_CLI_TOKEN=i-understand-this-opens-a-local-control-channel
-          xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          if [ "$LANE_OS" = mac ]; then
+            npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          else
+            xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          fi
           echo $! > "$RUNNER_TEMP/app.pid"
           EOF
           cat > "$RUNNER_TEMP/app-restart.sh" <<'EOF'
           # kill -9 the whole app (xvfb-run, electron and its helpers), then start it again
           pid=$(cat "$RUNNER_TEMP/app.pid")
           pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null
-          pkill -9 -f 'electron \. --no-sandbox' 2>/dev/null
+          pkill -9 -f '[Ee]lectron \. --no-sandbox' 2>/dev/null
           sleep 3
           bash "$RUNNER_TEMP/app-start.sh"
           EOF
           cat > "$RUNNER_TEMP/app-stop.sh" <<'EOF'
           # a clean stop: TERM, up to 30 s for the app to save and quit, then kill -9
           pid=$(cat "$RUNNER_TEMP/app.pid")
-          pkill -TERM -f 'electron \. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
-          for i in $(seq 1 30); do pgrep -f 'electron \. --no-sandbox' >/dev/null || exit 0; sleep 1; done
-          pkill -9 -f 'electron \. --no-sandbox' 2>/dev/null; pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; exit 0
+          pkill -TERM -f '[Ee]lectron \. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
+          for i in $(seq 1 30); do pgrep -f '[Ee]lectron \. --no-sandbox' >/dev/null || exit 0; sleep 1; done
+          pkill -9 -f '[Ee]lectron \. --no-sandbox' 2>/dev/null; pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; exit 0
           EOF
           cat > "$RUNNER_TEMP/lane.sh" <<'EOF'
           set -eu
-          eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          # Linux: a secrets keyring for safeStorage; Mac: the runner's login keychain is already unlocked.
+          [ "$LANE_OS" = mac ] || eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           bash "$RUNNER_TEMP/app-start.sh"
           set +e
           if [ "${{ inputs.driver }}" = cli-combos ]; then
@@ -170,7 +190,7 @@ jobs:
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-combos.log"
           elif [ "${{ inputs.driver }}" = cli-rest ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
-            sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3
+            [ "$LANE_OS" = mac ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
             bash tests/e2e/campaign/cli-rest-run.sh "$RUNNER_TEMP/lane.json" "$SNM_LIVE_SSH_USER" "$SNM_LIVE_SSH_KEY" "$PUBLIC_IP" \
               > "$RUNNER_TEMP/cli-rest.log" 2>&1
             RC=$?
@@ -180,7 +200,7 @@ jobs:
             # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
             # A host firewall as on a real server, so the app's own port rules are checked (P4); SSH stays open first.
-            sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3
+            [ "$LANE_OS" = mac ] || { sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3; }
             TEST_KEYFILE="$RUNNER_TEMP/lane.json" HELIUS_RPC_URL="$DEVNET_RPC_URL" node tests/e2e/cli-e2e.mjs --target remote \
               --ssh-host 127.0.0.1 --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" --ssh-port 22 \
               --public-host "$PUBLIC_IP" --skip-port-check > "$RUNNER_TEMP/cli-e2e.log" 2>&1
@@ -196,7 +216,7 @@ jobs:
           kill "$(cat "$RUNNER_TEMP/app.pid")" 2>/dev/null
           exit $RC
           EOF
-          dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"
+          if [ "$LANE_OS" = mac ]; then bash "$RUNNER_TEMP/lane.sh"; else dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; fi
       - name: Remove the lane key; app log tail
         if: always()
         run: |
