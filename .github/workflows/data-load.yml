@@ -1,0 +1,141 @@
+name: Data load
+
+# Before / after of the app's data work (RPC calls, credits, refused calls, SQLite, store writes, outside HTTP)
+# with tools/rpc-load. The two versions run AT THE SAME TIME, each on its own runner (own internet address, so the
+# public devnet limit per address is not shared), with the SAME harness: the candidate's tools/rpc-load is copied
+# over the base checkout. Reads only: the profile holds no key and no secret is used.
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Base commit of this repo (the "before"), e.g. the rc1 test copy
+        required: true
+      candidate:
+        description: Candidate commit (the "after"); empty = the branch head
+        default: ''
+      scenarios:
+        description: JSON list of scenario names (see the matrix), empty = all
+        default: ''
+      minutes:
+        description: Minutes per scenario
+        default: '15'
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    name: ${{ matrix.scenario }} / ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [base, candidate]
+        scenario: [nodes2, nodes100, pages2, away2]
+    steps:
+      - name: Skip scenarios not asked for
+        id: want
+        env:
+          LIST: ${{ inputs.scenarios }}
+          S: ${{ matrix.scenario }}
+        run: |
+          if [ -z "$LIST" ] || echo "$LIST" | grep -q "\"$S\""; then echo "run=1" >> "$GITHUB_OUTPUT"; else echo "run=0" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.want.outputs.run == '1'
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.candidate || github.sha }}
+          path: cand
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.want.outputs.run == '1' && matrix.side == 'base'
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.base }}
+          path: base
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.want.outputs.run == '1'
+        with:
+          node-version: 22
+      - name: Pick the tree, same harness for both
+        if: steps.want.outputs.run == '1'
+        env:
+          SIDE: ${{ matrix.side }}
+        run: |
+          if [ "$SIDE" = base ]; then
+            rm -rf base/tools/rpc-load && cp -r cand/tools/rpc-load base/tools/rpc-load
+            echo "TREE=$GITHUB_WORKSPACE/base" >> "$GITHUB_ENV"
+          else
+            echo "TREE=$GITHUB_WORKSPACE/cand" >> "$GITHUB_ENV"
+          fi
+          echo "commit: $(git -C "$( [ "$SIDE" = base ] && echo base || echo cand )" rev-parse --short HEAD)"
+      - name: Install (no Electron download)
+        if: steps.want.outputs.run == '1'
+        working-directory: ${{ env.TREE }}
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-audit --no-fund
+      - name: Runner address (a pair on one address is void)
+        if: steps.want.outputs.run == '1'
+        run: |
+          ip=$(curl -s --max-time 10 https://api.ipify.org || echo unknown)
+          echo "IP=$ip" >> "$GITHUB_ENV"; echo "runner address: $ip"
+      - name: Measure
+        if: steps.want.outputs.run == '1'
+        working-directory: ${{ env.TREE }}
+        env:
+          S: ${{ matrix.scenario }}
+          MINUTES: ${{ inputs.minutes }}
+          RPC_LOAD_HOME: ${{ runner.temp }}/rl
+          OUT: ${{ runner.temp }}/result.json
+        run: |
+          case "$S" in
+            nodes2)   export NODES=2 ;;
+            nodes100) export NODES=100 ;;
+            pages2)   export NODES=2 PAGES=all ;;
+            away2)    export NODES=2 AWAY=1 ;;
+          esac
+          node tools/rpc-load/proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &
+          sleep 1
+          timeout $(( MINUTES * 60 + 300 )) npx vite-node -c tools/rpc-load/vite.config.mts tools/rpc-load/run.ts 2>&1 | tail -n 80
+          test -s "$OUT"
+      - name: Keep the result
+        if: steps.want.outputs.run == '1' && always()
+        env:
+          S: ${{ matrix.scenario }}
+          SIDE: ${{ matrix.side }}
+        run: |
+          mkdir -p out
+          if [ -s "$RUNNER_TEMP/result.json" ]; then
+            node -e 'const r=require(process.argv[1]);r.side=process.argv[2];r.scenario=process.argv[3];r.ip=process.argv[4];require("fs").writeFileSync(process.argv[5],JSON.stringify(r,null,1))' "$RUNNER_TEMP/result.json" "$SIDE" "$S" "$IP" "out/$S-$SIDE.json"
+          fi
+          cp "$RUNNER_TEMP/proxy.log" "out/$S-$SIDE-proxy.log" 2>/dev/null || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.want.outputs.run == '1' && always()
+        with:
+          name: data-load-${{ matrix.scenario }}-${{ matrix.side }}
+          path: out/
+
+  table:
+    name: before / after table
+    needs: load
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: data-load-*
+          merge-multiple: true
+          path: out
+      - name: Table
+        run: |
+          node -e '
+          const fs=require("fs");const rows={};
+          for(const f of fs.readdirSync("out").filter(f=>f.endsWith(".json"))){const r=JSON.parse(fs.readFileSync("out/"+f));(rows[r.scenario]??={})[r.side]=r;}
+          const col=(r,k)=>r?String(r[k]??"-"):"-";
+          let md="| scenario | side | ip | calls/min | credits/month | refused | sql/min | commits/min | store writes/min | http/min |\n|---|---|---|---|---|---|---|---|---|---|\n";
+          for(const [s,v] of Object.entries(rows)){
+            const same=v.base&&v.candidate&&v.base.ip===v.candidate.ip&&v.base.ip!=="unknown";
+            for(const side of ["base","candidate"]){const r=v[side];md+=`| ${s}${same?" (VOID: same address)":""} | ${side} | ${col(r,"ip")} | ${col(r,"perMinute")} | ${col(r,"creditsPerMonth")} | ${col(r,"refused")} | ${col(r,"sqlStatementsPerMinute")} | ${col(r,"sqlCommitsPerMinute")} | ${col(r,"storeWritesPerMinute")} | ${col(r,"httpOutPerMinute")} |\n`;}
+          }
+          fs.writeFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);'

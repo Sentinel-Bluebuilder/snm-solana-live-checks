@@ -19,7 +19,10 @@ export const safeStorage = {
   encryptString: (s: string) => Buffer.from(s),
   decryptString: (b: Buffer) => b.toString(),
 };
-export const ipcMain = { handle: () => undefined, on: () => undefined };
+// Handlers are kept so PAGES=all can call them as the window does.
+const shared = globalThis as { __rpcLoadHandlers?: Map<string, (...a: unknown[]) => unknown> };
+const ipcHandlers = (shared.__rpcLoadHandlers ??= new Map<string, (...a: unknown[]) => unknown>());
+export const ipcMain = { handle: (channel: string, fn: (...a: unknown[]) => unknown) => void ipcHandlers.set(channel, fn), on: () => undefined, removeHandler: (channel: string) => void ipcHandlers.delete(channel) };
 export const shell = { openExternal: async () => undefined };
 export const dialog = {};
 export const nativeImage = {};
