@@ -379,8 +379,8 @@ export async function testNode(
         return await runClient(rt, nodeIp, await cliLayoutOf(rt), rpcUrl);
       } finally {
         // The script's EXIT trap removes the whole test dir; if the container never
-        // started (Docker error) the wallet key would stay on the host — remove it.
-        for (const rel of [`${tc}/wallet.json`, `${tc}/ctl/keys/owner.json`, `${tc}/client/keys/device.json`, `${tc}/keys/operator.json`]) {
+        // started (Docker error) the wallet key and the RPC URL (its API key) would stay on the host — remove them.
+        for (const rel of [`${tc}/wallet.json`, `${tc}/ctl/keys/owner.json`, `${tc}/ctl/config.toml`, `${tc}/client/keys/device.json`, `${tc}/keys/operator.json`]) {
           await rt.removeFile(rel).catch((err: unknown) => log.warn('test client key cleanup failed', { rel, err: (err as Error).message }));
         }
       }

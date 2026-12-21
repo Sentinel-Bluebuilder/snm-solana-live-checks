@@ -341,7 +341,8 @@ jobs:
           if [ "$LANE_OS" = linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; else bash "$RUNNER_TEMP/lane.sh"; fi
       # Phase 6 secrets scan: the app's profile (store, settings, logs, exports), its log and the uploaded lane summary
       # must hold no wallet phrase, key, RPC key or password. Left out: the node runtimes' own key files (0600, the
-      # daemon signs with them, by design), browser caches. The lane key (lane.json) and lane-keep are not scanned.
+      # daemon signs with them, by design) and its TLS keys, browser caches. A node's config.toml and ctl/config.toml
+      # hold the RPC URL by design (patchTopConfig, ctlConfigToml); a test client's copy must be gone (node-test.ts). The lane key (lane.json) and lane-keep are not scanned.
       - name: Secrets scan (app profile, app log, lane summary)
         if: always()
         env:
@@ -361,8 +362,8 @@ jobs:
           done
           set +e
           node tools/secrets-scan.mjs "${dirs[@]}" --json "$RUNNER_TEMP/secrets-scan.json" \
-            --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/' \
-            --rpc-key-ok '(^|/)settings\.json(\.bak)?$' --rpc-key-ok '(^|/)nodes/[^/]+/ctl/config\.toml$'
+            --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)nodes/[^/]+/([a-z0-9]+/)?tls\.key$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/' \
+            --rpc-key-ok '(^|/)settings\.json(\.bak)?$' --rpc-key-ok '(^|/)nodes/[^/]+/(ctl/)?config\.toml$'
           code=$?
           set -e
           rm -rf "$RUNNER_TEMP/scan-in"
