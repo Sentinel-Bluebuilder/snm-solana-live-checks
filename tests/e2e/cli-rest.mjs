@@ -25,6 +25,7 @@ const USAGE = `Usage: node tests/e2e/cli-rest.mjs --phase <name> [options]
 Phases, in order (after cli-e2e.mjs --keep):
   read        earnings, watched nodes, wallet scan, saved logins, updater, error handling
   network     reads no other script makes, network checks, this computer's firewall (kept local node)
+  more        app password, poll pace, receipts, GitHub check, HNS on/off, test escrow
   protocols   several protocols on the kept local node, paid session on each
   sessions    nodes.session and nodes.closeSession on a paying client that lost its connection
   remote      ssh.test, host key, chain host, remote deploy with several protocols + HNS
@@ -49,6 +50,7 @@ Options:
   --watch <address>                                    a node this app does not manage
   --skip-port-check                                    deploy although users cannot reach the server (a CI runner)
   --not-here a.b,c.d                                   coverage: commands proven by another script on a real server
+  --refusal-ok a.b,c.d                                 coverage: commands this host must refuse (no router, no inbound)
 `;
 const argv = process.argv.slice(2);
 const opt = (n, d) => {
@@ -59,7 +61,7 @@ if (argv.includes('--help') || argv.includes('-h')) {
   process.stdout.write(USAGE);
   process.exit(0);
 }
-const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here'];
+const KNOWN = ['phase', 'ssh-host', 'ssh-user', 'ssh-key', 'ssh-port', 'public-host', 'port', 'watch', 'skip-port-check', 'not-here', 'refusal-ok'];
 const unknown = argv.filter((a) => a.startsWith('--') && !KNOWN.includes(a.slice(2)));
 if (!opt('phase') || unknown.length) {
   process.stderr.write(`${unknown.length ? `Unknown option ${unknown.join(', ')}\n` : ''}${USAGE}`);
@@ -72,6 +74,7 @@ const STATE_FILE = path.join(HERE, 'cli-rest-state.json');
 const PHASE = opt('phase');
 const SSH = { host: opt('ssh-host'), user: opt('ssh-user'), key: opt('ssh-key'), port: Number(opt('ssh-port', '22')) };
 const PUBLIC_HOST = opt('public-host', SSH.host);
+const NO_INBOUND = argv.includes('--skip-port-check');
 const PORT2 = Number(opt('port', '23000'));
 const TX_GAP_MS = 7_000;
 const BITS = { wireguard: 1, v2ray: 2, openvpn: 4, amneziawg: 8, xray: 16, hysteria2: 32 };
@@ -97,9 +100,12 @@ async function check(name, fn) {
   try {
     detail = (await fn()) ?? '';
   } catch (err) {
-    status = 'FAIL';
-    detail = err.message;
-    failed += 1;
+    // A host that takes no inbound traffic (--skip-port-check, a CI runner) cannot prove what needs it: SKIP when the
+    // app itself says the node answers on its host and the block is upstream. Anything else is a FAIL.
+    const env = NO_INBOUND && /block is upstream of the host/.test(err.message);
+    status = env ? 'SKIP' : 'FAIL';
+    detail = env ? `environment: ${err.message}` : err.message;
+    if (!env) failed += 1;
   }
   state.checks.push({ phase: PHASE, name, status, detail: redact(detail).slice(0, 400), ms: Date.now() - t0, at: new Date().toISOString() });
   console.log(`  ${status}  ${name}  - ${redact(detail).slice(0, 260)}  (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
@@ -276,7 +282,7 @@ const phases = {
       assert(r?.ok, JSON.stringify(r));
       // On a host without inbound traffic (--skip-port-check) the app rightly says users cannot connect: the daemon
       // answering is the proof it runs.
-      const up = (st) => st.health?.state === 'online' || (argv.includes('--skip-port-check') && st.answers === true);
+      const up = (st) => st.health?.state === 'online' || (NO_INBOUND && st.answers === true);
       for (let i = 0; i < 30 && !up(await call(`nodes.status ${n.id}`)); i++) await sleep(5_000);
       assert(up(await call(`nodes.status ${n.id}`)), 'the node did not come back online');
       assert((await localNode()).remoteUrl === n.remoteUrl, 'the address changed');
@@ -402,8 +408,8 @@ const phases = {
     });
     await check('settings.nodesOnOldRpc', async () => {
       const r = await call('settings.nodesOnOldRpc');
-      assert(Array.isArray(r.nodes), JSON.stringify(r));
-      return `${r.nodes.length} node(s)`;
+      assert(Number.isInteger(r.nodes) && r.nodes >= 0, JSON.stringify(r)); // a count (docs: `{ nodes }`)
+      return `${r.nodes} node(s)`;
     });
     await check('poll.show', async () => {
       const r = await call('poll.show');
@@ -430,11 +436,13 @@ const phases = {
     });
     await check('network.openPorts then network.closePorts on this computer', async () => {
       const range = `${PORT2 + 20}-${PORT2 + 21}`;
+      // These forward ports on the router (UPnP). A host with no router that answers (a CI runner) must get a clear
+      // refusal that says what to do, never a crash or a silent success.
       const o = await call(`network.openPorts --ports ${range}`, 120_000);
-      assert(o.ok, JSON.stringify(o));
       const c = await call(`network.closePorts --ports ${range}`, 120_000);
-      assert(c.ok, JSON.stringify(c));
-      return `opened ${o.opened}, closed ${c.closed}`;
+      const noRouter = (x) => x.ok === false && /router|UPnP/i.test(x.error ?? '');
+      assert((o.ok && c.ok) || (noRouter(o) && noRouter(c)), `${JSON.stringify(o)} ${JSON.stringify(c)}`);
+      return o.ok ? `opened ${o.opened}, closed ${c.closed}` : `no router here, refused clearly: ${o.error}`;
     });
     if (SSH.host) {
       await check('network.checkServer over SSH', async () => {
@@ -443,6 +451,86 @@ const phases = {
         return `ok=${r.ok}${r.unproven ? ' (unproven here)' : ''} tcpBlocked ${r.tcpBlocked?.length ?? 0} udpBlocked ${r.udpBlocked?.length ?? 0}`;
       });
     }
+  },
+
+  // The app password, poll pace, receipts, the GitHub check, HNS and the test escrow: commands no live script ran
+  // (coverage on Actions, 12-21). The password is always removed again, so a later restart does not come up locked.
+  async more() {
+    const PW1 = 'cli-rest-pass-1';
+    const PW2 = 'cli-rest-pass-2';
+    let pw = null;
+    try {
+      await check('security.status, setPassword, lock, unlock, change, removePassword', async () => {
+        const s0 = await call('security.status');
+        assert(s0.on === false, `a password is already set: ${JSON.stringify(s0)}`);
+        assert((await call(`security.setPassword --password "${PW1}"`)).on === true, 'setPassword did not turn it on');
+        pw = PW1;
+        assert((await call('security.lock')).locked === true, 'lock did not lock');
+        const wrong = await refused('security.unlock --password "not-the-password"');
+        assert(wrong, 'a wrong password unlocked');
+        assert((await call(`security.unlock --password "${PW1}"`)).locked === false, 'the right password did not unlock');
+        const noCurrent = await refused(`security.setPassword --password "${PW2}"`);
+        assert(noCurrent, 'a new password was taken without the present one');
+        assert((await call(`security.setPassword --password "${PW2}" --current-password "${PW1}"`)).on === true, 'change failed');
+        pw = PW2;
+        assert((await refused(`security.removePassword --password "${PW1}"`)), 'the old password removed it');
+        assert((await call(`security.removePassword --password "${PW2}"`)).on === false, 'removePassword did not turn it off');
+        pw = null;
+        return `wrong password: ${wrong.slice(0, 80)}`;
+      });
+    } finally {
+      if (pw) {
+        const r = await cli.run(`security.unlock --password "${pw}"`, 30_000);
+        const r2 = await cli.run(`security.removePassword --password "${pw}"`, 30_000);
+        console.log(`  (password cleanup: unlock ${r.ok}, remove ${r2.ok}${r2.ok ? '' : ` ${r2.error}`})`);
+      }
+    }
+    await check('poll.set, poll.run, poll.watch, poll.reset', async () => {
+      const set = await call('poll.set wallet=60');
+      assert(set.jobs.find((j) => j.job === 'wallet')?.seconds === 60, JSON.stringify(set).slice(0, 200));
+      const ran = await call('poll.run wallet', 120_000);
+      assert(Array.isArray(ran) && ran.every((x) => x.ok), JSON.stringify(ran).slice(0, 200));
+      const w = await call('poll.watch --seconds 10', 60_000);
+      assert(Array.isArray(w.jobs), JSON.stringify(w).slice(0, 200));
+      const reset = await call('poll.reset wallet');
+      const wallet = reset.jobs.find((j) => j.job === 'wallet');
+      assert(wallet && wallet.seconds === wallet.default, JSON.stringify(wallet));
+      return `watched ${w.jobs.length} jobs, ${w.runs} runs; wallet back to ${wallet.seconds} s`;
+    });
+    await check('earnings.fees and earnings.verifyReceipts over the paid sessions of this run', async () => {
+      const f = await call('earnings.fees --range all', 120_000);
+      assert(f.receipts && Array.isArray(f.bars), JSON.stringify(f).slice(0, 200));
+      const v = await call('earnings.verifyReceipts --range 24h', 300_000);
+      assert(Number.isFinite(v.from) && Number.isFinite(v.through), JSON.stringify(v).slice(0, 200));
+      return `${JSON.stringify(f.receipts).slice(0, 100)} · verified ${JSON.stringify(v).slice(0, 100)}`;
+    });
+    await check('deploy.capabilities', async () => {
+      const r = await call('deploy.capabilities');
+      assert(typeof r.multiProtocol === 'boolean' && r.imageTag, JSON.stringify(r));
+      return `${r.imageTag} multiProtocol=${r.multiProtocol}`;
+    });
+    await check('verify.status and verify.run (GitHub check of this build)', async () => {
+      const s0 = await call('verify.status');
+      assert(s0 && 'checkedAt' in s0, JSON.stringify(s0).slice(0, 200));
+      const r = await call('verify.run --force', 180_000);
+      assert(r && r.checkedAt && r.app, JSON.stringify(r).slice(0, 200));
+      return `checked ${r.checkedAt}`;
+    });
+    const n = await localNode();
+    await check('nodes.setHns off then on, on the kept node', async () => {
+      assert(n, 'no local node kept by cli-e2e --keep');
+      const off = await call(`nodes.setHns ${n.id} off`, 300_000);
+      assert(off.ok, JSON.stringify(off));
+      await sleep(TX_GAP_MS);
+      const on = await call(`nodes.setHns ${n.id} on`, 300_000);
+      assert(on.ok, JSON.stringify(on));
+      return 'off, on';
+    });
+    await check('nodes.testEscrow', async () => {
+      const r = await call('nodes.testEscrow', 120_000);
+      assert(Number.isInteger(r.channels) || Array.isArray(r.channels), JSON.stringify(r).slice(0, 200));
+      return JSON.stringify(r).slice(0, 120);
+    });
   },
 
   async protocols() {
@@ -589,7 +677,7 @@ const phases = {
     await check('nodes.test --client here --service hysteria2 (client outside the server)', () => paidSession(id, 'hysteria2', 'here'));
     await check('nodes.status: hnsd runs and the node is Online', async () => {
       const r = await call(`nodes.status ${id}`, 180_000);
-      assert(r.hnsdRunning === true && r.reachable, JSON.stringify({ ...r, logTail: undefined }).slice(0, 300));
+      assert(r.hnsdRunning === true && (r.reachable || (NO_INBOUND && r.answers === true)), JSON.stringify({ ...r, logTail: undefined }).slice(0, 300));
       return `health ${JSON.stringify(r.health)}, sync ${JSON.stringify(r.hnsSync)}`;
     });
     await check('nodes.cleanHostLeftovers --dry-run on the server spares the live node', async () => {
@@ -727,7 +815,9 @@ const phases = {
       const image = before.sentinelContainers.find((c) => c.state === 'running')?.image;
       assert(image, 'no node container is running, so there is nothing to stop');
       const stranger = await docker(['run', '-d', '--rm', '--name', 'cli-rest-stranger', '--entrypoint', '/bin/sleep', image, '600']);
-      const running = before.sentinelContainers.filter((c) => c.state === 'running').length;
+      // Only this computer's nodes: a server node whose server is this same machine (SSH to itself, a CI runner) shows
+      // in the overview too, but stopAllSentinel rightly leaves server nodes alone.
+      const running = list.filter((n) => n.target === 'local' && n.status !== 'offline').length;
       const r = await call('docker.stopAllSentinel', 120_000);
       assert(r.failed === 0 && r.stopped === running, `${JSON.stringify(r)}, ${running} were running`);
       const alive = await docker(['ps', '-q', '--no-trunc', '--filter', `id=${stranger}`]);
@@ -866,7 +956,9 @@ const phases = {
       return '{}';
     }));
     // These cannot succeed here: a clear refusal is the correct result.
-    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : [])]);
+    // --refusal-ok: commands this host must refuse (a CI runner has no UPnP router and takes no inbound traffic).
+    const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
+      ...String(opt('refusal-ok', '')).split(',').filter(Boolean)]);
     // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.
     const notHere = new Set(String(opt('not-here', '')).split(',').filter(Boolean));
     for (const name of names) {

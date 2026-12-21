@@ -8,6 +8,7 @@ set -u
 KEY=$1 SSH_USER=$2 SSH_KEY=$3 PUBLIC=$4
 SSH="--ssh-host 127.0.0.1 --ssh-user $SSH_USER --ssh-key $SSH_KEY --ssh-port 22 --public-host $PUBLIC --skip-port-check"
 # The relay needs a second public machine: relay-e2e.mjs proves those commands, not this runner.
+# A runner has no UPnP router and takes no inbound traffic: these must refuse clearly (checked in the network phase).
 RELAY=relay.status,relay.checkServer,relay.setup,relay.recheck,relay.repair,relay.useFor,relay.remove
 failed=()
 run() { # name, command...
@@ -19,14 +20,14 @@ wait_app() { node tests/e2e/campaign/wait-cli.mjs --max 240; }
 
 run 'cli-e2e --keep (local node with paid history)' env TEST_KEYFILE="$KEY" HELIUS_RPC_URL="$DEVNET_RPC_URL" \
   node tests/e2e/cli-e2e.mjs --target local --keep --no-hns --public-host "$PUBLIC" --skip-port-check
-for p in read network protocols sessions remote; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
+for p in read network more protocols sessions remote; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
 run 'restart the app' bash "$RUNNER_TEMP/app-restart.sh"; wait_app
 run 'cli-rest reconnect' node tests/e2e/cli-rest.mjs --phase reconnect $SSH
 run 'stop the app' bash "$RUNNER_TEMP/app-stop.sh"
 run 'cli-rest lose (app stopped)' node tests/e2e/cli-rest.mjs --phase lose $SSH
 run 'start the app' bash "$RUNNER_TEMP/app-start.sh"; wait_app
 for p in adopt docker client remove; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
-run 'cli-rest coverage' node tests/e2e/cli-rest.mjs --phase coverage $SSH --not-here "$RELAY"
+run 'cli-rest coverage' node tests/e2e/cli-rest.mjs --phase coverage $SSH --not-here "$RELAY" --refusal-ok network.openPorts,network.closePorts,network.checkServer
 
 echo "━━━━ cli-rest run: ${#failed[@]} step(s) failed${failed:+: ${failed[*]}}"
 [ ${#failed[@]} -eq 0 ]
