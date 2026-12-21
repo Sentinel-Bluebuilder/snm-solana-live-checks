@@ -1,0 +1,47 @@
+name: History check
+
+# Do the old (node key) and new (DVPN token account) earlier-withdrawal readers file the same moves on every real
+# devnet node key? tools/rpc-load/history-check.ts. Reads only: no wallet, no money. The RPC secret is masked and
+# never printed; key prefixes only.
+on:
+  workflow_dispatch:
+    inputs:
+      full_up_to:
+        description: Keys with at most this many own transactions are compared whole
+        default: '500'
+      capped:
+        description: Largest keys past that, compared inside the old reader's 3,000 window
+        default: '5'
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Install (no Electron download)
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci --no-audit --no-fund
+      - name: Compare the readers
+        env:
+          RPC_LOAD_HOME: ${{ runner.temp }}/hc
+          RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          FULL_UP_TO: ${{ inputs.full_up_to }}
+          CAPPED: ${{ inputs.capped }}
+          OUT: ${{ runner.temp }}/history-check.json
+        run: npx vite-node -c tools/rpc-load/vite.config.mts tools/rpc-load/history-check.ts 2>&1 | grep -v -i "https\?://" | tail -n 400; exit "${PIPESTATUS[0]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: history-check
+          path: ${{ runner.temp }}/history-check.json
+          if-no-files-found: ignore

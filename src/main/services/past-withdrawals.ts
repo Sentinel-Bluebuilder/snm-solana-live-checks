@@ -93,7 +93,7 @@ async function dvpnAccountsOf(operator: string): Promise<string[]> {
 }
 
 /** The key's DVPN transactions older than `before` (epoch ms), newest first, each once, at most `MOST`. */
-async function dvpnHistoryBefore(operator: string, before: number): Promise<ConfirmedSignatureInfo[]> {
+export async function dvpnHistoryBefore(operator: string, before: number): Promise<ConfirmedSignatureInfo[]> {
   const seen = new Map<string, ConfirmedSignatureInfo>();
   for (const account of await dvpnAccountsOf(operator)) {
     for (const s of (await signaturesBefore(account, before)).sigs) seen.set(s.signature, s);
@@ -102,7 +102,7 @@ async function dvpnHistoryBefore(operator: string, before: number): Promise<Conf
 }
 
 /** Signatures of `address` older than `before` (epoch ms), newest first; `complete` when none was left out. */
-async function signaturesBefore(address: string, before: number): Promise<{ sigs: ConfirmedSignatureInfo[]; complete: boolean }> {
+export async function signaturesBefore(address: string, before: number): Promise<{ sigs: ConfirmedSignatureInfo[]; complete: boolean }> {
   const key = new PublicKey(address);
   const sigs: ConfirmedSignatureInfo[] = [];
   let from: string | undefined;
