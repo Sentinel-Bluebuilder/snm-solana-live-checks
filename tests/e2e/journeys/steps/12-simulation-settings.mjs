@@ -14,7 +14,8 @@ import { run as firstStart } from './00-key-file-local-deploy.mjs';
 const FEE = 'input[aria-label="Priority fee in micro-lamports per compute unit"]';
 const fee = (t) => t.page.js('window.api.settings.get().then((s) => s.priorityFeeMicroLamports)', 15000);
 const field = (t) => t.page.js(`document.querySelector(${JSON.stringify(FEE)})?.value ?? null`);
-const header = (t) => t.page.js(`document.querySelector('.settings-page')?.innerText ?? ''`);
+// textContent, not innerText: the tags are upper-cased by CSS (run 50785375276 showed NOT SAVED YET and failed).
+const header = (t) => t.page.js(`document.querySelector('.settings-page')?.textContent ?? ''`);
 const saveDisabled = (t) => t.page.js(`[...document.querySelectorAll('.settings-page button.btn-primary')].find((b) => b.textContent.includes('Save changes'))?.disabled ?? null`);
 
 async function openSettings(t) {
