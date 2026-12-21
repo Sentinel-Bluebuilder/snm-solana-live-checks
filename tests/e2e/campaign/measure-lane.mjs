@@ -51,8 +51,6 @@ const LOOKING_MIN = Number(opt('looking-min', '15'));
 const SESSIONS = Number(opt('sessions', '6'));
 const COLLECT_MIN = Number(opt('collect-min', '15'));
 const AWAY_MIN = Number(opt('away-min', '25'));
-const NETWORK_MIN = Number(opt('network-min', '10'));
-const COLD_MIN = Number(opt('cold-min', '3'));
 const PORT = Number(opt('port', '47000'));
 const VARIANT = opt('variant', 'one');
 const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : '1'));
@@ -229,12 +227,8 @@ async function phase(name, fn) {
   }
   sampleContainers();
   const appAfter = appCounts();
-  if (typeof appAfter.since === 'number' && typeof appBefore.since === 'number' && appAfter.since !== appBefore.since) {
-    for (const k of Object.keys(appBefore)) delete appBefore[k];
-    appBefore.since = -1;
-  }
   const minutes = (Date.now() - t0) / 60_000;
-  const delta = (k) => (typeof appAfter[k] !== 'number' ? null : appBefore.since === -1 ? appAfter[k] : typeof appBefore[k] === 'number' ? appAfter[k] - appBefore[k] : null);
+  const delta = (k) => (typeof appAfter[k] === 'number' && typeof appBefore[k] === 'number' ? appAfter[k] - appBefore[k] : null);
   const ipc = {};
   for (const [k, v] of Object.entries(appAfter.ipcByChannel ?? {})) {
     const d = v - (appBefore.ipcByChannel?.[k] ?? 0);
@@ -245,18 +239,9 @@ async function phase(name, fn) {
     const d = v - (appBefore.httpHosts?.[k] ?? 0);
     if (d && !k.startsWith('172.17.0.1')) hosts[k] = d;
   }
-  // Who: each labelled map of the hook, what this phase added, busiest first (top 15).
-  const top = (k, n = 15) => {
-    const out = {};
-    const rows = Object.entries(appAfter[k] ?? {}).map(([label, v]) => [label, v - (appBefore[k]?.[label] ?? 0)]).filter(([, d]) => d > 0);
-    for (const [label, d] of rows.sort((a, b) => b[1] - a[1]).slice(0, n)) out[label] = d;
-    return out;
-  };
-  const cpuSec = {};
-  for (const [t, v] of Object.entries(appAfter.cpuSecByType ?? {})) if (typeof v === 'number') cpuSec[t] = +(v - (appBefore.cpuSecByType?.[t] ?? 0)).toFixed(2);
   const usage = await call('settings.rpcUsage', 60_000).catch((err) => ({ error: err.message }));
   // A phase that restarts the app starts its counts again: deltas across a restart mean nothing.
-  const restarted = appBefore.since === -1;
+  const restarted = typeof appAfter.since === 'number' && typeof appBefore.since === 'number' && appAfter.since !== appBefore.since;
   report.phases.push({
     phase: name, ok, detail: String(detail).slice(0, 400), minutes: +minutes.toFixed(2),
     app: {
@@ -264,12 +249,6 @@ async function phase(name, fn) {
       ipcCalls: delta('ipcCalls'), ipc, httpOutsideRpc: hosts, systemIdleSecAtEnd: appAfter.systemIdleSec ?? null,
       restarted, window: appAfter.window ?? null, mainRssMb: appAfter.mainRssMb ?? null, appMemMb: appAfter.appMemMb ?? null,
       files: appAfter.files ?? null,
-      cpuMainSec: delta('cpuMainMs') === null ? null : +(delta('cpuMainMs') / 1000).toFixed(2), cpuSec,
-      idleWakeupsPerSec: appAfter.idleWakeups ?? null,
-    },
-    who: {
-      rpc: top('rpcByCaller'), docker: top('dockerByCaller'), timers: top('timersByCaller'),
-      ipcBytes: top('ipcBytes', 10), broadcasts: top('broadcasts', 10), broadcastBytes: top('broadcastBytes', 10),
     },
     extra: phaseExtra,
     appRpcUsage: usage,
@@ -588,27 +567,6 @@ if (VARIANT === 'one' || VARIANT === 'full') {
   });
 }
 
-// ─── The Network page open: the program-wide node scan (10 credits a call) at the page's pace ───
-if (VARIANT === 'full') {
-  await phase('network-page', async () => {
-    await open({ name: 'network' });
-    await hold(NETWORK_MIN, true);
-    return `${NETWORK_MIN} min on the Network page, someone there`;
-  });
-}
-
-// ─── Cold start: the app opened again on the same profile, its first minutes ───
-async function coldStart() {
-  await phase('cold-start', async () => {
-    if (!STOP_APP || !START_APP) throw new Error('cold-start needs --stop-app and --start-app');
-    await restartWith(START_APP);
-    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
-    await hold(COLD_MIN, true);
-    return `opened again on the same profile, ${COLD_MIN} min on the overview`;
-  });
-}
-if (VARIANT === 'one' || VARIANT === 'full') await coldStart();
-
 // ─── soak: hours with nobody there ───
 if (VARIANT === 'soak') {
   await phase('soak', async () => {
@@ -628,9 +586,6 @@ if (VARIANT === 'soak') {
     return `${SOAK_MIN} min nobody there: app ${last.rpc.app.calls} calls (${(last.rpc.app.calls / (SOAK_MIN / 60)).toFixed(1)}/h), memory ${first.appMemMb} -> ${last.appMemMb} MB`;
   });
 }
-
-// The first minutes after a restart once hours of data have piled up.
-if (VARIANT === 'soak') await coldStart();
 
 // ─── history: a node with a past, then a new computer ───
 if (VARIANT === 'history') {

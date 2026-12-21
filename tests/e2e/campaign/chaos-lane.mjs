@@ -36,6 +36,8 @@ const BASE_PORT = Number(opt('base-port', '47000'));
 const RESTART_APP = opt('restart-app');
 const APP_PID_FILE = opt('app-pid-file');
 const OUT = opt('out', 'chaos-report.json');
+// Comma list of round kinds to draw from instead of the full MENU (e.g. killFund,killOpen to prove phase 4b-A).
+const ONLY = (opt('menu', '') || '').split(',').map((x) => x.trim()).filter(Boolean);
 const DEADLINE = Date.now() + Number(process.env.SNM_CI_DEADLINE_MIN ?? 330) * 60_000;
 if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
   console.error('usage: chaos-lane.mjs --keyfile K --ssh-user U --ssh-key PATH --public-ip IP --lane N --rounds 46');
@@ -276,10 +278,23 @@ const ACTIONS = {
     for (const l of live) await waitStatus(l, 'online', 300_000);
     return `app killed in preflight (port ${port}): ${n ? 'Deploy failed, removed' : 'record gone'}, wallet unchanged, ${live.length} nodes online`;
   },
+  // Phase 4b-A (memory/CATEGORY-HUNT.md): the app killed at a chosen stage of a PAID deploy. cutDeploy only ever cut
+  // in preflight, before money moved. killFund: after the node key is funded, before open_node; the record must
+  // become "Deploy failed", Remove must sweep the key and the wallet must get its SOL and tDVPN back (fees only).
+  async killFund() {
+    return killDeployAt('kf', (st) => st.phase === 'keygen' || (st.phase === 'fund' && st.percent >= 40), 'funded, not opened');
+  },
+  // killOpen: after "Node opened on chain", before the daemon lists itself. The node exists on chain with its bond:
+  // the record must say so (registeredOnChain), and Start must bring it online; it then joins the lane's live nodes.
+  async killOpen() {
+    return killDeployAt('ko', (st) => st.phase === 'starting' || st.phase === 'verifying' || (st.phase === 'configure' && st.percent >= 74), 'opened on chain');
+  },
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen'];
+for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
+const DRAW = ONLY.length ? ONLY : MENU;
 
 // ─── Helpers of the cut-deploy rounds ───
 async function money() {
@@ -307,6 +322,61 @@ async function startSpareDeploy(tag) {
   assert(!st || ['connecting', 'preflight', 'docker-check', 'image-build'].includes(st.phase),
     `the deploy was already at "${st?.phase}" when it was to be stopped before payment`);
   return { ...started, port };
+}
+// Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
+// judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
+// money must come back through Remove; present means the node must come back through Start.
+async function killDeployAt(tag, at, want) {
+  if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+  assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
+  const before = await money();
+  const port = BASE_PORT + 10 * portSlot++;
+  const moniker = `cl${LANE}-${tag}-${Date.now().toString(36).slice(-4)}`;
+  const started = await call(
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    120_000,
+  );
+  deploys += 1;
+  let st;
+  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(500)) {
+    st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+    if (!st || at(st)) break;
+    if (['done', 'error', 'cancelled'].includes(st.phase)) {
+      throw new Error(`deploy reached "${st.phase}" before the kill point (${want}); last: ${(st.log ?? '').slice(-200)}`);
+    }
+  }
+  assert(st && at(st), `deploy never reached the kill point (${want}) in 30 min; last phase ${st?.phase}`);
+  const killedAt = `${st.phase} ${st.percent}% "${st.message}"`;
+  cli.close();
+  execFileSync('bash', [RESTART_APP], { stdio: 'inherit' });
+  await connectCli();
+  // The record must settle within 6 min: never "Starting"/"loading" for good.
+  let n;
+  for (const until = Date.now() + 6 * 60_000; Date.now() < until; await sleep(10_000)) {
+    n = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+    if (!n || !['loading', 'starting'].includes(n.status)) break;
+  }
+  assert(n, `killed at ${killedAt}: the node record vanished (its key holds money until the sweep)`);
+  assert(!['loading', 'starting'].includes(n.status), `killed at ${killedAt}: record still reads ${n.status} after 6 min`);
+  const onChain = n.nodePda ? !!(await accountInfo(n.nodePda)) : false;
+  if (!onChain) {
+    assert(!n.registeredOnChain, `killed at ${killedAt}: record says opened on chain, the chain has no node account`);
+    await call(`nodes.remove ${started.nodeId}`, 180_000);
+    await gone(started.nodeId, `killed at ${killedAt}, then Remove`);
+    // The key was funded: Remove sweeps it. Fees of init + sweep are far below the 0.06 SOL a lost funding would show.
+    const after = await money();
+    assert(Math.abs(after.sol - before.sol) < 0.01 && Math.abs(after.dvpn - before.dvpn) < 0.5,
+      `killed at ${killedAt}: Remove did not return the node key's money: ${before.sol} SOL ${before.dvpn} tDVPN → ${after.sol} SOL ${after.dvpn} tDVPN`);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `killed at ${killedAt}: not opened; record ${n.status}, Remove swept the key, wallet back within fees`;
+  }
+  assert(n.registeredOnChain, `killed at ${killedAt}: node is on chain but the record does not say so (status ${n.status})`);
+  if (n.status !== 'online') await call(`nodes.start ${started.nodeId}`, 180_000);
+  await waitStatus(started.nodeId, 'online', 300_000);
+  live.push(started.nodeId);
+  for (const l of live) await waitStatus(l, 'online', 300_000);
+  return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;
 }
 async function gone(nodeId, what) {
   for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(5_000)) {
@@ -378,7 +448,12 @@ for (let n = 1; n <= ROUNDS && left() > 25; n++) {
     continue;
   }
   // A deploy round the lane cannot pay for becomes a free one (rc3: 48 VOID rounds refused for money).
-  const kind = await pickRound(MENU, pick, canDeploy);
+  const kind = await pickRound(DRAW, pick, canDeploy);
+  if (!kind) {
+    outOfMoney = true;
+    console.log(`lane ${LANE}: only paid rounds asked for (--menu) and no money for one: rounds end at ${n - 1}`);
+    break;
+  }
   const id = pick(live);
   await round(n, kind, () => ACTIONS[kind](id));
 }

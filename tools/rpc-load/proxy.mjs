@@ -115,12 +115,6 @@ async function forward(req, res, body) {
     if (after) headers['retry-after'] = after;
     for (const [k, v] of r.headers) if (k.startsWith('x-ratelimit-')) headers[k] = v; // the app learns its limits from these
     if (r.status === 200 && !/"code":\s*-32(0)?429\b/.test(text.subarray(0, 4096).toString())) stats.okAt[source] = Date.now();
-    // Bytes answered, split evenly over a batch's methods (a single call gets them all).
-    for (const b of [stats, ...bucket(source)]) {
-      b.bytes = (b.bytes ?? 0) + text.length;
-      b.bytesByMethod ??= {};
-      for (const m of methods) b.bytesByMethod[m] = (b.bytesByMethod[m] ?? 0) + Math.round(text.length / methods.length);
-    }
     res.writeHead(r.status, headers);
     res.end(text);
   } catch (err) {

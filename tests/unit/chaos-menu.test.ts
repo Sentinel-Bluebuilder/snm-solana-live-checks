@@ -20,7 +20,7 @@ const seq = (...draws: string[]) => {
 
 describe('chaos lane: rounds that need deploy money', () => {
   it('names the deploy rounds as paid', () => {
-    expect([...PAID_KINDS].sort()).toEqual(['cancelDeploy', 'cutDeploy']);
+    expect([...PAID_KINDS].sort()).toEqual(['cancelDeploy', 'cutDeploy', 'killFund', 'killOpen']);
   });
 
   it('keeps a paid round when the lane can pay for a deploy', async () => {
@@ -44,5 +44,9 @@ describe('chaos lane: rounds that need deploy money', () => {
       throw new Error('fetch failed');
     });
     expect(kind).toBe('pricing');
+  });
+
+  it('ends the rounds when only paid rounds were asked for and the money is in bonds', async () => {
+    expect(await pickRound(['killFund', 'killOpen'], seq('killFund'), async () => false)).toBeNull();
   });
 });

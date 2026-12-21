@@ -295,7 +295,7 @@ export function WalletSetup() {
               art={<ArtCreate />}
               title={t('Create new wallet')}
               desc={t('Get a new 24-word recovery phrase. Write it down before you go on.')}
-              cta={busy ? t('Working') : t('Create wallet')}
+              cta={busy ? t('Working…') : t('Create wallet')}
               busy={busy}
               onClick={doCreate}
               lead
@@ -393,7 +393,7 @@ export function WalletSetup() {
                 onClick={doRestore}
                 disabled={busy || !mnemonicLengthOk}
               >
-                {busy ? t('Restoring') : t('Restore wallet')}
+                {busy ? t('Restoring…') : t('Restore wallet')}
                 <MIcon name="arrow_forward" size={14} />
               </button>
             </div>
@@ -427,7 +427,7 @@ export function WalletSetup() {
                   <span className="ws-pick-name">{w.standard ? t('Standard (Phantom, Solflare)')
                     : w.account ? t('Account {n}', { n: w.account })
                     : w.path === 'solana-keygen' ? t('Solana command line') : t('Older wallets, Ledger')}</span>
-                  <span className="ws-pick-funds">{found.read ? `${fmtSpendable(w.balanceDVPN)} tDVPN, ${fmtSpendable(w.balanceSOL, 9)} SOL` : '—'}</span>
+                  <span className="ws-pick-funds">{found.read ? `${fmtSpendable(w.balanceDVPN)} tDVPN · ${fmtSpendable(w.balanceSOL, 9)} SOL` : '—'}</span>
                   <bdi dir="ltr" className="mono-inline">{w.address}</bdi>
                 </button>
               ))}
@@ -452,7 +452,7 @@ export function WalletSetup() {
               <p id="ws-key-format">{t('Choose a JSON file containing a 64-byte Solana keypair. Files up to 4 KiB are supported.')}</p>
               <label className={`btn btn-primary ws-key-choose${busy ? ' opacity-60' : ''}`}>
                 <MIcon name="folder_open" size={16} />
-                {busy ? t('Working') : t('Choose key file')}
+                {busy ? t('Working…') : t('Choose key file')}
                 <input
                   type="file"
                   accept=".json,application/json"
@@ -625,7 +625,7 @@ export function WalletSetup() {
                 disabled={refreshing}
               >
                 <MIcon name="refresh" size={14} />
-                {refreshing ? t('Querying chain') : t('Refresh balance')}
+                {refreshing ? t('Querying chain…') : t('Refresh balance')}
               </button>
               <button
                 className="btn btn-primary"

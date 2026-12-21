@@ -30,7 +30,7 @@ export function useNodeWay(host?: string): { way: NodeWay; title: string } {
     : way === 'direct' ? t('Directly to this computer')
     : way === 'ports' ? t('Directly, once the router’s ports are open')
     : way === 'other' ? t('Through {host}', { host: host?.trim() ?? '' })
-    : status ? t('Not known yet') : t('Reading your network');
+    : status ? t('Not known yet') : t('Reading your network…');
   return { way, title };
 }
 

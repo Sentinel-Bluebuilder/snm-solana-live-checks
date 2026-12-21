@@ -55,7 +55,7 @@ export function RpcActivity({ usage }: { usage: RpcUsage | null | undefined }) {
               </tr>;
             })}
             {!methods.length && <tr><td colSpan={5} className="rpc-activity-empty">
-              {usage === undefined ? t('Checking') : usage === null ? t('Could not be read just now') : t('No method activity recorded')}
+              {usage === undefined ? t('Checking…') : usage === null ? t('Could not be read just now') : t('No method activity recorded')}
             </td></tr>}
           </tbody>
         </table>

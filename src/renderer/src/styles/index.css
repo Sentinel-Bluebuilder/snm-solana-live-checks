@@ -27,10 +27,6 @@ html[data-theme='dark'] {
   --bg-base: #060608;
   --bg-card: rgba(16, 16, 20, 0.72);
   --bg-card-solid: #0d0d12;
-  /* Every page box: solid, with a very faint blue wash from the top start corner (owner 2026-12-21, option 09). */
-  --card-surface: linear-gradient(160deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 50%), var(--bg-card-solid);
-  /* The one main card of a page: the same solid with the Deploy light in its top start corner. */
-  --card-surface-main: radial-gradient(ellipse at 0 0, var(--accent-dim), transparent 42%), var(--bg-card-solid);
   --bg-card-hover: rgba(26, 26, 34, 0.82);
   --bg-input: rgba(255, 255, 255, 0.025);
   --bg-terminal: #05070d;
@@ -304,7 +300,7 @@ textarea:focus-visible {
 
   /* Cards */
   .card {
-    background: var(--card-surface);
+    background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     box-shadow: var(--shadow-sm);
@@ -328,7 +324,7 @@ textarea:focus-visible {
     justify-content: space-between;
     gap: 12px;
     padding: 11px 16px;
-    /* Title rows keep only the hairline under them, no grey strip (owner 2026-12-21). */
+    background-color: var(--bg-input);
     border-bottom: 1px solid var(--border);
   }
   .card-title {
@@ -367,7 +363,7 @@ th.node-flag-head .er-sort { justify-content: start; }
   /* Stat tile */
   .stat-card {
     position: relative;
-    background: var(--card-surface);
+    background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: var(--radius);
     padding: 13px 15px;
@@ -1688,25 +1684,9 @@ strong {
   text-align: start;
   text-overflow: clip;
 }
-/* The other places that cut text with an ellipsis slide the same way (lib/row-text-scroll.ts). */
-:is(.dl-rate-unit, .dl-choice small, .dl-batch-summary, .er-leaders td, .er-table tbody td, .er-tx-cell .er-tx > span:first-child, .hz-wallet-account .hz-mono, .wl-tx-link span:first-child, .report-pair .er-card-b > .er-chart + :is(.sy-caption, .us-trend-note))[data-name-revealed] {
-  text-overflow: clip;
-}
 :is(.node-name-label, .row-text, .tbl-line, .tbl-sub):focus-visible {
   outline: 1px solid var(--accent-bright);
   outline-offset: -1px;
-}
-/* The heading's capitals rise above a 1.2 line box, and the scroll box above clips them by 1 px.
-   The heading keeps 32 px of height, so the room costs no layout. */
-.page-title > .row-text { padding-block: 2px; }
-/* Same for a chip's label (CLI server status): room inside the clip box, given back outside it. */
-.chip > .row-text { padding-block: 2px; margin-block: -2px; }
-
-/* ─── The page's main card takes the light (owner 2026-12-21, option 09) ───
-   One per page: the time chart on Earnings and Usage, the status card on Manage Docker. Deploy sets its form in deploy-local.css. */
-.report-overview-grid > .card.er-card:first-child,
-.card.docker-overview {
-  background: var(--card-surface-main);
 }
 
 select.name-select {

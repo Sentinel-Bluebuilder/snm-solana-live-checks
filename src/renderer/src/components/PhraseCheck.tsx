@@ -68,7 +68,7 @@ export function PhraseCheck({ mnemonic, positions, busy = false, error = null, o
             else onRight();
           }}
         >
-          {busy ? t('Working') : t('Check')}
+          {busy ? t('Working…') : t('Check')}
         </button>
       </div>
     </div>

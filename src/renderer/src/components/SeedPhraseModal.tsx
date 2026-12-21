@@ -218,7 +218,7 @@ export function SeedPhraseModal() {
               }}
             >
               <MIcon name="save" size={12} />
-              {t('Export to file')}
+              {t('Export to file…')}
             </button>
             <button
               className="btn btn-ghost btn-sm"

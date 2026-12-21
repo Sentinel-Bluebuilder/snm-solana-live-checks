@@ -38,7 +38,7 @@ describe('hnsState', () => {
     expect(stuck.label).toMatch(/no new block for 60 min/);
   });
   it('a restart or protocol switch in progress reads Restarting, not the stale Routing (NM-C9 0.3.5)', () => {
-    expect(hnsState(node({}), st({ hnsdRunning: true, hnsRouting: true, configChange: 'A restart' }))).toEqual({ label: 'Restarting', tone: 'warn' });
+    expect(hnsState(node({}), st({ hnsdRunning: true, hnsRouting: true, configChange: 'A restart' }))).toEqual({ label: 'Restarting…', tone: 'warn' });
   });
   it('NM-C9-4: synced on an older image asks for a Restart to get the HNS fixes', () => {
     const s = hnsState(node({}), st({ hnsdRunning: true, hnsRouting: true, hnsImageOutdated: true, hnsSync: { state: 'synced' } }));

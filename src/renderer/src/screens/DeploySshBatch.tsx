@@ -40,7 +40,7 @@ function effectiveRemoteUrl(row: Row, pattern: string): string {
 function statusTone(s: RowStatus): { color: string; label: string } {
   switch (s) {
     case 'idle': return { color: 'var(--text-muted)', label: t('Idle') };
-    case 'testing': return { color: 'var(--text)', label: t('Testing') };
+    case 'testing': return { color: 'var(--text)', label: t('Testing…') };
     case 'test-ok': return { color: 'var(--green)', label: t('SSH OK') };
     case 'test-fail': return { color: 'var(--red)', label: t('Test failed') };
     case 'queued': return { color: 'var(--text-muted)', label: t('Queued') };
@@ -670,7 +670,7 @@ export function DeploySshBatch() {
           {running && (
             <button className="btn btn-secondary" disabled={stopping} onClick={() => useBatch.setState({ stopping: true })}
               title={t('Deploys already started will finish. No new ones start.')}>
-              <MIcon name="stop" size={14} /> {stopping ? t('Stopping') : t('Stop')}
+              <MIcon name="stop" size={14} /> {stopping ? t('Stopping…') : t('Stop')}
             </button>
           )}
           <button
@@ -679,7 +679,7 @@ export function DeploySshBatch() {
             disabled={running || (!!wallet?.address && (!canRun || !allTestedOk))}
             title={wallet?.address && !allTestedOk ? t('Run "Test all" until every host shows SSH OK.') : undefined}
           >
-            {running ? t('Deploying')
+            {running ? t('Deploying…')
               : !wallet?.address ? t('Create or restore a wallet')
               : toDeploy.length === 0 && counts.done > 0 ? t('All deployed')
               : counts.done > 0 ? t('Deploy the rest ({toDeploy})', { toDeploy: toDeploy.length })

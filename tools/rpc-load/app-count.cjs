@@ -12,30 +12,7 @@ const path = require('path');
 
 const OUT = process.env.SNM_COUNT_FILE;
 if (OUT) {
-  const counted = {
-    since: Date.now(), sqlStatements: 0, sqlCommits: 0, storeWrites: 0, ipcCalls: 0, ipcByChannel: {}, httpOut: 0, httpHosts: {},
-    // Who: "<what> <- <first app function on the stack>" (out/main, the app's own bundle; libraries skipped).
-    rpcByCaller: {}, dockerByCaller: {}, timersByCaller: {}, ipcBytes: {}, broadcasts: {}, broadcastBytes: {},
-  };
-  // Deep enough to get past web3, dockerode and promise frames to the app's own function.
-  Error.stackTraceLimit = Math.max(Error.stackTraceLimit || 10, 40);
-  const MAX_LABELS = 400;
-  const bump = (map, label, n = 1) => {
-    if (!(label in map) && Object.keys(map).length >= MAX_LABELS) label = '(more labels)';
-    map[label] = (map[label] ?? 0) + n;
-  };
-  /** The first frame of the app's own code: `function` (or `file:line` when it has no name). */
-  const appFrame = (stack) => {
-    for (const line of String(stack).split('\n').slice(1)) {
-      if (!/[\\/]out[\\/]main[\\/]/.test(line) || /node_modules|app-count\.cjs/.test(line)) continue;
-      const named = /at (?:async )?([\w$.<>]+) \(/.exec(line);
-      if (named && !/^(Object|Module|Promise)\./.test(named[1])) return named[1];
-      const loc = /([\w.-]+\.c?js):(\d+)/.exec(line);
-      return loc ? `${loc[1]}:${loc[2]}` : 'out/main';
-    }
-    return '(not app code)';
-  };
-  const here = () => appFrame(new Error().stack);
+  const counted = { since: Date.now(), sqlStatements: 0, sqlCommits: 0, storeWrites: 0, ipcCalls: 0, ipcByChannel: {}, httpOut: 0, httpHosts: {} };
 
   // ─── Database ───
   try {
@@ -82,19 +59,6 @@ if (OUT) {
       const host = hostOf(input);
       counted.httpOut += 1;
       counted.httpHosts[host] = (counted.httpHosts[host] ?? 0) + 1;
-      // JSON-RPC (the gateway's fetch, rpc-gateway.ts): each method, labelled with its caller.
-      const body = typeof init?.body === 'string' ? init.body : '';
-      if (body.includes('"jsonrpc"')) {
-        let methods = ['?'];
-        try {
-          const parsed = JSON.parse(body);
-          methods = (Array.isArray(parsed) ? parsed : [parsed]).map((r) => r?.method ?? '?');
-        } catch (err) {
-          methods = ['unparsed:' + err.name];
-        }
-        const who = here();
-        for (const m of methods) bump(counted.rpcByCaller, `${m} <- ${who}`);
-      }
       return fetch0(input, init);
     };
   }
@@ -109,11 +73,6 @@ if (OUT) {
         : `${first?.hostname ?? first?.host ?? '?'}${first?.port ? ':' + first.port : ''}`;
       counted.httpOut += 1;
       counted.httpHosts[host] = (counted.httpHosts[host] ?? 0) + 1;
-      if (first?.socketPath) {
-        // Docker Engine API by path family (ids masked), and who asked.
-        const path = String(first.path ?? '').split('?')[0].replace(/[0-9a-f]{12,64}/g, '{id}').replace(/\/v1\.\d+/, '');
-        bump(counted.dockerByCaller, `${first.method ?? 'GET'} ${path} <- ${here()}`);
-      }
       return request.apply(this, a);
     };
     m.get = function (...a) {
@@ -135,55 +94,11 @@ if (OUT) {
     }
   };
   const handle = ipcMain.handle.bind(ipcMain);
-  const sizeOf = (v) => {
-    try {
-      return v === undefined ? 0 : Buffer.byteLength(JSON.stringify(v) ?? '');
-    } catch (err) {
-      return 'unsized:' + err.name;
-    }
-  };
   ipcMain.handle = (channel, fn) => handle(channel, (...a) => {
     counted.ipcCalls += 1;
     counted.ipcByChannel[channel] = (counted.ipcByChannel[channel] ?? 0) + 1;
-    const out = fn(...a);
-    // What the screen is sent back, in bytes (the copy a page gets each time it asks).
-    Promise.resolve(out).then((v) => {
-      const n = sizeOf(v);
-      if (typeof n === 'number') bump(counted.ipcBytes, channel, n);
-    }, () => undefined);
-    return out;
+    return fn(...a);
   });
-  // Main -> screen pushes (broadcast), count and bytes per channel.
-  app.on('web-contents-created', (_e, wc) => {
-    const send = wc.send.bind(wc);
-    wc.send = (channel, ...a) => {
-      bump(counted.broadcasts, channel);
-      const n = sizeOf(a.length === 1 ? a[0] : a);
-      if (typeof n === 'number') bump(counted.broadcastBytes, channel, n);
-      return send(channel, ...a);
-    };
-  });
-
-  // ─── Timers: each firing, by who set it ───
-  for (const name of ['setTimeout', 'setInterval']) {
-    const real = globalThis[name];
-    globalThis[name] = function (fn, ms, ...rest) {
-      if (typeof fn !== 'function') return real.call(this, fn, ms, ...rest);
-      const label = `${name === 'setInterval' ? 'every' : 'once'} ${Number(ms) || 0}ms <- ${here()}`;
-      return real.call(this, function (...b) {
-        bump(counted.timersByCaller, label);
-        return fn.apply(this, b);
-      }, ms, ...rest);
-    };
-    // util.promisify(setTimeout) reads this symbol: keep it, or awaited sleeps would break.
-    for (const k of Reflect.ownKeys(real)) if (!(k in globalThis[name])) {
-      try {
-        globalThis[name][k] = real[k];
-      } catch (err) {
-        console.warn(`[app-count] ${name}.${String(k)} not copied: ${err.message}`);
-      }
-    }
-  }
   app.whenReady().then(() => {
     const home = app.getPath('userData');
     try {
@@ -224,17 +139,6 @@ if (OUT) {
     const w = win();
     counted.window = w ? { visible: w.isVisible(), minimized: w.isMinimized() } : null;
     counted.mainRssMb = Math.round(process.memoryUsage().rss / 1048576);
-    const cpu = process.cpuUsage();
-    counted.cpuMainMs = Math.round((cpu.user + cpu.system) / 1000);
-    try {
-      // Seconds of CPU since each process started, summed per kind (Browser, Tab, GPU, Utility).
-      const byType = {};
-      for (const m of app.getAppMetrics()) byType[m.type] = (byType[m.type] ?? 0) + (m.cpu?.cumulativeCPUUsage ?? 0);
-      counted.cpuSecByType = byType;
-      counted.idleWakeups = app.getAppMetrics().reduce((a, m) => a + (m.cpu?.idleWakeupsPerSecond ?? 0), 0);
-    } catch (err) {
-      counted.cpuSecByType = { unreadable: err.message };
-    }
     try {
       counted.appMemMb = Math.round(app.getAppMetrics().reduce((a, m) => a + (m.memory?.workingSetSize ?? 0), 0) / 1024);
     } catch (err) {

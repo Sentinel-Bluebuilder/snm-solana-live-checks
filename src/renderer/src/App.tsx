@@ -72,7 +72,7 @@ export default function App() {
 
   if (!walletBootstrapped) {
     return (
-      <BootPending label={t('Initializing')} />
+      <BootPending label={t('Initializing…')} />
     );
   }
 

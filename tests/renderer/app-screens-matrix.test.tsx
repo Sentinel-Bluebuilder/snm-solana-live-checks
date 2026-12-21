@@ -105,7 +105,7 @@ describe('C1: Activity, every type with every node and with a search', () => {
       ? ['Time', 'Event', 'Node', 'Amount', 'Transaction']
       : ['Time', 'Event', 'Type', 'Node', 'Amount', 'Transaction'];
     expect(headers.map((h) => h.textContent)).toEqual(columns);
-    expect(table.getByText('Loading activity')).toBeTruthy();
+    expect(table.getByText('Loading activity…')).toBeTruthy();
     finishLoad([]);
     expect((await table.findByText('No activity yet')).closest('td')?.colSpan).toBe(headers.length);
     list.mockResolvedValueOnce([events[0]]);
@@ -123,7 +123,7 @@ describe('C1: Activity, every type with every node and with a search', () => {
       useApp.setState({ route: { name: 'activity' }, nodes: NODES });
       list.mockRejectedValue(new Error('disk'));
       render(<Activity />);
-      await waitFor(() => expect(screen.queryByText('Loading activity')).toBeNull());
+      await waitFor(() => expect(screen.queryByText('Loading activity…')).toBeNull());
       await new Promise((r) => setTimeout(r, 20));
       expect(screen.queryByText('No activity yet')).toBeNull();
       expect(unhandled).not.toHaveBeenCalled();

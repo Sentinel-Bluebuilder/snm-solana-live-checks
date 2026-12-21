@@ -322,7 +322,7 @@ summary .node-log-message { white-space: nowrap; font-weight: 500; }
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding-block: 8px;
-  background: var(--card-surface);
+  background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }

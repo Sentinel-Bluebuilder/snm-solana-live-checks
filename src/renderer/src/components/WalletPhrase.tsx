@@ -102,7 +102,7 @@ export function WalletPhrase({ onDone }: { onDone: () => void }) {
       <div className="ws-phrase-footer">
         <button type="button" className="btn btn-secondary" onClick={onDone}>{t('Cancel')}</button>
         <button type="submit" className="btn btn-primary" disabled={busy || needsPassword === null || (needsPassword && !password)}>
-          <MIcon name="visibility" size={14} />{busy ? t('Working') : t('Show recovery phrase')}
+          <MIcon name="visibility" size={14} />{busy ? t('Working…') : t('Show recovery phrase')}
         </button>
       </div>
     </form>

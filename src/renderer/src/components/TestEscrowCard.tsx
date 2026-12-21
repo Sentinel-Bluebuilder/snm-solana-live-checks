@@ -58,7 +58,7 @@ export function TestEscrowCard() {
           <MIcon name="savings" size={14} />{' '}{t('Test escrow')}{' '}<InfoTip text={t(HELP)} label={t('What is test escrow?')} />
         </div>
         <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void reclaim()}>
-          {busy ? t('Working') : t('Reclaim test escrow')}
+          {busy ? t('Working…') : t('Reclaim test escrow')}
         </button>
       </div>
       <div className="card-body text-xs flex flex-col gap-1">

@@ -206,7 +206,7 @@ export function Network() {
           {preview ? t('Exit preview') : t('Preview reachable connection')}
         </button>
         {!preview && <button type="button" className="btn btn-secondary" disabled={reading} onClick={() => { void read(true); void refreshRelay(); }}>
-          <MIcon name="refresh" size={14} />{reading ? t('Reading') : t('Check again')}
+          <MIcon name="refresh" size={14} />{reading ? t('Reading…') : t('Check again')}
         </button>}
       </>} />
 
@@ -234,14 +234,14 @@ export function Network() {
                     <div><dt>{t('Port')}</dt><dd><bdi>TCP {outside.port}</bdi></dd></div>
                   </dl>
                 )}
-                {canOpen && <button type="button" className="btn btn-primary" disabled={routerBusy} onClick={() => void openPorts(localProbe.range)}>{routerBusy ? t('Opening') : t('Open ports on the router')}</button>}
+                {canOpen && <button type="button" className="btn btn-primary" disabled={routerBusy} onClick={() => void openPorts(localProbe.range)}>{routerBusy ? t('Opening…') : t('Open ports on the router')}</button>}
                 {(v.code === 'carrier' || v.code === 'closed' || v.code === 'two-routers' || v.code === 'unknown') && !hasRelay && (
                   <button type="button" className={`btn ${v.code === 'carrier' ? 'btn-primary' : 'btn-secondary'}`} onClick={openRelaySetup}>{t('Set up a relay')}</button>
                 )}
                 {v.code === 'carrier' && <button type="button" className="btn btn-secondary" onClick={() => navigate({ name: 'deploy-ssh' })}>{t('Deploy on a server instead')}</button>}
                 {v.code !== 'offline' && v.code !== 'vpn' && v.code !== 'reachable' && (
                   <button type="button" className="btn btn-secondary" disabled={checking !== null} onClick={() => void checkPort(localProbe)}>
-                    {checking !== null ? t('Testing port') : t('Test public port')}
+                    {checking !== null ? t('Testing port…') : t('Test public port')}
                   </button>
                 )}
                 {(v.code === 'reachable' || v.code === 'direct' || v.code === 'ports') && rows.length === 0 && (
@@ -269,7 +269,7 @@ export function Network() {
           <div className="nw-port-list" role="group" aria-label={t('Node ports')} tabIndex={0} data-full-page={portPager.fullPage || undefined}
             key={`${portPager.page}:${portPager.pageSize}:${query}`}>
             {servers.length > 0 && localPage.length > 0 && <div className="nw-group sy-label">{t('This computer')}</div>}
-            {portPager.total === 0 && <p className="nw-empty sy-caption" role="status">{portsStatus === 'loading' ? t('Loading')
+            {portPager.total === 0 && <p className="nw-empty sy-caption" role="status">{portsStatus === 'loading' ? t('Loading…')
               : portsStatus === 'unavailable' ? t('The node list could not be read') : nodeCount ? t('No nodes match.') : !wallet?.address && !preview ? t('No wallet yet') : t('No nodes yet.')}</p>}
             {status && !portsStatus && nodeCount === 0 && !query && portPager.page === 0 && <PortList rows={[nextNode]} results={checked} checking={checking} onCheck={checkPort} />}
             <PortList rows={localPage} fill={portPager.fullPage} relayState={relay?.state} results={checked} checking={preview ? null : checking} onCheck={preview ? undefined : checkPort} />
@@ -297,7 +297,7 @@ export function Network() {
             {!relay?.relay && !relayLoading && !relayUnread && (preview || wallet?.address) && <button type="button" className="btn btn-secondary btn-sm" disabled={preview} onClick={openRelaySetup}>{t('Set up a relay')}</button>}
           </header>
           <div className="nw-relay-body" role="group" aria-label={t('Relay')} tabIndex={0}>
-            {relayLoading ? <p className="nw-relay-intro" role="status">{t('Checking')}</p> : relay?.relay ? (
+            {relayLoading ? <p className="nw-relay-intro" role="status">{t('Checking…')}</p> : relay?.relay ? (
               <>
                 <dl className="nw-relay-metrics">
                   <Fact label={t('Address')} value={relay.relay.publicIp} mono />
@@ -342,7 +342,7 @@ export function Network() {
           </div>
           {relay?.relay && (
             <footer className="sy-foot nw-actions nw-relay-actions">
-              <button type="button" className="btn btn-secondary btn-sm" disabled={relayBusy} onClick={() => void recheckRelay()}><MIcon name="refresh" size={14} />{relayBusy ? t('Working') : t('Check')}</button>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={relayBusy} onClick={() => void recheckRelay()}><MIcon name="refresh" size={14} />{relayBusy ? t('Working…') : t('Check')}</button>
               <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSetup(true)} disabled={relayBusy}><MIcon name="build" size={14} />{t('Repair')}</button>
               <InfoTip text={t('Check tests the tunnel and the forwarded ports. Use Repair if the relay stops working.')} label={t('Check and repair')} placement="above" align="left" />
               <button type="button" className="btn btn-ghost btn-sm" disabled={relayBusy} onClick={() => void removeRelay()}>{t('Remove')}</button>

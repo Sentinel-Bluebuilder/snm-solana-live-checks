@@ -157,7 +157,7 @@ describe('operator settings', () => {
 
   it('keeps the table headers while loading, when unavailable, and on a quiet day', () => {
     const card = render(<RpcActivity usage={undefined} />);
-    expect(screen.getByText('Checking')).toBeTruthy();
+    expect(screen.getByText('Checking…')).toBeTruthy();
     card.rerender(<RpcActivity usage={null} />);
     expect(screen.getByText('Could not be read just now')).toBeTruthy();
     card.rerender(<RpcActivity usage={{ servers: [], fromMemory: 0 }} />);

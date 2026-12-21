@@ -1317,8 +1317,7 @@ main > div:has(> .docker-page) { height: 100%; }
   align-items: center;
   gap: 12px;
   padding: clamp(16px, 3vh, 36px) clamp(20px, 4cqw, 48px);
-  /* Main card of Manage Docker while Docker is off: the one light (owner 2026-12-21, option 09). */
-  background: var(--card-surface-main);
+  background: radial-gradient(ellipse at 84% 55%, var(--accent-glow), transparent 62%), var(--bg-card-solid);
 }
 .docker-intro h2 {
   max-width: 14em;

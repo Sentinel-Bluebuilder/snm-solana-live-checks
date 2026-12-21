@@ -29,7 +29,7 @@ export function DeploymentCapacity({ capacity, pending, dockerReachable, modelCl
     <section className="dl-capacity" aria-label={t('Host capacity')}>
       <div className="cap-summary">
         <div className="cap-identity">
-          <ProcessorIdentity heading={t('Host capacity')} model={capacity.cpuModel || (pending ? t('Detecting processor') : t('Processor unknown'))}
+          <ProcessorIdentity heading={t('Host capacity')} model={capacity.cpuModel || (pending ? t('Detecting processor…') : t('Processor unknown'))}
             modelClassName={modelClassName} />
         </div>
         <CapacityTable capacity={capacity} pending={pending} dockerReachable={dockerReachable} />
@@ -44,7 +44,7 @@ export function CapacityTable({ capacity, pending, dockerReachable }: CapacityPr
     { label: t('Memory (GiB)'), host: capacity.hostMemoryMb, docker: capacity.dockerMemoryMb, divisor: 1024 },
   ];
   const known = (n?: number): n is number => n !== undefined && Number.isFinite(n) && n > 0;
-  const missing = pending ? t('Reading hardware') : t('Not reported');
+  const missing = pending ? t('Reading hardware…') : t('Not reported');
   return (
     <div className="cap-sheet">
       <table aria-label={t('Host and Docker capacity')}>

@@ -16,9 +16,9 @@ describe('start-up wait', () => {
 
   it('BootPending marks itself busy, with and without a label', () => {
     expect(renderToStaticMarkup(<BootPending />)).toContain('class="boot-pending loading-region" role="status" aria-busy="true" aria-label="Loading"');
-    const labelled = renderToStaticMarkup(<BootPending label="Initializing" />);
-    expect(labelled).toContain('aria-label="Initializing"');
-    expect(labelled).toContain('>Initializing</span>');
+    const labelled = renderToStaticMarkup(<BootPending label="Initializing…" />);
+    expect(labelled).toContain('aria-label="Initializing…"');
+    expect(labelled).toContain('>Initializing…</span>');
   });
 });
 

@@ -308,7 +308,7 @@ function Unleased({ view, keep, title, onNodeReport }: { view: SubscriptionsView
           </tr>
         </thead>
         <tbody>
-          {view.unleased.length === 0 && <tr><td colSpan={4} className="er-none" role="status">{status === 'unavailable' ? t('Not available') : status === 'loading' ? t('Reading the plans from Solana') : t('No nodes match.')}</td></tr>}
+          {view.unleased.length === 0 && <tr><td colSpan={4} className="er-none" role="status">{status === 'unavailable' ? t('Not available') : status === 'loading' ? t('Reading the plans from Solana…') : t('No nodes match.')}</td></tr>}
           {view.unleased.slice(pager.rowStart,pager.rowEnd).map((n) => (
             <tr key={n.nodeId}>
               <td className="er-l er-subscription-node"><SubscriptionNode id={n.nodeId} name={n.moniker} country={n.country} onNodeReport={onNodeReport} /></td>
@@ -488,7 +488,7 @@ export function SubscriptionsTab({ leaders, range, nodeId, refresh, waiting, vou
   const readWhen = v.readAt ? relativeTime(new Date(v.readAt).toISOString()) : undefined;
   const emptyProviders = v.providers.length > 0 ? t('No matching providers')
     : v.stale && !v.readAt ? t('Not available')
-      : v.reading && !v.readAt ? t('Reading the plans from Solana') : t('Your nodes are in no subscription plan');
+      : v.reading && !v.readAt ? t('Reading the plans from Solana…') : t('Your nodes are in no subscription plan');
   return (
     <>
       {v.stale ? (

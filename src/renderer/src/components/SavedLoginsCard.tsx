@@ -97,7 +97,7 @@ export function SavedLoginsCard() {
           <div className="saved-logins-status" role={unread ? 'alert' : 'status'}>
             <MIcon name={unread ? 'error' : 'info'} size={16} />
             <div>
-              <p>{unread ? t('The saved logins could not be read.') : logins ? t('No saved logins.') : t('Loading')}</p>
+              <p>{unread ? t('The saved logins could not be read.') : logins ? t('No saved logins.') : t('Loading…')}</p>
               {unread && <button type="button" className="btn btn-secondary btn-sm" onClick={() => void load()}>{t('Retry')}</button>}
               {logins && !unread && <p className="sy-caption">{t('Select Remember login on this computer to reconnect automatically after you restart the app.')}</p>}
             </div>

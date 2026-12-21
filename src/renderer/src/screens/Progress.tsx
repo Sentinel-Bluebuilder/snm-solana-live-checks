@@ -78,7 +78,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
       ? frame.message
       : loggedOutcome === 'done' ? t('Node is listed')
       : loggedOutcome === 'cancelled' ? t('Cancelled')
-      : loading ? t('Reading') : t('Status unavailable');
+      : loading ? t('Reading…') : t('Status unavailable');
   const imageStep = frame?.phase === 'image-build' ? frame.message : '';
   // A phase may be reported again later (e.g. a preflight line during funding), so
   // the pipeline tracks the furthest step reached and never moves backwards.
@@ -152,7 +152,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
         ? t('Failed')
         : phase === 'cancelled'
           ? t('Cancelled')
-          : active ? t('In progress') : loading ? t('Reading') : t('Status unavailable');
+          : active ? t('In progress') : loading ? t('Reading…') : t('Status unavailable');
 
   return (
     <div className="flex flex-col gap-3">
@@ -373,7 +373,7 @@ export function Progress({ jobId, moniker, origin }: Props) {
                 padding: '14px 16px',
               }}
             >
-              {!signedIn ? '—' : lines.length ? lines.join('\n') : t('[waiting for output]')}
+              {!signedIn ? '—' : lines.length ? lines.join('\n') : t('[waiting for output…]')}
             </pre>
           </div>
         </div>

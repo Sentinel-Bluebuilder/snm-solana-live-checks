@@ -25,7 +25,7 @@ export function DeployLocal() {
     console.warn('[deploy-local] setting not saved', e);
     pushToast({ title: t('Setting not saved'), body: e instanceof Error ? t(e.message) : undefined, tone: 'error' });
   };
-  // The same report as System: the last one shows at once and is checked again underneath ("Detecting processor"
+  // The same report as System: the last one shows at once and is checked again underneath ("Detecting processor…"
   // showed for ~1.4 s after a reload, screen audit 2026-12-16).
   const [report, setReport] = useKeptState<LocalSystemReport | null>('system:report', null);
   const [docker, setDocker] = useState<DockerOverview | null>(null);
@@ -223,7 +223,7 @@ export function DeployLocal() {
   const fieldsOk = moniker.trim().length >= 3 && portValid && publicHostValid && countryValid;
   const dockerRequired = report?.dockerReachable === false;
   const showDockerStart = dockerRequired && report?.dockerReason === 'desktop-not-running' && report.dockerDesktop?.startable;
-  const blocker = checking ? t('Checking this computer')
+  const blocker = checking ? t('Checking this computer…')
     : reportFailed ? t('Retry the computer check')
     : !report?.osCompatible || !report.memoryOk ? t('Check computer requirements')
     : atCap ? t('Local node limit reached')
@@ -360,7 +360,7 @@ export function DeployLocal() {
                   <span>{blocker ?? priceError ?? ready}{blocker && !checking && atCap && <>{' '}<button type="button" className="dl-text-action" onClick={() => navigate({ name: 'nodes' })}>{t('Manage nodes')}</button></>}</span>
                 </div>
               )}
-              {readingNetwork && <div className="dl-runtime"><span className="dl-runtime-dot" aria-hidden /><span>{t('Checking whether users can connect')}</span></div>}
+              {readingNetwork && <div className="dl-runtime"><span className="dl-runtime-dot" aria-hidden /><span>{t('Checking whether users can connect…')}</span></div>}
               {blocked && (
                 <div className="dl-connectivity-notice">
                   <span className="dl-connectivity-icon"><MIcon name="warning" size={16} aria-hidden /></span>
@@ -391,7 +391,7 @@ export function DeployLocal() {
                 disabled={dockerRequired || Boolean(blocker) || blocked || readingNetwork || starting}
                 className="btn btn-primary dl-submit"
               >
-                {starting ? t('Starting') : t('Deploy local node')}
+                {starting ? t('Starting…') : t('Deploy local node')}
                 <MIcon name="arrow_forward" size={14} />
               </button>
             </div>
@@ -411,7 +411,7 @@ export function DeployLocal() {
             </header>
             <ul className="dl-checks">
               <CheckRow icon="desktop_windows" label={t('This computer')} pass={report ? report.osCompatible && report.memoryOk : undefined}>
-                {report ? (!report.osCompatible ? t('Requires Windows, macOS or Linux.') : !report.memoryOk ? t('At least 2 GiB of RAM required.') : t('{osLabel}, {memoryMb} GiB RAM', { osLabel: report.osLabel, memoryMb: fixed(report.memoryMb / 1024, 2) })) : reportFailed ? t('Check failed. Refresh to retry.') : t('Reading system details')}
+                {report ? (!report.osCompatible ? t('Requires Windows, macOS or Linux.') : !report.memoryOk ? t('At least 2 GiB of RAM required.') : t('{osLabel}, {memoryMb} GiB RAM', { osLabel: report.osLabel, memoryMb: fixed(report.memoryMb / 1024, 2) })) : reportFailed ? t('Check failed. Refresh to retry.') : t('Reading system details…')}
               </CheckRow>
               <CheckRow
                 icon="deployed_code"
@@ -419,11 +419,11 @@ export function DeployLocal() {
                 pass={report?.dockerReachable}
                 actions={showDockerStart && (
                   <button type="button" className="dl-text-action" disabled={dockerStarting || checking} onClick={startDocker}>
-                    {dockerStarting ? t('Starting') : t('Start Docker Desktop')}
+                    {dockerStarting ? t('Starting…') : t('Start Docker Desktop')}
                   </button>
                 )}
               >
-                {!report ? (reportFailed ? t('Status unavailable') : t('Checking engine')) : report.dockerReachable ? t('Engine running') : report.dockerReason === 'desktop-not-running' ? (
+                {!report ? (reportFailed ? t('Status unavailable') : t('Checking engine…')) : report.dockerReachable ? t('Engine running') : report.dockerReason === 'desktop-not-running' ? (
                   <>{t('Desktop is stopped.')}{!showDockerStart && <> {t('Open Docker Desktop, then refresh.')}</>}</>
                 ) : report.dockerReason === 'windows-containers' ? (
                   <>{t('Nodes run in a Linux container. Right-click the Docker Desktop icon in the taskbar, choose Switch to Linux containers, then refresh.')}</>

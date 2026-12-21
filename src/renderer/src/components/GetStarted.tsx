@@ -97,7 +97,7 @@ export function GetStarted() {
         docker === 'running'
           ? t('Docker is running, so you can host here, or on any Linux server you reach over SSH.')
           : docker === 'checking'
-            ? t('Checking for Docker on this computer')
+            ? t('Checking for Docker on this computer…')
             : t('To host here, start Docker Desktop. Or host on a Linux server over SSH.'),
     },
   ];

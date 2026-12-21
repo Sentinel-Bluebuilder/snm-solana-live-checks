@@ -439,8 +439,8 @@ export function CLI() {
                   type="text"
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  aria-label={t('Filter')}
-                  placeholder={t('Filter')}
+                  aria-label={t('Filter…')}
+                  placeholder={t('Filter…')}
                   className="flex-1 min-w-0 bg-transparent text-xs outline-none"
                   style={{ color: 'var(--text)' }}
                 />
@@ -526,7 +526,7 @@ export function CLI() {
                   {...(commandsState === 'loading' ? { role: 'status', 'aria-busy': true } : {})}
                 >
                   {commandsState === 'loading'
-                    ? t('Loading commands')
+                    ? t('Loading commands…')
                     : commandsState === 'failed'
                       ? t('Could not load CLI commands')
                       : t('No commands match "{filter}".', { filter })}
@@ -543,7 +543,7 @@ export function CLI() {
               <div className="cli-terminal-heading">
                 <h2 className="card-title"><MIcon name="terminal" size={16} />{t('Terminal')}</h2>
                 <span className="cli-terminal-state" role="status" data-busy={running || isRemoteHolder || undefined}>
-                  {isRemoteHolder ? t('READ-ONLY') : running ? t('Running') : t('Ready')}
+                  {isRemoteHolder ? t('READ-ONLY') : running ? t('Running…') : t('Ready')}
                 </span>
               </div>
               <div className="cli-terminal-controls" role="group" aria-label={t('Terminal')}>
@@ -625,7 +625,7 @@ export function CLI() {
                   isRemoteHolder
                     ? (status === 'shell-active' ? (WINDOWS ? t('Locked — PowerShell is the active client') : t('Locked — a terminal is the active client')) : t('Locked — AI agent is the active client'))
                     : running
-                      ? t('Running')
+                      ? t('Running…')
                       : t('Type a command, e.g. nodes.list')
                 }
                 className="flex-1 min-w-0 bg-transparent outline-none"

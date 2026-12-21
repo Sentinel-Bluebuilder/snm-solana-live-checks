@@ -15,7 +15,7 @@ interface Props {
  * address, not user-controlled HTML.
  */
 export function QRCode({ value, size = 160 }: Props) {
-  // The code of an address never changes: the last one drawn shows at once after a reload (it said "Rendering"
+  // The code of an address never changes: the last one drawn shows at once after a reload (it said "Rendering…"
   // for ~1.3 s, screen audit 2026-12-16).
   const [svg, setSvg] = useState<string | null>(() => (value ? keptAnswer<string>(`qr:${value}`) ?? null : null));
 
@@ -46,7 +46,7 @@ export function QRCode({ value, size = 160 }: Props) {
         className="rounded-lg bg-bg-input border border-border grid place-items-center"
         style={{ width: size, height: size }}
       >
-        {svg === null && <span className="text-[11px] text-text-dim">{t('Rendering')}</span>}
+        {svg === null && <span className="text-[11px] text-text-dim">{t('Rendering…')}</span>}
       </div>
     );
   }

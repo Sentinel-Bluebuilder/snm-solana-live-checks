@@ -50,7 +50,7 @@ export function PortList({ rows, fill, relayState, results, checking, onCheck }:
                 <>
                   {o && <span className={`sy-tag sy-tone-${o.state === 'open' ? 'green' : o.state === 'closed' ? 'red' : 'off'}`} title={o.tried.join(', ')}>
                     {o.state === 'open' ? t('Port open') : o.state === 'closed' ? t('Port unreachable') : o.tried.length ? t('Inconclusive') : t('Test unavailable')}</span>}
-                  <button type="button" className="btn btn-secondary btn-sm" disabled={!onCheck || checking !== null} onClick={() => void onCheck?.(r)}>{checking === r.id ? t('Testing port') : t('Test public port')}</button>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={!onCheck || checking !== null} onClick={() => void onCheck?.(r)}>{checking === r.id ? t('Testing port…') : t('Test public port')}</button>
                 </>
               )}
             </div>
@@ -105,7 +105,7 @@ function NetworkPath({ f, code, server, relay }: ViewProps) {
 // ─── Everything that was read ───
 
 export function Fact({ label, value, mono, wait, className }: { label: string; value?: ReactNode; mono?: boolean; wait?: boolean; className?: string }) {
-  return <div className={className}><dt className="sy-label">{label}</dt><dd className={wait || !value ? 'sy-text nw-missing' : mono ? 'sy-mono' : 'sy-text'}>{wait ? t('Reading') : value || t('Not known')}</dd></div>;
+  return <div className={className}><dt className="sy-label">{label}</dt><dd className={wait || !value ? 'sy-text nw-missing' : mono ? 'sy-mono' : 'sy-text'}>{wait ? t('Reading…') : value || t('Not known')}</dd></div>;
 }
 
 /** The path and the eight fields, for this computer and for a node’s server. */

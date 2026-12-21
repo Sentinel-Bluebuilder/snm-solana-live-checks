@@ -125,11 +125,11 @@ describe('the Network page', () => {
     render(<Network />);
     await settle();
     expect(screen.getByText('title ports')).toBeTruthy();
-    expect(screen.getAllByText('Reading').length).toBeGreaterThan(3);
+    expect(screen.getAllByText('Reading…').length).toBeGreaterThan(3);
     await act(async () => full({ ...verdict('ports'), facts: { ...facts, details: { udp: 'same', docker: true, ipv6Works: false, firewall: { name: 'ufw', on: true } } } }));
     await settle();
     expect(screen.getByText('ufw, on')).toBeTruthy();
-    expect(screen.queryAllByText('Reading')).toHaveLength(0);
+    expect(screen.queryAllByText('Reading…')).toHaveLength(0);
   });
 
   it('lists nodes on servers apart, and says what a closed one needs', async () => {
@@ -280,7 +280,7 @@ describe('a relay that fails', () => {
     render(<Network />);
     await settle();
     const card = within(screen.getByRole('region', { name: 'Relay' }));
-    expect(card.getByText('Checking')).toBeTruthy();
+    expect(card.getByText('Checking…')).toBeTruthy();
     expect(card.queryByRole('button', { name: 'Set up a relay' })).toBeNull();
   });
 

@@ -264,7 +264,7 @@ export function Wallet({ scope }: { scope?: WalletScope } = {}) {
     <div className="wl-page data-page data-page-fit">
       {!scope && <PageHeader title={t('Wallet')} right={<>
         <button className="btn btn-secondary" onClick={refresh} disabled={refreshing}>
-          <MIcon name="refresh" size={15} />{refreshing ? t('Refreshing') : t('Refresh balances')}
+          <MIcon name="refresh" size={15} />{refreshing ? t('Refreshing…') : t('Refresh balances')}
         </button>
         {hasPhrase && <button className="btn btn-secondary" onClick={() => setPanel('phrase')}><MIcon name="key" size={15} />{t('Show recovery phrase')}</button>}
         {wallet?.address

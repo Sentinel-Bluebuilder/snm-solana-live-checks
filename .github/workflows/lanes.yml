@@ -42,6 +42,10 @@ on:
         description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there). Both sides of a pair run the same.'
         type: string
         default: one
+      menu:
+        description: 'chaos only: comma list of round kinds to draw from (e.g. killFund,killOpen); empty = the full menu'
+        type: string
+        default: ''
       upgrade_from:
         description: 'measure upgrade: FULL 40-character sha of the old app, built next to the lane app'
         type: string
@@ -139,14 +143,13 @@ jobs:
           sparse-checkout: |
             tools/rpc-load
             tests/e2e/campaign/measure-lane.mjs
-            .github/live/ssh-self-mac.sh
           sparse-checkout-cone-mode: false
       - name: Measuring tools from this commit
         if: ${{ inputs.driver == 'measure' }}
         run: |
-          # Linux: the proxy sits on the Docker bridge (172.17.0.1), the app runs under Xvfb. Mac: the proxy listens on
-          # the Mac's loopback; the VM and its containers reach it at lima's host address 192.168.5.2, and the app at
-          # the same address put on lo0. Windows: no Docker on the runner itself (WSL2 VM behind NAT), not measured.
+          # Linux: the proxy sits on the Docker bridge (172.17.0.1), the app runs under Xvfb. Mac: the proxy sits on the
+          # Mac's side of colima's vzNAT network (bridge100), the containers reach it from the VM. Windows: no Docker
+          # on the runner itself (WSL2 VM behind NAT), not measured.
           if [ "$LANE_OS" = windows ]; then echo "::error::driver=measure runs on linux and mac"; exit 1; fi
           # The app this lane builds must offer what the driver uses, or the pair would not be comparable.
           grep -q 'export class AppCli' tests/e2e/ci-lib.mjs && grep -q 'export async function waitEndpoint' tests/e2e/ci-lib.mjs \
@@ -154,8 +157,6 @@ jobs:
             || { echo "::error::app commit $(git rev-parse --short HEAD) lacks the CLI helpers or the page hook the measure driver needs"; exit 1; }
           cp .measure-tools/tools/rpc-load/proxy.mjs .measure-tools/tools/rpc-load/app-count.cjs "$RUNNER_TEMP/"
           cp .measure-tools/tests/e2e/campaign/measure-lane.mjs tests/e2e/campaign/measure-lane.mjs
-          # An older app commit (rc1) has no Mac SSH script: the lane's own runner setup comes from this commit too.
-          mkdir -p .github/live && cp .measure-tools/.github/live/ssh-self-mac.sh .github/live/
           rm -rf .measure-tools
           echo "app commit $(git rev-parse --short HEAD), tools commit ${GITHUB_SHA::7}"
       # better-sqlite3 falls back to a source build without its prebuilt binary; node-gyp needs a Python it supports.
@@ -189,7 +190,7 @@ jobs:
       - name: SSH from this runner to itself
         run: |
           case "$LANE_OS" in
-            mac) bash .github/live/ssh-self-mac.sh ;;
+            mac) COLIMA_NETWORK_ADDRESS=$([ "${{ inputs.driver }}" = measure ] && echo 1 || echo 0) bash .github/live/ssh-self-mac.sh ;;
             windows) bash .github/live/ssh-self-windows.sh ;;
             *) bash .github/live/ssh-self.sh ;;
           esac
@@ -200,12 +201,11 @@ jobs:
           IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
           echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
           if [ "$LANE_OS" = mac ] && [ "${{ inputs.driver }}" = measure ]; then
-            # GitHub's Mac runner is itself a VM: colima's vzNAT (--network-address) brings up no bridge100 there
-            # (run 50868191068). lima's own host address works without it: inside the VM, 192.168.5.2 is the Mac's
-            # loopback (lima hostagent, arriving from 127.0.0.1). The same address on lo0 lets the app use one URL,
-            # and its calls then come from 192.168.5.2: the app and the VM are counted apart.
-            sudo ifconfig lo0 alias 192.168.5.2/32 up
-            echo "MEASURE_HOST=192.168.5.2" >> "$GITHUB_ENV"
+            # The Mac's address on the vzNAT network: the proxy listens there, the app calls from it.
+            GW=$(ipconfig getifaddr bridge100 || true)
+            [ -n "$GW" ] || { echo "::error::no bridge100 address: colima --network-address did not come up"; ifconfig | head -60; exit 1; }
+            env -u XDG_CONFIG_HOME COLIMA_HOME="$HOME/.colima" colima ssh -- sh -c "ip -4 addr show | grep -E 'inet 192\\.168' ; ping -c1 -W2 $GW >/dev/null && echo 'VM reaches the Mac at $GW'"
+            echo "MEASURE_HOST=$GW" >> "$GITHUB_ENV"
           fi
       - name: Host for WireGuard nodes and their test client
         if: ${{ inputs.os != 'mac' && inputs.os != 'windows' }}
@@ -302,18 +302,10 @@ jobs:
             # (172.17.0.x) all reach it, so each source is counted apart. Only its upstream's host is ever printed.
             # Mac: MEASURE_HOST is the Mac's vzNAT address; the app is the caller from that address (APP_SOURCE).
             PH=${MEASURE_HOST:-172.17.0.1}
-            LISTEN=$PH; [ "$LANE_OS" != mac ] || LISTEN=0.0.0.0
             if [ "$LANE_OS" = linux ] && sudo ufw status | grep -q 'Status: active'; then sudo ufw allow from 172.16.0.0/12 to any port 18899 proto tcp; fi
-            HOST=$LISTEN PORT=18899 APP_SOURCE="${MEASURE_HOST:-}" UPSTREAM="$DEVNET_RPC_URL" node "$RUNNER_TEMP/proxy.mjs" > "$RUNNER_TEMP/proxy.log" 2>&1 &
+            HOST=$PH PORT=18899 APP_SOURCE="${MEASURE_HOST:-}" UPSTREAM="$DEVNET_RPC_URL" node "$RUNNER_TEMP/proxy.mjs" > "$RUNNER_TEMP/proxy.log" 2>&1 &
             for i in $(seq 1 20); do curl -fsS "http://$PH:18899/stats" >/dev/null 2>&1 && break; sleep 1; done
             curl -fsS "http://$PH:18899/stats" >/dev/null || { echo "::error::counting proxy did not start"; cat "$RUNNER_TEMP/proxy.log"; exit 1; }
-            if [ "$LANE_OS" = mac ]; then
-              # One call from inside the VM: it must arrive, and from an address other than the app's.
-              env -u XDG_CONFIG_HOME COLIMA_HOME="$HOME/.colima" colima ssh -- curl -fsS -m 20 -H 'content-type: application/json' \
-                -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "http://$PH:18899/" >/dev/null \
-                || { echo "::error::the colima VM does not reach the proxy at $PH"; exit 1; }
-              curl -fsS "http://$PH:18899/stats" | node -e 'const s=JSON.parse(require("fs").readFileSync(0,"utf8")); const k=Object.keys(s.bySource); console.log("proxy sources:", k.join(" ")); if (!k.some((x)=>x!==process.argv[1])) { console.log("::error::VM calls arrive from the app address"); process.exit(1); }' "$PH"
-            fi
           fi
           bash "$RUNNER_TEMP/app-start.sh"
           set +e
@@ -354,7 +346,8 @@ jobs:
             node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
               --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
-              --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
+              --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
+              --menu "${{ inputs.menu }}"
             RC=$?
           fi
           # Plan B3: removals are left at "unbonding" (never waited for); keep every node key the app still holds,

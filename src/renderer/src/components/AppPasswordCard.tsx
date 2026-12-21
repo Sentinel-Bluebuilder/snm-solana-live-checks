@@ -111,7 +111,7 @@ function PasswordDialog({ task, onClose }: { task: Task; onClose: () => void }) 
         <div className="ap-actions">
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={onClose}>{t('Cancel')}</button>
           <button type="submit" className={task === 'remove' ? 'btn btn-danger' : 'btn btn-primary'} disabled={!ready || busy}>
-            {busy ? t('Please wait') : task === 'remove' ? t('Remove') : t('Save')}
+            {busy ? t('Please wait…') : task === 'remove' ? t('Remove') : t('Save')}
           </button>
         </div>
       </form>

@@ -18,7 +18,7 @@ export function ManageDocker() {
   const { pushToast, confirm } = useApp();
   const nodes = useApp((st) => st.nodes);
   // The last answer shows at once after a reload or a return to this page, and is read again underneath
-  // (screen audit 2026-12-16: "Checking Docker" over empty cards for ~2 s).
+  // (screen audit 2026-12-16: "Checking Docker…" over empty cards for ~2 s).
   const [overview, setOverview] = useKeptState<DockerOverview | null>('docker:overview', null);
   const [loaded, setLoaded] = useState(() => overview !== null);
   const [loading, setLoading] = useState(true);
@@ -175,7 +175,7 @@ export function ManageDocker() {
   const refresh = (
     <button className="btn btn-secondary" onClick={() => void load(true)} disabled={loading}>
       <MIcon name="refresh" size={14} />
-      {loading ? t('Refreshing') : t('Refresh')}
+      {loading ? t('Refreshing…') : t('Refresh')}
     </button>
   );
 
@@ -205,7 +205,7 @@ export function ManageDocker() {
       <StatusCard overview={overview} loaded={loaded} />
 
       {!loaded || !overview ? (
-        <div className="card skeleton loading-region data-panel" role="status" aria-busy="true" aria-label={t('Loading')} />
+        <div className="card skeleton loading-region data-panel" role="status" aria-busy="true" aria-label={t('Loading…')} />
       ) : (
         <>
           <StorageCard revision={storageRevision} />
@@ -313,7 +313,7 @@ function DockerOff({
             {recovery.action === 'start' ? (
               <button className="btn btn-primary" onClick={() => void start()} disabled={busy !== null || starting}>
                 <MIcon name="play_arrow" size={16} />
-                {starting ? t('Starting') : launchStatus === 'failed' ? t('Try again') : t('Start Docker Desktop')}
+                {starting ? t('Starting…') : launchStatus === 'failed' ? t('Try again') : t('Start Docker Desktop')}
               </button>
             ) : recovery.action === 'settings' ? (
               <button className="btn btn-secondary" onClick={() => navigate({ name: 'settings' })}>{t('Open Settings')}</button>
@@ -330,7 +330,7 @@ function DockerOff({
             ) : (
               <button className="btn btn-secondary" onClick={onRefresh} disabled={checking}>
                 <MIcon name="refresh" size={16} />
-                {checking ? t('Checking') : t('Check again')}
+                {checking ? t('Checking…') : t('Check again')}
               </button>
             )}
             {overview?.desktop?.installed && <ForceQuitButton busy={busy} disabled={starting} offline onForceQuit={onForceQuit} />}
@@ -401,7 +401,7 @@ function StatusCard({ overview, loaded }: { overview: DockerOverview | null; loa
     <section className="card sy-card sy-in docker-overview">
       <div className="sy-hero" title={line}>
         <img src="./brand/docker.svg" width="46" height="46" alt="" />
-        <h2 className="sy-hero-title">{reachable ? t('Docker is running') : t('Checking Docker')}</h2>
+        <h2 className="sy-hero-title">{reachable ? t('Docker is running') : t('Checking Docker…')}</h2>
       </div>
       {reachable && overview && (
         <dl className="sy-strip sy-strip-top">
@@ -547,7 +547,7 @@ function ContainersCard({
           }
         >
           <MIcon name="stop" size={14} />
-          {busy === 'stop-sentinel' ? t('Stopping') : t('Stop all')}
+          {busy === 'stop-sentinel' ? t('Stopping…') : t('Stop all')}
         </button>
       </header>
       <InventoryTable headingId={headingId} columns={[t('Container'), t('Status'), t('Published ports')]}
@@ -600,7 +600,7 @@ function ImagesCard({
           title={t('Removes leftover layers from old builds. Node images are kept.')}
         >
           <MIcon name="cleaning_services" size={14} />
-          {busy === 'prune' ? t('Cleaning') : t('Clean up')}
+          {busy === 'prune' ? t('Cleaning…') : t('Clean up')}
         </button>
       </header>
       <InventoryTable headingId={headingId} columns={[t('Tag'), t('Containers'), t('Size')]}
@@ -682,7 +682,7 @@ function ForceQuitButton({ busy, disabled, offline, onForceQuit }: {
       title={offline ? t('Force-quit if Docker is stuck starting and the tray menu won’t respond.') :
         t('Force-quit if Docker stops responding. Local nodes stop until Docker restarts.')}>
       <MIcon name="power_settings_new" size={14} />
-      {busy === 'force-quit' ? t('Force-quitting') : t('Force-quit Docker')}
+      {busy === 'force-quit' ? t('Force-quitting…') : t('Force-quit Docker')}
     </button>
   );
 }
@@ -714,7 +714,7 @@ function StorageCard({ revision }: { revision: number }) {
     <section className="card docker-storage" aria-labelledby="docker-storage-title">
       <header className="card-header sy-head docker-storage-head">
         <div className="sy-head-main"><MIcon name="storage" size={17} /><h2 className="card-title" id="docker-storage-title">{t('Docker storage')}</h2></div>
-        <span className="sy-caption docker-storage-status" role="status">{status === 'loading' ? t('Checking') : status === 'failed' ? t('Not available') :
+        <span className="sy-caption docker-storage-status" role="status">{status === 'loading' ? t('Checking…') : status === 'failed' ? t('Not available') :
           t('Updated {when}', { when: relativeTime(updatedAt) })}</span>
       </header>
       <dl className="docker-storage-grid">

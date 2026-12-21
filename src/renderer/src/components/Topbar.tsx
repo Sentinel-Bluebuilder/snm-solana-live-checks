@@ -99,7 +99,7 @@ export function Topbar() {
         aria-pressed={simulation.active} title={simulation.active ? t('Return to live data') : t('Explore sample nodes and reports')}
         disabled={switching} onClick={() => void switchData()}>
         <MIcon name="science" size={15} />
-        {switching ? t('Loading') : simulation.active ? t('Exit simulation') : t('Simulation')}
+        {switching ? t('Loading…') : simulation.active ? t('Exit simulation') : t('Simulation')}
       </button>}
 
       {loggedIn && batchRunning && route.name !== 'deploy-ssh-batch' && (
@@ -193,7 +193,7 @@ export function Topbar() {
         className="no-drag topbar-wallet"
         onClick={() => { if (loggedIn) { startRefresh(); void refreshWallet(true); } else navigate({ name: 'wallet-setup' }); }}
         aria-busy={(loggedIn && refreshing) || undefined}
-        aria-label={balance !== null ? `${t('Refresh balance')}, ${balance} tDVPN` : undefined}
+        aria-label={balance !== null ? `${t('Refresh balance')} · ${balance} tDVPN` : undefined}
         title={loggedIn ? t('Refresh balance') : t('Create or restore a wallet')}
       >
         <MIcon name="account_balance_wallet" size={16} className="topbar-wallet-icon" />
@@ -218,7 +218,7 @@ export function Topbar() {
                     `${h.rpcUrl.replace('https://', '')}: ${h.reachable ? 'ok' : (h.error ?? 'down')}`,
                 )
                 .join('\n')
-            : t('probing')
+            : t('probing…')
         }
       >
         <img src="./brand/solana-mark.svg" alt="" width={16} height={13} className="shrink-0 object-contain" />
