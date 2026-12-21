@@ -39,7 +39,7 @@ export function Skeleton({ height }: { height: number }) {
   // One plain line without a card around it: empty boxes read as a broken page (owner, 2026-12-19).
   return (
     <div className="er-skeleton loading-region" data-skeleton style={{ height }} role="status" aria-busy="true">
-      <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
+      <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading')}</span>
     </div>
   );
 }
@@ -47,7 +47,7 @@ export function Skeleton({ height }: { height: number }) {
 /** Stands where a chart will be, at the chart's size, so the card does not move when the figures arrive. */
 export const ChartLoading = () => (
   <div className="er-chart-loading loading-region" role="status" aria-busy="true">
-    <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
+    <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading')}</span>
   </div>
 );
 

@@ -126,7 +126,7 @@ export function ChainHostCard() {
           <button className="btn btn-secondary btn-sm" onClick={() => void forget()}>{t('Forget')}</button>
         ) : (
           <button type="submit" form="chain-host-form" className="btn btn-primary btn-sm" disabled={!ready || busy}>
-            {busy ? t('Checking the server…') : t('Connect')}
+            {busy ? t('Checking the server') : t('Connect')}
           </button>
         )}
       </footer>

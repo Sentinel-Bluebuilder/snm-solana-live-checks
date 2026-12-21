@@ -105,7 +105,7 @@ export function TablePager({ pager, compact = false, totalKnown = true, status }
   useLayoutEffect(() => {
     if (pageInput.current) pageInput.current.value = String(page + 1);
   }, [page, pageSize, canJump]);
-  const caption = status === 'loading' ? t('Loading…')
+  const caption = status === 'loading' ? t('Loading')
     : status === 'unavailable' ? t('Not available')
       : total === 0 ? t('No results')
         : compact ? t('{rowStart}–{rowEnd} of {total}', range) : t('Showing {rowStart} to {rowEnd} of {total}', range);

@@ -237,7 +237,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
             {needsLogin && !down ? <button type="button" className="btn btn-primary btn-sm" onClick={() => setConnectOpen(true)}>
               <MIcon name="link" size={14} />{t('Reconnect to server')}
             </button> : <button type="button" className="btn btn-primary btn-sm" disabled={retrying} onClick={() => void retryRemoval()}>
-              <MIcon name="refresh" size={14} />{retrying ? t('Retrying cleanup…') : t('Retry cleanup')}
+              <MIcon name="refresh" size={14} />{retrying ? t('Retrying cleanup') : t('Retry cleanup')}
             </button>}
             {node.target === 'remote' && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void forgetServer()}>{t('Skip server cleanup')}</button>}
           </footer>
@@ -344,7 +344,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
                 </button>
               </>}
               <button className={`btn ${dockerRecovery ? 'btn-secondary' : 'btn-primary'} btn-sm`} disabled={retrying} onClick={() => void retryRemoval()}>
-                <MIcon name="refresh" size={14} />{retrying ? t('Retrying…') : t('Retry now')}
+                <MIcon name="refresh" size={14} />{retrying ? t('Retrying') : t('Retry now')}
               </button>
               {node.target === 'remote' && !node.serverGone && !node.pendingHostCleanup && (
                 <button className="btn btn-ghost btn-sm" onClick={() => void forgetServer()}>{t('Continue without the server')}</button>
@@ -365,7 +365,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
                   })
                 }
               >
-                <WithdrawIcon size={16} />{busy === 'bond' ? t('Withdrawing…') : t('Withdraw bond')}
+                <WithdrawIcon size={16} />{busy === 'bond' ? t('Withdrawing') : t('Withdraw bond')}
               </button>
             )}
           </footer>
@@ -383,7 +383,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
     if (readingAccount) return (
       <section className="card workspace-closed-account loading-region" role="status" aria-busy="true">
         <span className="workspace-closed-mark"><MIcon name="sync" size={19} /></span>
-        <h3>{t('Reading this node on Solana…')}</h3>
+        <h3>{t('Reading this node on Solana')}</h3>
       </section>
     );
     if (accountClosed) return (
@@ -478,12 +478,12 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
             {hoursLeft > 0 ? (status?.lastStatusAt ? t('{hoursLeft} h left, renewed {lastStatusAt}', { hoursLeft: fixed(hoursLeft, 2), lastStatusAt: relativeTime(status.lastStatusAt) }) : t('{hoursLeft} h left', { hoursLeft: fixed(hoursLeft, 2) })) : t('Ended {value}', { value: relativeTime(status!.listingExpiresAt!) })}
           </time>}
           <span className={`chip ${listing === 'listed' ? 'chip-success' : listing ? 'chip-warn' : 'chip-muted'}`}>
-            {listing === 'listed' ? t('Listed') : listing ? (status?.chainStatus === 'not-found' ? t('Closed') : t('Not listed')) : status ? t('Not read') : t('Checking…')}
+            {listing === 'listed' ? t('Listed') : listing ? (status?.chainStatus === 'not-found' ? t('Closed') : t('Not listed')) : status ? t('Not read') : t('Checking')}
           </span>
         </div>
       </header>
       <div className="card-body flex flex-col gap-3">
-        {readingAccount && <p className="node-chain-state" role="status">{t('Reading this node on Solana…')}</p>}
+        {readingAccount && <p className="node-chain-state" role="status">{t('Reading this node on Solana')}</p>}
         {accountClosed && <p className="node-chain-state">{t('This node no longer earns fees. Its past activity and earnings are still available.')}</p>}
         {reconnectCard}
         {connectModal}
@@ -535,7 +535,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
               });
             }}
           >
-            <MIcon name="science" size={12} /> {busy === 'test' ? t('Testing… (≈1 min)') : t('Test node')}
+            <MIcon name="science" size={12} /> {busy === 'test' ? t('Testing (≈1 min)') : t('Test node')}
           </button>
           {node.target === 'remote' && (
             <button
@@ -562,7 +562,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
                 });
               }}
             >
-              <MIcon name="public" size={12} /> {busy === 'test' ? t('Testing…') : t('Test from here')}
+              <MIcon name="public" size={12} /> {busy === 'test' ? t('Testing') : t('Test from here')}
             </button>
           )}
           <button
@@ -576,7 +576,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
               })
             }
           >
-            <MIcon name="redeem" size={12} /> {busy === 'redeem' ? t('Redeeming…') : t('Redeem now')}
+            <MIcon name="redeem" size={12} /> {busy === 'redeem' ? t('Redeeming') : t('Redeem now')}
           </button>
           <button
             className="btn btn-secondary btn-sm"
@@ -589,7 +589,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
               })
             }
           >
-            <MIcon name="campaign" size={12} /> {busy === 'relist' ? t('Re-listing…') : t('Re-list')}
+            <MIcon name="campaign" size={12} /> {busy === 'relist' ? t('Re-listing') : t('Re-list')}
           </button>
           <button
             className="btn btn-secondary btn-sm"
@@ -601,7 +601,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
               })
             }
           >
-            <MIcon name="fact_check" size={12} /> {busy === 'inspect' ? t('Inspecting…') : t('Inspect')}
+            <MIcon name="fact_check" size={12} /> {busy === 'inspect' ? t('Inspecting') : t('Inspect')}
           </button>
           <button
             className="btn btn-secondary btn-sm"
@@ -615,7 +615,7 @@ export function SolanaNodePanel({ node, status, view }: { node: DeployedNode; st
               })
             }
           >
-            <MIcon name="publish" size={12} /> {busy === 'specs' ? t('Publishing…') : t('Publish specs')}
+            <MIcon name="publish" size={12} /> {busy === 'specs' ? t('Publishing') : t('Publish specs')}
           </button>
         </div>
         )}

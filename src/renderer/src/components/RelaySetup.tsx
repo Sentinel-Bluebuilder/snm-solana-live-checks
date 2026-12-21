@@ -246,7 +246,7 @@ export function RelaySetup({ relay: given, onClose, onChanged }: { relay?: Relay
                           <span className="node-name-label" dir="auto">{n.moniker}</span>
                           {done ? <span className="sy-tag sy-tone-green">{t('Uses the relay')}</span> : (
                             <button type="button" className="btn btn-secondary btn-sm" disabled={locked} onClick={() => void move(n.id)}>
-                              {moving === n.id ? t('Moving…') : t('Use the relay')}
+                              {moving === n.id ? t('Moving') : t('Use the relay')}
                             </button>
                           )}
                           {moved[n.id] && moved[n.id] !== 'ok' && <span className="nw-row-error">{t(moved[n.id])}</span>}
@@ -259,7 +259,7 @@ export function RelaySetup({ relay: given, onClose, onChanged }: { relay?: Relay
             </>
           )}
 
-          {busy && <p className="nw-doing" role="status"><span className="sy-spin" aria-hidden />{t(doing || 'Working…')}</p>}
+          {busy && <p className="nw-doing" role="status"><span className="sy-spin" aria-hidden />{t(doing || 'Working')}</p>}
           {error && <p ref={showIt} className="nw-note nw-bad" role="alert">{t(error)}</p>}
           {!busy && result && !result.ok && !blocked && result.error && <p ref={showIt} className="nw-note nw-bad" role="alert">{t(result.error)}</p>}
         </div>
@@ -269,9 +269,9 @@ export function RelaySetup({ relay: given, onClose, onChanged }: { relay?: Relay
           <span className="flex-1" />
           {step === 'login' && serverKeyChanged(error) && !busy && <TrustServerKey host={host.trim()} port={portNum} onTrusted={() => void checkServer()} />}
           {step === 'server' && <button type="button" className="btn btn-primary" onClick={() => setStep('login')}>{t('I have a server')}<MIcon name="arrow_forward" size={14} /></button>}
-          {step === 'login' && <button type="button" className="btn btn-primary" disabled={!loginReady || busy} onClick={() => void checkServer()}>{busy ? t('Checking…') : t('Check the server')}</button>}
-          {step === 'setup' && blocked && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void again()}>{busy ? t('Checking…') : t('Check again')}</button>}
-          {step === 'setup' && !blocked && <button type="button" className="btn btn-primary" disabled={busy || !check?.ok} onClick={() => void setUp()}>{busy ? t('Setting up…') : result?.relay || (relay && !result) ? t('Repair') : result ? t('Try again') : t('Set up')}</button>}
+          {step === 'login' && <button type="button" className="btn btn-primary" disabled={!loginReady || busy} onClick={() => void checkServer()}>{busy ? t('Checking') : t('Check the server')}</button>}
+          {step === 'setup' && blocked && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void again()}>{busy ? t('Checking') : t('Check again')}</button>}
+          {step === 'setup' && !blocked && <button type="button" className="btn btn-primary" disabled={busy || !check?.ok} onClick={() => void setUp()}>{busy ? t('Setting up') : result?.relay || (relay && !result) ? t('Repair') : result ? t('Try again') : t('Set up')}</button>}
           {step === 'nodes' && locals.length === 0 && <button type="button" className="btn btn-secondary" onClick={() => navigate({ name: 'deploy-local' })}>{t('Deploy locally')}</button>}
           {step === 'nodes' && <button type="button" className="btn btn-primary" disabled={locked} onClick={onClose}>{t('Done')}</button>}
         </footer>

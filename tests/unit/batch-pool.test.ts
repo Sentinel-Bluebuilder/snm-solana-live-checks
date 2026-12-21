@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { batchFunding, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, respacePorts, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
+import { batchFunding, serverBlocks, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, respacePorts, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
 import { nodePortCount } from '../../src/shared/port-block';
 
 // ─── Batch deploy: several servers at once, never two deploys on one server ───
@@ -214,5 +214,45 @@ describe('port blocks when the protocols change', () => {
   });
   it('nothing moves when nothing clashes', () => {
     expect(respacePorts([row('a', 's1', 41000), row('b', 's1', 41011)], ALL).size).toBe(0);
+  });
+});
+
+// D1 (category hunt 4b): batch ports came from the batch's own rows only. Nodes already on that server must count,
+// each with its own block (old single-protocol nodes have 5 ports, multi-protocol ones their portCount), or row 1 on a
+// used server gets 41000 and the deploy refuses it with "Ports overlap".
+describe('nodes already on the server (D1)', () => {
+  const row = (id: string, host: string, nodePort: number) => ({ id, host, nodePort });
+  const node = (host: string, port: number, portCount?: number, extra: Record<string, unknown> = {}) =>
+    ({ target: 'remote' as const, host, port, ...(portCount === undefined ? {} : { portCount }), ...extra });
+
+  it('serverBlocks keeps remote nodes that hold their ports, each with its own block size', () => {
+    const blocks = serverBlocks([
+      node('S1', 41000),
+      node('s1', 41005, 11),
+      { target: 'local' as const, port: 41000 },
+      node('s1', 42000, undefined, { removalStage: 'close' }),
+      node('s1', 43000, undefined, { removalStage: 'stop' }),
+    ]);
+    expect(blocks).toEqual([
+      { host: 's1', port: 41000, size: 5 },
+      { host: 's1', port: 41005, size: 11 },
+      { host: 's1', port: 43000, size: 5 },
+    ]);
+  });
+  it('the first new row on a used server skips the node there, with that node\'s own block size', () => {
+    expect(nextPortForHost([], 5, [{ port: 41000, size: 5 }])).toBe(41005);
+    expect(nextPortForHost([], 5, [{ port: 41000, size: 11 }])).toBe(41015);
+    expect(nextPortForHost([], 11, [{ port: 41000, size: 5 }])).toBe(41011);
+    expect(nextPortForHost([41005], 5, [{ port: 41000, size: 5 }])).toBe(41010);
+  });
+  it('a row typed onto a node\'s ports is marked overlapping; another server is not', () => {
+    const existing = [{ host: 's1', port: 41000, size: 11 }];
+    expect([...overlappingRowIds([row('a', 'S1 ', 41010)], 5, existing)]).toEqual(['a']);
+    expect(overlappingRowIds([row('a', 's2', 41000), row('b', 's1', 41011)], 5, existing).size).toBe(0);
+  });
+  it('re-spacing moves a row off a node already on the server', () => {
+    const existing = [{ host: 's1', port: 41000, size: 5 }];
+    const moved = respacePorts([row('a', 's1', 41000), row('b', 's1', 41005)], 5, () => true, existing);
+    expect([...moved]).toEqual([['a', 41010]]);
   });
 });

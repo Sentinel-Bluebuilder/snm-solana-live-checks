@@ -1,4 +1,7 @@
-const ROW_TEXT = '.node-name-label, .row-text, .tbl-line, .tbl-sub';
+// Every text the interface cuts with an ellipsis slides to its full length (owner 2026-12-21: "full length
+// following our scroll structure"). The second line lists the places that cut text with their own rule.
+const ROW_TEXT = '.node-name-label, .row-text, .tbl-line, .tbl-sub, '
+  + '.dl-rate-unit, .dl-choice small, .dl-batch-summary, .er-leaders td, .er-table tbody td, .er-tx-cell .er-tx > span:first-child, .hz-wallet-account .hz-mono, .wl-tx-link span:first-child, .report-pair .er-card-b > .er-chart + :is(.sy-caption, .us-trend-note)';
 const REVEALED = 'data-name-revealed';
 const START_DELAY_MS = 350;
 const PIXELS_PER_MS = 0.045;

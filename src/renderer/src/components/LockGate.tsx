@@ -81,7 +81,7 @@ export function LockScreen() {
             <p className="ap-text">{t('Node removals, bond withdrawals and payouts wait until you unlock: they need your keys.')}</p>
             <PasswordField label={t('App password')} value={password} onChange={setPassword} autoFocus disabled={busy} />
             <div className="ap-error ap-slot" role="alert">{error && t(error)}</div>
-            <button type="submit" className="btn btn-primary w-full" disabled={!password || busy}>{busy ? t('Unlocking…') : t('Unlock')}</button>
+            <button type="submit" className="btn btn-primary w-full" disabled={!password || busy}>{busy ? t('Unlocking') : t('Unlock')}</button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => { setForgot(true); setError(''); }}>{t('Forgot password?')}</button>
           </form>
         )}

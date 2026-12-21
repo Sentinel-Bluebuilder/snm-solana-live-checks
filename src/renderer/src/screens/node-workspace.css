@@ -221,7 +221,7 @@ html[data-theme='light'] .workspace-reeded-flag { opacity: .35; }
 }
 .workspace-general > .node-profile-section,
 .workspace-general > .node-profile-operator {
-  background: var(--bg-card);
+  background: var(--card-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -803,7 +803,7 @@ html[data-theme='light'] .workspace-reeded-flag { opacity: .35; }
 .workspace-general[data-removing] > .node-removal { order: -3; min-width: 0; }
 .workspace-general[data-removing] > .node-profile-operator { order: -2; }
 .workspace-general[data-removing] > .node-access {
-  grid-column: 1 / -1; order: -1; background: var(--bg-card);
+  grid-column: 1 / -1; order: -1; background: var(--card-surface);
 }
 .workspace-general[data-removing] .node-access summary { padding: 12px 16px; }
 .workspace-general[data-removing] .node-access-fields { padding: 0 16px 16px; }

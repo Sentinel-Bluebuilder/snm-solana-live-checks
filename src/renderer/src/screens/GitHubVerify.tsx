@@ -119,7 +119,7 @@ const Loading = createContext(false);
 function Open({ width = 72 }: { width?: number }) {
   const loading = useContext(Loading);
   return loading
-    ? <span className="gv-ghost gv-moving" style={{ width }} role="img" aria-label={t('Loading…')} />
+    ? <span className="gv-ghost gv-moving" style={{ width }} role="img" aria-label={t('Loading')} />
     : <span className="gv-open">{t('Not checked')}</span>;
 }
 
@@ -244,7 +244,7 @@ function Chain({ r, openTab }: { r: VerifyReport; openTab: (tab: Tab) => void })
               }}>
                 <span className="gv-dot"><MIcon name={loading ? 'more_horiz' : STATE_ICON[state]} size={24} weight={300} /></span>
                 <span className="gv-link-title row-text">{t(STEP[s].title)}</span>
-                <span className="gv-link-state">{loading ? t('Checking…') : t(STATE[state])}</span>
+                <span className="gv-link-state">{loading ? t('Checking') : t(STATE[state])}</span>
               </button>
             </li>
           );
@@ -256,7 +256,7 @@ function Chain({ r, openTab }: { r: VerifyReport; openTab: (tab: Tab) => void })
           <div className="gv-evidence-content" ref={content} tabIndex={0} role="region" aria-labelledby="gv-evidence-title">
             <h3 id="gv-evidence-title">{t(STEP[step].about)}</h3>
             {!expanded && <div className="gv-evidence-copy">
-              <p>{loading ? t('Checking…') : t(CODE[proof.code])}</p>
+              <p>{loading ? t('Checking') : t(CODE[proof.code])}</p>
               {proof.detail && <p className="sy-mono gv-detail" dir="ltr">{proof.detail}</p>}
             </div>}
             <div id="gv-evidence-details" className="gv-extra-facts" hidden={!expanded}>
@@ -828,7 +828,7 @@ export function GitHubVerify() {
     <button type="button" className="btn btn-primary" disabled={busy} aria-describedby={descriptionId}
       onClick={() => void run(true)}>
       <MIcon name={rateLimited ? 'hourglass_top' : 'refresh'} size={14} style={rateLimited ? { color: 'var(--yellow)' } : undefined} />
-      {busy ? t('Checking…') : t('Check again')}
+      {busy ? t('Checking') : t('Check again')}
     </button>
   );
   const ci = r?.runs.filter((x) => x.name === 'CI') ?? [];
@@ -850,7 +850,7 @@ export function GitHubVerify() {
         <Warning tone="yellow" icon={warn.icon} title={t(warn.title)}
           body={warningBody || ''}>
           <a className="btn btn-secondary" href="https://www.githubstatus.com/" target="_blank" rel="noreferrer">{t('GitHub status')}</a>
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(true)}>{busy ? t('Checking…') : t('Try again')}</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(true)}>{busy ? t('Checking') : t('Try again')}</button>
         </Warning>
       )}
       {failed && !busy && (

@@ -28,7 +28,7 @@ main:has(.hp-page) { background: var(--bg-base); }
   padding: 10px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--hp-panel);
+  background: var(--card-surface);
 }
 .hp-browser {
   display: grid;
@@ -80,7 +80,8 @@ main:has(.hp-page) { background: var(--bg-base); }
   overflow: hidden;
   border: 1px solid var(--hp-blue-border);
   border-radius: var(--radius);
-  background: radial-gradient(ellipse at top left, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%), var(--hp-panel);
+  /* The page's main card: the one light (owner 2026-12-21, option 09). */
+  background: var(--card-surface-main);
 }
 .hp-guide-head::after {
   content: ''; position: absolute; inset: 0 8% auto; height: 1px; pointer-events: none;
@@ -94,7 +95,7 @@ main:has(.hp-page) { background: var(--bg-base); }
 .hp-guide-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  background: var(--hp-panel);
+  background: var(--card-surface);
   border: 1px solid var(--border-hover);
   border-radius: var(--radius);
 }
@@ -175,7 +176,7 @@ main:has(.hp-page) { background: var(--bg-base); }
 @container help-page (max-width: 660px) {
   .hp-layout { grid-template-columns: minmax(0, 1fr); }
   .hp-rail { display: contents; }
-  .hp-browser, .hp-references { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--hp-panel); }
+  .hp-browser, .hp-references { padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card-surface); }
   .hp-references { grid-row: 3; margin: 0; }
   .hp-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

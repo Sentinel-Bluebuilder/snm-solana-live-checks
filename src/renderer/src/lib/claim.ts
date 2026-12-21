@@ -60,7 +60,7 @@ export async function claimFrom(targets: readonly DeployedNode[]): Promise<boole
   if (!ok || !isCurrent()) return false;
 
   const progressId = pushToast({
-    title: targets.length === 1 ? t('Withdrawing from {claimable} node…', { claimable: targets.length }) : t('Withdrawing from {claimable} nodes…', { claimable: targets.length }),
+    title: targets.length === 1 ? t('Withdrawing from {claimable} node', { claimable: targets.length }) : t('Withdrawing from {claimable} nodes', { claimable: targets.length }),
     tone: 'info',
     durationMs: 120_000,
   });

@@ -107,14 +107,14 @@ export function ReceiptHistoryCheck({ id, open, onClose, range, end, nodeId, ava
       <div className="er-receipt-results">
           {progress ? <p role="status">{progress.total
             ? t('Checking node {count} of {total}', { count: count.format(Math.min(progress.checked + 1, progress.total)), total: count.format(progress.total) })
-            : t('Checking receipt history…')}
+            : t('Checking receipt history')}
             {progress.transactions && <small className="tbl-sub">{t('{read} of {total} transaction logs checked', {
               read: count.format(progress.transactions.read), total: count.format(progress.transactions.total),
             })}</small>}
           </p>
             : failed ? <p role="status">{t('Receipt history could not be checked. Try again.')}</p>
               : !result && <p>{t('Compare your saved payment receipts with transactions on Solana to find missing or different records.')}</p>}
-        {progress && <progress aria-label={t('Checking receipt history…')} max={progress.total || 1} value={progress.total ? progress.checked : undefined} />}
+        {progress && <progress aria-label={t('Checking receipt history')} max={progress.total || 1} value={progress.total ? progress.checked : undefined} />}
         {children}
         {result && <>
           <p role="status">{!result.nodes.length ? t('No nodes to check')

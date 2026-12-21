@@ -57,7 +57,7 @@ export function WalletHistory({ nodeId, unavailable = false }: { nodeId?: string
         key={nodeId ?? 'app'}
         events={events ?? []}
         nodeView={!!nodeId}
-        emptyMessage={unavailable ? t('No wallet yet') : error ? problem : events ? t('No wallet activity recorded yet.') : t('Loading activity…')}
+        emptyMessage={unavailable ? t('No wallet yet') : error ? problem : events ? t('No wallet activity recorded yet.') : t('Loading activity')}
         status={events?.length ? undefined : unavailable || error ? 'unavailable' : !events ? 'loading' : undefined}
       />
     </section>

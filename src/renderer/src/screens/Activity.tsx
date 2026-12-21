@@ -273,7 +273,7 @@ export function Activity({ scopeId, kinds, unavailable = false }: { scopeId?: st
         right={
           <button className="btn btn-secondary" onClick={() => void load()} disabled={loading}>
             <MIcon name="refresh" size={14} />
-            {loading ? t('Loading…') : t('Refresh')}
+            {loading ? t('Loading') : t('Refresh')}
           </button>
         }
       />}
@@ -299,7 +299,7 @@ export function Activity({ scopeId, kinds, unavailable = false }: { scopeId?: st
           </div>
           {scopeId ? <button className="btn btn-secondary" onClick={() => void load()} disabled={unavailable || loading}>
             <MIcon name="refresh" size={14} />
-            {loading ? t('Loading…') : t('Refresh')}
+            {loading ? t('Loading') : t('Refresh')}
           </button> : <label className="nd-protocol">
             <span>{t('Node')}</span>
             <select className="field-input name-select" title={nodeNameById.get(nodeId) ?? t('All nodes')} value={nodeId} onChange={(e) => setNodeId(e.target.value)}>
@@ -358,7 +358,7 @@ export function Activity({ scopeId, kinds, unavailable = false }: { scopeId?: st
                 <tr className="ac-status-row">
                   <td colSpan={columnCount}>
                     {loading ? (
-                      <div className="loading-state" role="status">{t('Loading activity…')}</div>
+                      <div className="loading-state" role="status">{t('Loading activity')}</div>
                     ) : failed && totalAll === 0 ? (
                       <div className="empty-state" role="alert">
                         <MIcon name="error" size={24} />

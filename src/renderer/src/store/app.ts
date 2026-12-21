@@ -647,24 +647,9 @@ export const useApp = create<AppState>((set, get) => ({
   systemLive: true,
   systemReporting: true,
   systemStats: null,
-  setSystemLive: (systemLive) => {
-    const prev = get().systemLive;
-    set({ systemLive });
-    if (systemLive === prev) return;
-    if (systemLive) {
-      void window.api.system.startLiveStats().catch((e: unknown) => {
-        get().pushToast({
-          title: t('Live Specs unavailable'),
-          body: e instanceof Error ? e.message : String(e),
-          tone: 'error',
-        });
-        set({ systemLive: false });
-      });
-    } else {
-      void window.api.system.stopLiveStats().catch(() => {});
-      set({ systemStats: null });
-    }
-  },
+  // The 1 s sampler runs only while the System page is shown in a visible window (System.tsx starts and stops it):
+  // before, bootstrap started it for the whole run, one main-process reading and one push to the page every second.
+  setSystemLive: (systemLive) => set(systemLive ? { systemLive } : { systemLive, systemStats: null }),
   setSystemReporting: (systemReporting) => set({ systemReporting }),
 
   bootstrap: async () => {
@@ -816,19 +801,10 @@ export const useApp = create<AppState>((set, get) => ({
       );
       subscriptions.push(window.api.settings.onChanged((settings) => set({ settings })));
 
-      // Live system stats — subscribe at bootstrap so the sampler keeps
-      // running across screen navigation. Default-on per Manifesto: the
-      // System page should already be sampling when the user opens it.
+      // Live system stats: the readings land here; the System page starts the sampler while it is shown.
       subscriptions.push(
         window.api.system.onLiveStats((s) => set({ systemStats: s })),
       );
-      if (get().systemLive) {
-        void window.api.system.startLiveStats().catch((e: unknown) => {
-          // eslint-disable-next-line no-console
-          console.warn('[bootstrap] startLiveStats failed', e);
-          set({ systemLive: false });
-        });
-      }
 
       // CLI session — subscribe once at bootstrap so events accumulate across
       // screen navigation. The CLI screen reads from store.cliOutput and never

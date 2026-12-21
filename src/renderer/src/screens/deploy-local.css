@@ -121,7 +121,7 @@
 .dl-choice-warning { display: inline-flex; flex: none; margin-inline-start: auto; outline: none; }
 .dl-key-blocked { display: grid; gap: 4px; color: var(--text-muted); }
 .dl-key-blocked strong { color: var(--warn); font-weight: 500; }
-.dl-batch-key { container-type: inline-size; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-card); }
+.dl-batch-key { container-type: inline-size; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card-surface); }
 @container (max-width: 430px) { .dl-node-key .dl-choices { grid-template-columns: 1fr; } }
 .dl-choice {
   position: relative;
@@ -432,7 +432,7 @@ html[data-theme='light'] .dl-choice-mark {
   container-type: inline-size;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: linear-gradient(105deg, var(--accent-dim), transparent 34%), var(--bg-card);
+  background: var(--card-surface);
 }
 .batch-toolbar-row {
   display: grid;
@@ -620,7 +620,7 @@ main > div:has(> .dl-workspace) { height: 100%; }
 .dl-work-form, .dl-context { display: grid; align-self: stretch; min-height: 0; min-width: 0; }
 .dl-work-form { grid-column: span 8; grid-template-rows: minmax(0, 1fr) auto; }
 .dl-work-columns > .dl-work-form {
-  background: radial-gradient(ellipse at 0 0, var(--accent-dim), transparent 42%), var(--bg-card-solid);
+  background: var(--card-surface-main);
 }
 .dl-work-form > .dl-body, .dl-context-body {
   min-height: 0;

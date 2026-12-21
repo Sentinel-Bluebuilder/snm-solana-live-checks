@@ -128,7 +128,7 @@
   overflow: hidden;
   text-align: start;
   color: var(--text);
-  background: var(--bg-card);
+  background: var(--card-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   cursor: pointer;
@@ -300,7 +300,7 @@
   align-items: center;
   gap: 14px;
   padding: 14px 16px 14px 14px;
-  background: var(--bg-card);
+  background: var(--card-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }

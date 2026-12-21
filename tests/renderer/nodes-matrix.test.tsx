@@ -99,7 +99,7 @@ it('keeps the same table and page-size setting through loading, failure and a co
   await list([]);
   const table = screen.getByRole('table');
   const sizes = screen.getByRole('group', { name: 'Rows per page' });
-  expect(within(table).getByText('Loading…')).toBeTruthy();
+  expect(within(table).getByText('Loading')).toBeTruthy();
   expect((screen.getByRole('button', { name: 'Next page' }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(within(sizes).getByRole('button', { name: '25' }));
   act(() => useApp.setState({ nodesReadFailed: true }));
@@ -670,7 +670,7 @@ describe('E6: Reconnect servers', () => {
     await run();
     expect(screen.getByText(/2 waiting/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    expect((screen.getByRole('button', { name: 'Stopping…' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Stopping' }) as HTMLButtonElement).disabled).toBe(true);
     await act(async () => answer(ok('h1')));
     await settle();
     expect(api.nodes.adoptHost.mock.calls.map((call) => call[0].host)).toEqual(['h1']);

@@ -11,7 +11,7 @@ export function ClaimButton({ amount, busy = false, disabled = false, singleNode
   title?: string;
   onClick: () => void;
 }) {
-  const label = busy ? t('Withdrawing…') : singleNode ? t('Withdraw') : t('Claim all');
+  const label = busy ? t('Withdrawing') : singleNode ? t('Withdraw') : t('Claim all');
   const visibleAmount = busy || singleNode ? undefined : amount;
 
   return (

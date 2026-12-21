@@ -139,7 +139,7 @@ export function Settings() {
             <button type="button" className="btn btn-secondary" onClick={() => void refreshSettings()}>{t('Try again')}</button>
           </div></div>
         ) : (
-          <div className="card loading-region data-panel data-state" role="status" aria-busy="true">{t('Loading…')}</div>
+          <div className="card loading-region data-panel data-state" role="status" aria-busy="true">{t('Loading')}</div>
         )}
       </div>
     );
@@ -219,7 +219,7 @@ export function Settings() {
   }
   const format = (value: number) => value.toLocaleString(intlLocale());
   const inventoryMessage = nodesReadFailed ? t('The node list could not be read')
-    : nodes.length ? undefined : !wallet?.address ? t('No wallet yet') : !nodesRead ? t('Loading…') : undefined;
+    : nodes.length ? undefined : !wallet?.address ? t('No wallet yet') : !nodesRead ? t('Loading') : undefined;
   const inventoryNotice = inventoryMessage && (
     <div className="settings-footnote settings-inventory-status" role={nodesReadFailed ? 'alert' : 'status'}>
       <span>{inventoryMessage}</span>
@@ -250,7 +250,7 @@ export function Settings() {
             )}
             <button className="btn btn-primary" onClick={save} disabled={!canSave} title={saveBlocked}>
               <MIcon name="check" size={14} />
-              {saving ? t('Saving…') : t('Save changes')}
+              {saving ? t('Saving') : t('Save changes')}
             </button>
           </>
         }
@@ -667,7 +667,7 @@ function RpcEndpoints({
             title={t('Ask each endpoint whether it answers')}
           >
             <MIcon name="network_check" size={14} />
-            {checking ? t('Checking…') : t('Check now')}
+            {checking ? t('Checking') : t('Check now')}
           </button>
         </div>
       </header>
