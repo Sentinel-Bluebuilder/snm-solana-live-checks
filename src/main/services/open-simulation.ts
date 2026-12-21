@@ -52,6 +52,8 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
   const args = process.defaultApp ? [app.getAppPath()] : [];
   // The worker draws nothing and only answers data reads: one process, no GPU or network child (~245 MB less).
   const lean = ['--in-process-gpu', '--disable-gpu', '--enable-features=NetworkServiceInProcess2'];
+  // A Linux host without a usable sandbox runs the app with --no-sandbox; the worker dies at start-up without it.
+  if (app.commandLine.hasSwitch('no-sandbox')) lean.push('--no-sandbox');
   const worker = spawn(process.execPath, [...args, ...lean, '--node-manager-simulation', '--user-data-dir=' + profile], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true, serialization: 'advanced',
     env: { ...process.env, SNM_SIM_DATASET: dataset },
