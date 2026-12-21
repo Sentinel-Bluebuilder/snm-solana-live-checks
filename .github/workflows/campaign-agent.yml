@@ -29,8 +29,7 @@ jobs:
     name: which agent
     runs-on: ubuntu-latest
     outputs:
-      os: ${{ steps.p.outputs.os }}
-      runner: ${{ steps.p.outputs.runner }}
+      agents: ${{ steps.p.outputs.agents }}
     steps:
       - id: p
         env:
@@ -38,40 +37,54 @@ jobs:
           IN_OS: ${{ inputs.os }}
           WR_NAME: ${{ github.event.workflow_run.name }}
           WR_CONC: ${{ github.event.workflow_run.conclusion }}
+          WR_ID: ${{ github.event.workflow_run.id }}
           BOT: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
         run: |
           # No token, or agents off: decided here, before an OS runner is taken. A wake-up then ends green with a notice.
-          if [ -z "$BOT" ]; then echo "::notice::CAMPAIGN_BOT_TOKEN is not set: agents cannot reach the private repo, no session"; echo "os=" >> "$GITHUB_OUTPUT"; exit 0; fi
+          none() { echo "::notice::$1"; echo "agents=[]" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ -n "$BOT" ] || none "CAMPAIGN_BOT_TOKEN is not set: agents cannot reach the private repo, no session"
+          repo=Sentinel-Bluebuilder/sentinel-node-manager-solana
+          file() { GH_TOKEN="$BOT" gh api "repos/$repo/contents/$1" --jq .content | base64 -d; }
           if [ "$EV" = workflow_run ]; then
-            gate=$(GH_TOKEN="$BOT" gh api repos/Sentinel-Bluebuilder/sentinel-node-manager-solana/contents/memory/CAMPAIGN.md --jq .content | base64 -d | grep -c '^agents: on' || true)
-            if [ "$gate" != 1 ]; then echo "::notice::agents are switched off in memory/CAMPAIGN.md: no session"; echo "os=" >> "$GITHUB_OUTPUT"; exit 0; fi
+            [ "$(file memory/CAMPAIGN.md | grep -c '^agents: on' || true)" = 1 ] || none "agents are switched off in memory/CAMPAIGN.md: no session"
           fi
-          os=""
-          if [ "$EV" = workflow_dispatch ]; then os="$IN_OS"
-          elif [ "$WR_NAME" = "Campaign lanes" ]; then os=linux
-          # Green CI wakes it too: it waits on green to cut the rc (12-21, a green run woke nobody).
-          elif [ "$WR_NAME" = CI ] && [ "$WR_CONC" != cancelled ]; then os=linux
+          oses=""
+          if [ "$EV" = workflow_dispatch ]; then oses="$IN_OS"
+          elif [ "$WR_CONC" != cancelled ]; then
+            # Linux judges every finished CI and lanes run (green too: it waits on green to cut the rc).
+            oses=linux
+            # Windows and Mac wake when their state file waits on this very run (12-21: they slept on a finished run).
+            for o in windows mac; do
+              if file "memory/campaign/state-$o.md" | grep -E '^NEXT:' | grep -q "$WR_ID"; then oses="$oses $o"; fi
+            done
           fi
-          case "$os" in
-            linux) r=ubuntu-24.04 ;; windows) r=windows-2025 ;; mac) r=macos-15-intel ;; *) r="" ;;
-          esac
-          echo "os=$os" >> "$GITHUB_OUTPUT"; echo "runner=$r" >> "$GITHUB_OUTPUT"
-          echo "agent: ${os:-none}"
+          json="["
+          for o in $oses; do
+            case "$o" in linux) r=ubuntu-24.04 ;; windows) r=windows-2025 ;; mac) r=macos-15-intel ;; *) continue ;; esac
+            json="$json{\"os\":\"$o\",\"runner\":\"$r\"},"
+          done
+          json="${json%,}]"
+          echo "agents=$json" >> "$GITHUB_OUTPUT"
+          echo "agents: $json"
 
   agent:
-    name: agent ${{ needs.pick.outputs.os }}
+    name: agent ${{ matrix.os }}
     needs: pick
-    if: needs.pick.outputs.os != ''
-    runs-on: ${{ needs.pick.outputs.runner }}
+    if: needs.pick.outputs.agents != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.pick.outputs.agents) }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 300
     concurrency:
-      group: campaign-agent-${{ needs.pick.outputs.os }}
+      group: campaign-agent-${{ matrix.os }}
       cancel-in-progress: false
     defaults:
       run:
         shell: bash
     env:
-      AGENT_OS: ${{ needs.pick.outputs.os }}
+      AGENT_OS: ${{ matrix.os }}
     steps:
       - name: Private repo checkout (code + memory)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,7 +130,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GH_TOKEN: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
           AGENT_SPENT: ${{ steps.budget.outputs.spent }}
-          OS_NAME: ${{ needs.pick.outputs.os }}
+          OS_NAME: ${{ matrix.os }}
           TRIGGER: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
           NOTE: ${{ inputs.note }}
         run: |

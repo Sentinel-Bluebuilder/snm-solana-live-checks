@@ -10,6 +10,7 @@ import type { DeployedNode, DockerDiskSpace, DockerOverview } from '../../../sha
 import { ContainerIllustration } from './ContainerIllustration';
 import './system.css';
 import { intlLocale, rich, t } from '../i18n';
+import { useEvery } from '../lib/every';
 
 const REFRESH_MS = 5000;
 
@@ -55,11 +56,7 @@ export function ManageDocker() {
     }
   }, []);
 
-  useEffect(() => {
-    void load();
-    const timer = window.setInterval(() => void load(), REFRESH_MS);
-    return () => window.clearInterval(timer);
-  }, [load]);
+  useEvery(() => void load(), REFRESH_MS);
 
   const onForceQuit = async () => {
     const ok = await confirm({

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EarningsNodeRow, EarningsRange, EarningsSplit, EarningsSummary, Payout } from '../../../shared/types';
 import type { UsageNodeRow, UsageQuery, UsageSummary } from '../../../shared/usage';
+import { every } from './every';
 import { keepAnswer, keptAnswer } from './kept-answers';
 import { onNodeRead } from './node-read';
 import { clean } from './usage-view';
@@ -11,18 +12,18 @@ import { clean } from './usage-view';
 
 const EVERY_MS = 60_000;
 
-/** Reads now, and again a minute after the last automatic read: a read set off by a status update restarts the minute. */
+/** Reads now, and again a minute after the last automatic read: a read set off by a status update restarts the minute.
+ *  Nobody looking: at the away pace (lib/every.ts). */
 function keepReading(reload: () => void, listen: (run: () => void) => () => void): () => void {
-  let every: number | undefined;
+  const loop = every(reload, EVERY_MS);
   const run = () => {
-    window.clearInterval(every);
-    every = window.setInterval(reload, EVERY_MS);
+    loop.restart();
     reload();
   };
-  run();
+  reload();
   const stop = listen(run);
   return () => {
-    window.clearInterval(every);
+    loop.stop();
     stop();
   };
 }

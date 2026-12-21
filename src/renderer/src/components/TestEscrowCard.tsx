@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useKeptState } from '../lib/kept-answers';
 import { MIcon } from './MIcon';
 import { InfoTip } from './InfoTip';
 import { useApp } from '../store/app';
 import { fmtDayTime, fmtDVPNExact } from '../lib/format';
 import { intlLocale, msg, t } from '../i18n';
+import { useEvery } from '../lib/every';
 
 type Status = Awaited<ReturnType<typeof window.api.nodes.testEscrow>>;
 
@@ -23,11 +24,7 @@ export function TestEscrowCard() {
     void window.api.nodes.testEscrow().then(setSt, (err: unknown) => console.warn('test escrow status failed', err));
   }, []);
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
-  }, [load]);
+  useEvery(load, 30_000);
 
   if (!st || (st.channels === 0 && !st.refundPending && !st.lastError)) return null;
 

@@ -1355,6 +1355,54 @@ export interface PastMove {
 }
 
 /** Nodes read on this computer whose history from before is not on record yet, with the time of their first reading. */
+/**
+ * The moves of node-key transactions already read (`past_tx:<sig>`, [] for one without moves). A finished
+ * transaction never changes, so it is fetched from the chain once, also when the rest of its history was not.
+ */
+export function pastTxRead(sigs: readonly string[]): Map<string, PastMove[]> {
+  const out = new Map<string, PastMove[]>();
+  const handle = db();
+  if (!handle || !sigs.length) return out;
+  try {
+    for (let i = 0; i < sigs.length; i += 500) {
+      const part = sigs.slice(i, i + 500);
+      const rows = handle.prepare(`SELECT key, value FROM earn_meta WHERE key IN (${part.map(() => '?').join(',')})`).all(...part.map((s) => `past_tx:${s}`)) as Array<{ key: string; value: string }>;
+      for (const r of rows) out.set(r.key.slice('past_tx:'.length), JSON.parse(r.value) as PastMove[]);
+    }
+  } catch (err) {
+    log.debug('read node-key transactions not listed', { err: (err as Error).message });
+  }
+  return out;
+}
+
+/** Keep what was read of these transactions, in one write. */
+export function keepPastTx(read: ReadonlyArray<[sig: string, moves: PastMove[]]>): void {
+  const handle = db();
+  if (!handle || !read.length) return;
+  try {
+    const put = handle.prepare('INSERT OR REPLACE INTO earn_meta (key, value) VALUES (?, ?)');
+    handle.transaction(() => {
+      for (const [sig, moves] of read) put.run(`past_tx:${sig}`, JSON.stringify(moves));
+    })();
+  } catch (err) {
+    log.debug('read node-key transactions not kept, read again later', { err: (err as Error).message });
+  }
+}
+
+/** Looks at a node's history so far that left something unread (1, 2, …). */
+export function pastTry(nodeId: string): number {
+  const handle = db();
+  if (!handle) return 1;
+  try {
+    const n = Number(metaGet(handle, `past_tries:${nodeId}`) ?? 0) + 1;
+    metaSet(handle, `past_tries:${nodeId}`, String(n));
+    return n;
+  } catch (err) {
+    log.debug('node history look not counted', { err: (err as Error).message });
+    return 1;
+  }
+}
+
 export function pastNotRead(ids: readonly string[]): Array<{ id: string; firstAt: number }> {
   const handle = db();
   if (!handle) return [];

@@ -33,6 +33,28 @@ vi.mock('electron', () => ({
 const store = { nodes: [] as unknown[], events: [] as unknown[] };
 vi.mock('../../src/main/services/store', () => ({ readStore: async () => store }));
 vi.mock('../../src/main/services/chain-read', () => ({ readProgramParams: async () => ({ feeBps: 200 }) }));
+// The chain, counted: the history of the node key and each of its transactions.
+const chainFake = {
+  sigs: [] as Array<{ signature: string; blockTime: number; err: null }>,
+  txs: new Map<string, ParsedTransactionWithMeta | null>(),
+  txCalls: 0,
+  sigCalls: 0,
+};
+vi.mock('../../src/main/services/solana-client', () => ({
+  RPC_QUERY_TIMEOUT_MS: 1000,
+  withRpcTimeout: (fn: () => Promise<unknown>) => fn(),
+  withRetry: (fn: () => Promise<unknown>) => fn(),
+  connection: async () => ({
+    getSignaturesForAddress: async () => {
+      chainFake.sigCalls++;
+      return chainFake.sigs;
+    },
+    getParsedTransaction: async (sig: string) => {
+      chainFake.txCalls++;
+      return chainFake.txs.get(sig) ?? null;
+    },
+  }),
+}));
 
 const PROGRAM = 'J52dyXW3a6mkatvrQct3fo6dA9vqUtcsdBt5gGqrTBXs';
 const MINT = 'Hen2LVP6KooGaXEvdSyCHWghsEY4gLLn7wix8z6zHFSa';
@@ -151,5 +173,72 @@ describeLedger('filing the earlier history', () => {
     const e = await import('../../src/main/services/earnings');
     expect(e.pastNotRead([node.id])).toEqual([]);
     expect(e.recordPastMoves(node.id, history, true)).toBe(0);
+  });
+});
+
+describeLedger('reading the history from the chain', () => {
+  const T0 = Math.floor((NOW - 30 * DAY) / 1000);
+  const OP = 'So11111111111111111111111111111111111111112'; // a real address: the history is read by it
+  function history(n: number, missing: string[] = []): void {
+    chainFake.sigs = [];
+    chainFake.txs.clear();
+    for (let i = 0; i < n; i++) {
+      const sig = `t${i}`;
+      chainFake.sigs.push({ signature: sig, blockTime: T0 + i * 60, err: null });
+      if (missing.includes(sig)) continue;
+      chainFake.txs.set(sig, i % 2 === 0
+        ? tx({ pre: [[1, VAULT, 1_000], [2, OP, 0]], post: [[1, VAULT, 0], [2, OP, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time: T0 + i * 60 })
+        : tx({ pre: [[2, OP, 1_000]], post: [[2, OP, 0], [3, WALLET, 1_000]], time: T0 + i * 60 }));
+    }
+    chainFake.txCalls = 0;
+    chainFake.sigCalls = 0;
+  }
+
+  it('a second look fetches only the transaction that was missing, and files the same totals', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    history(20, ['t7']);
+    await pw.readPastOf(node.id, OP, NOW);
+    expect(chainFake.txCalls).toBe(20);
+    expect(e.pastNotRead([node.id]).map((n) => n.id)).toEqual([node.id]);
+    const earnedFirst = e.lifetimeEarned(node.id);
+
+    chainFake.txs.set('t7', tx({ pre: [[2, OP, 1_000]], post: [[2, OP, 0], [3, WALLET, 1_000]], time: T0 + 7 * 60 }));
+    chainFake.txCalls = 0;
+    await pw.readPastOf(node.id, OP, NOW);
+    expect(chainFake.txCalls).toBe(1); // was 20: the whole history again
+    expect(e.pastNotRead([node.id])).toEqual([]);
+    expect(e.lifetimeEarned(node.id)).toBe(earnedFirst);
+    expect(e.lifetimeEarned(node.id)).toBe(10 * 1_000);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(10);
+  });
+
+  it('a transaction the server no longer has stops being asked for after 5 looks', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    history(50, ['t3']);
+    let calls = 0;
+    for (let look = 1; look <= 8; look++) {
+      chainFake.txCalls = 0;
+      if (e.pastNotRead([node.id]).length) await pw.readPastOf(node.id, OP, NOW);
+      calls += chainFake.txCalls;
+    }
+    expect(calls).toBe(50 + 4); // 50 once, then only the missing one, 4 more looks; was 8 x 50 = 400 and never ending
+    expect(e.pastNotRead([node.id])).toEqual([]);
+    expect(e.lifetimeEarned(node.id)).toBe(25 * 1_000);
+  });
+
+  it('the same answers as reading everything in one look', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    history(30);
+    await pw.readPastOf(node.id, OP, NOW);
+    expect(chainFake.txCalls).toBe(30);
+    expect(e.lifetimeEarned(node.id)).toBe(15 * 1_000);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(15);
+    expect(e.pastNotRead([node.id])).toEqual([]);
   });
 });

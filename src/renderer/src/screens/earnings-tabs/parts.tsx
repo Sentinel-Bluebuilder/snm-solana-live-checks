@@ -117,10 +117,11 @@ export interface Read<T> {
 }
 
 export { forgetKeptAnswers, keepAnswer, keptAnswer } from '../../lib/kept-answers';
+import { every } from '../../lib/every';
 import { keepAnswer, keptAnswer } from '../../lib/kept-answers';
 
 /**
- * Reads now, once a minute, and after changes. The last answer stays on screen while the next one loads. `read` must
+ * Reads now, once a minute (at the away pace while nobody looks, lib/every.ts), and after changes. The last answer stays on screen while the next one loads. `read` must
  * be stable. With `cacheKey` (every input of the read in it), a remount starts from the last answer of that key.
  */
 export function useRead<T>(read: () => Promise<T>, cacheKey?: string): Read<T> {
@@ -149,7 +150,7 @@ export function useRead<T>(read: () => Promise<T>, cacheKey?: string): Read<T> {
   }, [read]);
   useEffect(() => {
     reload();
-    const every = window.setInterval(reload, 60_000);
+    const loop = every(reload, 60_000);
     let soon: number | undefined;
     const off = window.api.events.onChanged(() => {
       window.clearTimeout(soon);
@@ -157,7 +158,7 @@ export function useRead<T>(read: () => Promise<T>, cacheKey?: string): Read<T> {
     });
     return () => {
       request.current++;
-      window.clearInterval(every);
+      loop.stop();
       window.clearTimeout(soon);
       off();
     };

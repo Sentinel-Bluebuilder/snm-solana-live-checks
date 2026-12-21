@@ -22,6 +22,7 @@ import type { AppSettings, ChainHealth, DeployedNode } from '../../../shared/typ
 import './system.css';
 import './settings.css';
 import { intlLocale, type Msg, msg, t } from '../i18n';
+import { every } from '../lib/every';
 
 type SettingsSection = NonNullable<Extract<Route, { name: 'settings' }>['section']>;
 const SECTIONS: { id: SettingsSection; label: Msg }[] = [
@@ -105,12 +106,7 @@ export function Settings() {
   }, [settings, refreshSettings, checkEndpoints]);
 
   const checkEverySec = settings?.rpcCheckIntervalSec ?? POLL_JOBS.rpc.def;
-  useEffect(() => {
-    const id = setInterval(() => {
-      if (!document.hidden) void checkEndpoints();
-    }, checkEverySec * 1000);
-    return () => clearInterval(id);
-  }, [checkEndpoints, checkEverySec]);
+  useEffect(() => every(() => void checkEndpoints(), checkEverySec * 1000).stop, [checkEndpoints, checkEverySec]);
 
   // Saved settings can change while this page is open (command line, another screen): the new values
   // show at once and only the fields edited here stay as edited.

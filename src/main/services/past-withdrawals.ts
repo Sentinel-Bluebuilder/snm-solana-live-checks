@@ -1,10 +1,11 @@
 import { PublicKey, type ConfirmedSignatureInfo, type ParsedTransactionWithMeta } from '@solana/web3.js';
 import { isLocked } from './app-password';
 import { MINT, PROGRAM_ID } from './chain';
-import { pastNotRead, recordPastMoves, type PastMove } from './earnings';
+import { keepPastTx, pastNotRead, pastTry, pastTxRead, recordPastMoves, type PastMove } from './earnings';
 import { log } from './logger';
 import { connection, withRetry, withRpcTimeout, RPC_QUERY_TIMEOUT_MS } from './solana-client';
 import { readStore } from './store';
+import { limitConcurrency } from './validate';
 
 /**
  * Earnings withdrawn before this computer knew the node. A node recovered from the chain or from a server is read
@@ -20,6 +21,11 @@ const PAGE = 1000;
 const MOST = 3000;
 /** One look at most this often: the history is read only for nodes new to this computer. */
 const EVERY_MS = 10 * 60_000;
+
+/** Looks at a history with transactions the server did not give before those are left out. */
+const TRIES = 5;
+/** Transactions asked for at once, in the background lane: the gateway paces them to the server's limit. */
+const oneAtATime = limitConcurrency(3);
 
 let busy = false;
 let lastRun = 0;
@@ -85,29 +91,42 @@ async function signaturesBefore(address: string, before: number): Promise<{ sigs
   }
 }
 
-/** Read the history of one node key and file it. Returns the rows added. */
+/**
+ * Read the history of one node key and file it. Returns the rows added.
+ * Each transaction is fetched once (earnings.ts `keepPastTx`): a later look fetches only the ones still missing and
+ * files the whole history again from what is kept, so payouts are still held to what was earned before them.
+ * After `TRIES` looks a transaction the server no longer has (old devnet blocks are dropped) is left out for good,
+ * instead of reading the whole history again every 10 minutes forever. A key over `MOST` transactions has its
+ * oldest left out by design: that history counts as read too.
+ */
 export async function readPastOf(nodeId: string, operator: string, firstAt: number): Promise<number> {
-  const { sigs, complete } = await signaturesBefore(operator, firstAt);
-  const moves: PastMove[] = [];
-  let whole = complete;
-  for (const s of sigs) {
+  const { sigs } = await signaturesBefore(operator, firstAt);
+  const kept = pastTxRead(sigs.map((s) => s.signature));
+  const fresh: Array<[string, PastMove[]]> = [];
+  let missing = 0;
+  await Promise.all(sigs.filter((s) => !kept.has(s.signature)).map((s) => oneAtATime(async () => {
     try {
       const tx = await withRetry(
         () => withRpcTimeout(async () => (await connection()).getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 1 }), RPC_QUERY_TIMEOUT_MS, 'node key transaction'),
         'node key transaction',
       );
       if (!tx) {
-        whole = false;
-        continue;
+        missing++;
+        return;
       }
-      moves.push(...movesOfTx(tx, operator, s.signature));
+      fresh.push([s.signature, movesOfTx(tx, operator, s.signature)]);
     } catch (err) {
-      whole = false;
+      missing++;
       log.debug('node key transaction unreadable, read again later', { nodeId, sig: s.signature, err: (err as Error).message });
     }
-  }
+  })));
+  keepPastTx(fresh);
+  const moves = [...[...kept.values()].flat(), ...fresh.flatMap(([, m]) => m)];
+  const tries = missing ? pastTry(nodeId) : 0;
+  const whole = missing === 0 || tries >= TRIES;
+  if (missing && whole) log.warn('earlier withdrawals: transactions the server no longer has are left out', { nodeId, missing, transactions: sigs.length });
   const added = recordPastMoves(nodeId, moves, whole);
-  if (added) log.info('earlier withdrawals filed', { nodeId, transactions: sigs.length, added, complete: whole });
+  if (added || fresh.length) log.info('earlier withdrawals filed', { nodeId, transactions: sigs.length, fetched: fresh.length, added, complete: whole });
   return added;
 }
 
