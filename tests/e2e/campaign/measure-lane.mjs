@@ -55,7 +55,9 @@ const NETWORK_MIN = Number(opt('network-min', '10'));
 const COLD_MIN = Number(opt('cold-min', '3'));
 const PORT = Number(opt('port', '47000'));
 const VARIANT = opt('variant', 'one');
-const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : '1'));
+// many: the phases of `one` with 4 nodes (the lane cap is 5 tDVPN: 4 bonds + sessions), to see what each node adds.
+const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : VARIANT === 'many' ? '4' : '1'));
+const BASIC = VARIANT === 'one' || VARIANT === 'full' || VARIANT === 'many';
 const SSH_USER = opt('ssh-user');
 const SSH_KEY = opt('ssh-key');
 /** Scripts of lanes.yml: stop the app cleanly, start it (new), start the old app on the same profile. */
@@ -515,7 +517,7 @@ if (!online) {
   process.exit(1);
 }
 
-if (VARIANT === 'one' || VARIANT === 'full') {
+if (BASIC) {
   await phase('looking', () => lookAround(LOOKING_MIN));
 }
 
@@ -526,7 +528,7 @@ if (VARIANT !== 'history') {
   });
 }
 
-if (VARIANT === 'one' || VARIANT === 'full') {
+if (BASIC) {
   await phase('collect', async () => {
     await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
     await hold(COLLECT_MIN, true);
@@ -585,7 +587,7 @@ if (VARIANT === 'full') {
   }
 }
 
-if (VARIANT === 'one' || VARIANT === 'full') {
+if (BASIC) {
   await phase('away', async () => {
     await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
     await hold(AWAY_MIN, false);
@@ -613,7 +615,7 @@ async function coldStart() {
     return `opened again on the same profile, ${COLD_MIN} min on the overview`;
   });
 }
-if (VARIANT === 'one' || VARIANT === 'full') await coldStart();
+if (BASIC) await coldStart();
 
 // ─── soak: hours with nobody there ───
 if (VARIANT === 'soak') {

@@ -39,7 +39,7 @@ on:
         type: string
         default: '{}'
       variant:
-        description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there). Both sides of a pair run the same.'
+        description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there), many (4 nodes, the phases of one). Both sides of a pair run the same.'
         type: string
         default: one
       menu:
