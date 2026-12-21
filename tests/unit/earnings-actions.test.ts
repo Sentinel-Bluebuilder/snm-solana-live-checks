@@ -86,6 +86,9 @@ const inRange = (range: EarningsRange) => PLAN.filter(([, ago]) => ago < DAYS[ra
 async function fill() {
   store.verifiedNodeWallets = Object.fromEntries([LOCAL, CLOUD, FORMULA].map(({ id }) => [id, store.wallet.address]));
   const e = await load();
+  // Nothing here is about power loss: without fsync each of the ~60 fixtures skips a WAL checkpoint fsync on
+  // close (as in usage-first-seen.test.ts). Writes, checkpoint and the reads afterwards are unchanged.
+  (await import('../../src/main/services/metrics')).getDB()?.pragma('synchronous = OFF');
   const held = new Map<string, number>();
   for (const n of [LOCAL, CLOUD, FORMULA]) e.recordReading(n, NOW - 201 * DAY, 0);
   for (const [node, ago, earned, paid] of PLAN) {

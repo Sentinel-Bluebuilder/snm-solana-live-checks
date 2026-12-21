@@ -55,6 +55,9 @@ let tmp: string;
 const load = async () => {
   const usage = await import('../../src/main/services/usage');
   await usage.prepareUsage();
+  // Nothing here is about power loss. On the Windows runner the commit of the 400-session import checkpoints the
+  // WAL with fsyncs (1.8 of the 2.5 s the import took); as in usage-first-seen.test.ts, the writes stay the same.
+  (await import('../../src/main/services/metrics')).getDB()?.pragma('synchronous = OFF');
   return usage;
 };
 const query = (over: object = {}) => ({ range: '30d' as const, split: 'payment' as const, measure: 'data' as const, filter: {}, ...over });

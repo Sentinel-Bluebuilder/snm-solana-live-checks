@@ -45,6 +45,10 @@ const metrics = () => import('../../src/main/services/metrics');
 const load = async () => {
   const u = await import('../../src/main/services/usage');
   await u.prepareUsage();
+  // Nothing here is about power loss. On the Windows runner each close checkpoints the WAL with an fsync of
+  // ~200 ms, and the ~100 restarts of the random series took 24 of its 42 s; without fsync it runs in 13 s.
+  // The writes, the checkpoint on close and the file read afterwards are unchanged.
+  (await metrics()).getDB()?.pragma('synchronous = OFF');
   return u;
 };
 type Usage = Awaited<ReturnType<typeof load>>;

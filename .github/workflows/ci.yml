@@ -37,6 +37,12 @@ jobs:
         run: |
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
           Add-MpPreference -ExclusionProcess 'node.exe' -ErrorAction Stop
+          # The exclusions alone still leave npm ci at 3-3.5 min here (6 runs 12-21) against 43 s on a campaign
+          # runner where real-time scanning is off (the native builds' compiler and linker are not node.exe).
+          # The runner is thrown away after the job. Print the state so the log shows whether this took.
+          Write-Host "real-time before: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
+          Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Continue
+          Write-Host "real-time after: $((Get-MpComputerStatus).RealTimeProtectionEnabled)"
 
       - run: npm ci
 
