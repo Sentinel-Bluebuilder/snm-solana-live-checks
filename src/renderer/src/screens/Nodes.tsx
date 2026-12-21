@@ -376,7 +376,7 @@ export function Nodes() {
 
     setBulkRunning(mode);
     const progressId = pushToast({
-      title: mode === 'start' ? t('Starting {targets} nodes…', { targets: targets.length }) : t('Stopping {targets} nodes…', { targets: targets.length }),
+      title: mode === 'start' ? t('Starting {targets} nodes', { targets: targets.length }) : t('Stopping {targets} nodes', { targets: targets.length }),
       tone: 'info',
       durationMs: 60_000,
     });
@@ -498,7 +498,7 @@ export function Nodes() {
                 title={t('Find nodes your wallet funded that are missing from this list.')}
               >
                 <MIcon name={scanning ? 'hourglass_top' : 'restore'} size={14} />
-                {scanning ? t('Searching…') : t('Recover nodes')}
+                {scanning ? t('Searching') : t('Recover nodes')}
               </button>
               <RecoverNodesHelp align="right" />
             </span>
@@ -622,7 +622,7 @@ export function Nodes() {
                 title={stoppable.length === 0 ? t('No stopped nodes.') : (stoppable.length === 1 ? t('Start {stoppable} stopped node', { stoppable: stoppable.length }) : t('Start {stoppable} stopped nodes', { stoppable: stoppable.length }))}
               >
                 <MIcon name={bulkRunning === 'start' ? 'hourglass_top' : 'play_arrow'} size={15} filled />
-                {bulkRunning === 'start' ? t('Starting…') : t('Start all')}
+                {bulkRunning === 'start' ? t('Starting') : t('Start all')}
                 {bulkRunning !== 'start' && stoppable.length > 0 && <span className="nd-action-count">{stoppable.length}</span>}
               </button>
               <button
@@ -632,7 +632,7 @@ export function Nodes() {
                 title={running.length === 0 ? t('No running nodes.') : (running.length === 1 ? t('Stop {running} running node', { running: running.length }) : t('Stop {running} running nodes', { running: running.length }))}
               >
                 <MIcon name={bulkRunning === 'stop' ? 'hourglass_top' : 'stop'} size={15} filled />
-                {bulkRunning === 'stop' ? t('Stopping…') : t('Stop all')}
+                {bulkRunning === 'stop' ? t('Stopping') : t('Stop all')}
                 {bulkRunning !== 'stop' && running.length > 0 && <span className="nd-action-count">{running.length}</span>}
               </button>
               <ClaimButton
@@ -684,7 +684,7 @@ export function Nodes() {
                 {showDeployLinks && <span className="nd-empty-mark"><MIcon name={hasWallet ? 'dns' : 'account_balance_wallet'} size={28} /></span>}
                 <div className="empty-state-title">{!hasWallet ? t('No wallet yet')
                   : readFailed ? t('The node list could not be read')
-                    : inventoryStatus === 'loading' ? t('Loading…')
+                    : inventoryStatus === 'loading' ? t('Loading')
                       : deployEmpty ? t('No nodes deployed yet') : t('No nodes match.')}</div>
                 {readFailed && <button type="button" className="btn btn-secondary"
                   onClick={() => { void refreshNodes(); void loadRecovery(); }}>{t('Retry')}</button>}

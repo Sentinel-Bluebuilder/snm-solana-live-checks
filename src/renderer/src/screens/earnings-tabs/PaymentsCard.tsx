@@ -106,7 +106,7 @@ export function PaymentsCard({ type, answer: paymentAnswer, onExport, range, sco
           <tbody>
             {!visible?.length && <tr><td colSpan={7} className="er-none">
               <div role={failed ? 'alert' : 'status'} className="empty-state">
-                <span>{failed ? t('Payment receipts are unavailable.') : !visible ? t('Loading…')
+                <span>{failed ? t('Payment receipts are unavailable.') : !visible ? t('Loading')
                   : answer.rows.length > 0 ? t('No payments match.')
                     : type === 'p2p' ? t('No payment from a user was collected in this range.') : t('No payment from a provider was collected in this range.')}</span>
                 {failed && remote && <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setFailedPage(undefined); setRetry(n => n + 1); }}>{t('Retry')}</button>}

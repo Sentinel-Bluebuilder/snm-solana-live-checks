@@ -405,7 +405,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
       <div className="data-page">
         <div className="empty-state card data-panel data-state" role={nodesReadFailed ? 'alert' : 'status'}>
           <MIcon name="dns" size={40} style={{ color: 'var(--text-muted)' }} />
-          <div className="empty-state-title">{nodesReadFailed ? t('The node list could not be read') : nodesRead ? t('Node not found') : t('Checking the node…')}</div>
+          <div className="empty-state-title">{nodesReadFailed ? t('The node list could not be read') : nodesRead ? t('Node not found') : t('Checking the node')}</div>
           {nodesRead && !nodesReadFailed && <div className="empty-state-body">{t('It may have been removed.')}</div>}
           <div className="flex flex-wrap justify-center gap-2">
             <button type="button" className="btn btn-secondary" onClick={backFromNode}>{backLabel}</button>
@@ -685,12 +685,12 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
             // Disabled while the chain check runs: the node may be closed, and then Start cannot work.
             <button className="btn btn-tint" onClick={onStart} disabled={!!busy || !!node.removalStage || health.state === 'checking'}>
               <MIcon name="play_arrow" size={14} />
-              {busy === 'start' ? t('Starting…') : t('Start')}
+              {busy === 'start' ? t('Starting') : t('Start')}
             </button>
           ) : (
             <button className="btn btn-tint" onClick={onRestart} disabled={!!busy || !!node.removalStage}>
               <MIcon name="restart_alt" size={14} />
-              {busy === 'restart' ? t('Restarting…') : t('Restart')}
+              {busy === 'restart' ? t('Restarting') : t('Restart')}
             </button>
           )}
           <button
@@ -699,7 +699,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
             disabled={!!busy || node.status === 'offline' || health.state === 'closed' || !!node.removalStage}
           >
             <MIcon name="stop" size={14} />
-            {busy === 'stop' ? t('Stopping…') : t('Stop')}
+            {busy === 'stop' ? t('Stopping') : t('Stop')}
           </button>
           <button
             className="btn btn-danger"
@@ -712,7 +712,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
             }
           >
             <MIcon name="delete" size={14} />
-            {busy === 'remove' ? t('Removing…') : t('Remove node')}
+            {busy === 'remove' ? t('Removing') : t('Remove node')}
           </button>
         </>
       )}
@@ -743,7 +743,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
         minStartMs={chartMinStartMs}
         height={220}
         minScale={10}
-        emptyLabel={historyFailed && !chartSamples.length ? historyError : history === null ? t('Loading…') : undefined}
+        emptyLabel={historyFailed && !chartSamples.length ? historyError : history === null ? t('Loading') : undefined}
       />
     </>
   );
@@ -1031,7 +1031,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                               disabled={!!closingSession || !!node.removalStage}
                               onClick={() => void closeSession(session.id)}
                             >
-                              {closingSession === session.id ? t('Closing…') : t('Close')}
+                              {closingSession === session.id ? t('Closing') : t('Close')}
                             </button>
                           </td>
                         </tr>
@@ -1039,7 +1039,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                       {(!sessionsAvailable || !sessions.length) && (
                         <EmptyRecordRow loginRequired={status?.sshDisconnected}>
                           {!status
-                            ? t('Checking the node…')
+                            ? t('Checking the node')
                             : status.sshDisconnected
                               ? t('Log in to the server to see sessions.')
                               : status.sessionsUnread
@@ -1105,7 +1105,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                       {(!status || !leases.length) && (
                         <EmptyRecordRow loginRequired={status?.sshDisconnected}>
                           {!status
-                            ? t('Checking the node…')
+                            ? t('Checking the node')
                             : status.sshDisconnected
                               ? t('Log in to the server to see leases.')
                               : !sessionsAvailable && !status.sessionsUnread
@@ -1207,7 +1207,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                         title={parsedLogs.length === 0 ? t('No log lines yet') : t('Export container logs')}
                       >
                         <MIcon name="download" size={12} />
-                        {exporting ? t('Exporting…') : t('Export')}
+                        {exporting ? t('Exporting') : t('Export')}
                         <MIcon name="arrow_drop_down" size={12} />
                       </button>
                       {exportMenuOpen && (
@@ -1269,7 +1269,7 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
                           {parsedLogs.slice(logPager.rowStart, logPager.rowEnd).map(({ key, line }) => <LogRow key={key} line={line} />)}
                         </>
                       ) : (
-                        <p className="node-log-empty" role="status">{logStatus === 'loading' ? t('Loading…') : logStatus === 'unavailable' ? t('Not available') : t('No log output yet.')}</p>
+                        <p className="node-log-empty" role="status">{logStatus === 'loading' ? t('Loading') : logStatus === 'unavailable' ? t('Not available') : t('No log output yet.')}</p>
                       )}
                     </div>
                     <TablePager pager={logPager} status={logPager.total ? undefined : logStatus} />
@@ -1395,7 +1395,7 @@ function WalletKeyModal({ node, onClose }: { node: DeployedNode; onClose: () => 
           <p className="confirm-warn"><MIcon name="warning" size={18} /><span>{t('You can also save the key of this node alone as a file. Anyone with that file controls the node.')}</span></p>
         </div>
         <div className="confirm-actions">
-          <button className="btn btn-secondary" onClick={() => void save()}><MIcon name="save" size={14} />{t('Save key file…')}</button>
+          <button className="btn btn-secondary" onClick={() => void save()}><MIcon name="save" size={14} />{t('Save key file')}</button>
           <button className="btn btn-primary" onClick={onClose}>{t('Done')}</button>
         </div>
       </div>
@@ -1434,7 +1434,7 @@ function RevealMnemonicModal({
               <button className="btn btn-secondary" onClick={onClose}>{t('Cancel')}</button>
               <button className="btn btn-primary" onClick={onReveal} disabled={loading}>
                 <MIcon name="visibility" size={16} />
-                {loading ? t('Decrypting…') : t('Reveal')}
+                {loading ? t('Decrypting') : t('Reveal')}
               </button>
             </div>
           </>
@@ -1676,7 +1676,7 @@ function NodePricing({
             disabled={status?.chainStatus === 'not-found' || (!status && !!node.registeredOnChain) || !!node.removalStage}
             title={status?.chainStatus === 'not-found' ? t('This node account is closed, so its prices cannot change.')
               : node.removalStage ? t('This node is being removed.')
-              : !status && node.registeredOnChain ? t('Reading this node on Solana…') : undefined}>
+              : !status && node.registeredOnChain ? t('Reading this node on Solana') : undefined}>
             <MIcon name="price_change" size={14} /> {t('Edit pricing')}
           </button>
         </div>
@@ -1838,7 +1838,7 @@ function WithdrawEditor({
             <strong><bdi dir="ltr">{fmtSol((revenueOnChain ? 2 : 1) * 5_000 / 1e9)}</bdi> SOL</strong>
           </div>
           <button className="btn btn-primary" disabled={!valid || pending} onClick={() => onSubmit(amountNum, to.trim())}>
-            {pending ? t('Broadcasting…') : t('Withdraw {amountNum} tDVPN', { amountNum: tokenAmount.format(amountNum) })}
+            {pending ? t('Broadcasting') : t('Withdraw {amountNum} tDVPN', { amountNum: tokenAmount.format(amountNum) })}
           </button>
         </footer>
       </div>
@@ -1907,7 +1907,7 @@ function PricingEditor({
                 }
               }}
             >
-              {pending ? t('Updating… (≈30 s)') : t('Update prices')}
+              {pending ? t('Updating (≈30 s)') : t('Update prices')}
             </button>
           </div>
       </div>

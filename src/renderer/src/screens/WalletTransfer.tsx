@@ -118,7 +118,7 @@ export function WalletTransfer({ wallet, onBusy, onTitle, onDone }: Props) {
           </> : <>
             <button className="btn btn-secondary" disabled={busy} onClick={() => { setReviewing(false); setResult(null); onTitle(t('Send funds')); }}>{t('Back')}</button>
             <button className="btn btn-primary" disabled={!valid || busy} onClick={broadcast}>
-              {busy ? t('Sending…') : t('Confirm and send')} <MIcon name="north_east" size={15} />
+              {busy ? t('Sending') : t('Confirm and send')} <MIcon name="north_east" size={15} />
             </button>
           </>}
         </footer>

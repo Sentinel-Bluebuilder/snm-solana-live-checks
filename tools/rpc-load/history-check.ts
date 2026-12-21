@@ -49,6 +49,7 @@ async function main(): Promise<void> {
 
   const web3 = await import('@solana/web3.js');
   // Count what each reader asks for. The gateway hands out Connection objects, so the prototype sees every call.
+  // Calls, not accounts: tokenAccounts counts getTokenAccountsByOwner calls (a reader that skips it costs 0 there).
   const tally = { sigPages: 0, tokenAccounts: 0 };
   const proto = web3.Connection.prototype as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
   const wrap = (name: string, on: () => void): void => {
@@ -142,8 +143,8 @@ async function main(): Promise<void> {
     const r: KeyResult = {
       key: short(s.key), nodes: byKey.get(s.key) ?? 0, ownTxs: s.own.length, capped,
       old: { sigPages: s.pages, txs: s.own.length, moves: old.moves.length },
-      new: { accounts: 1 + accounts, sigPages: newPages, txs: newSigs.length, moves: fresh.moves.length },
-      final: { accounts: 1 + finalAccounts, sigPages: finalPages, txs: finalSigs.length, moves: last.moves.length },
+      new: { accounts, sigPages: newPages, txs: newSigs.length, moves: fresh.moves.length },
+      final: { accounts: finalAccounts, sigPages: finalPages, txs: finalSigs.length, moves: last.moves.length },
       missingFinal: missingFinal.map((m) => ({ ...m, sig: `${m.sig.slice(0, 8)}…`, destination: m.destination && short(m.destination) })),
       missing: missing.map((m) => ({ ...m, sig: `${m.sig.slice(0, 8)}…`, destination: m.destination && short(m.destination) })),
       extra, gone: old.gone + fresh.gone,

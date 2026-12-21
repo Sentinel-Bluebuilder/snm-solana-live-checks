@@ -103,7 +103,7 @@ function Segmented<T extends string>({ label, value, options, onChange }: { labe
 // Same as the Earnings one: a loading card says so on screen, never a bare box.
 const Skeleton = ({ height }: { height: number }) => (
   <div className="er-skeleton loading-region" data-skeleton style={{ height }} role="status" aria-busy="true">
-    <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading…')}</span>
+    <span className="er-skeleton-label"><span className="boot-pending-ring" aria-hidden="true" />{t('Loading')}</span>
   </div>
 );
 
@@ -540,7 +540,7 @@ function UsersTable({ query, end, version, people, onExport, places }: { places:
       </table>
       {failed ? <div className="er-none data-state" role="alert"><span>{t('The users could not be read.')}</span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t('Retry')}</button></div>
-        : !list ? <p className="loading-state data-state" role="status">{t('Loading…')}</p>
+        : !list ? <p className="loading-state data-state" role="status">{t('Loading')}</p>
           : rows.length === 0 ? <p className="er-none data-state" role="status">{typed ? t('No user matches.') : people.unnamed > 0 ? t('No user is known by name in this range.') : t('No users in this range.')}</p>
             : null}
       </DataViewport>
@@ -663,7 +663,7 @@ function Sessions({ nodeId, user, query, end, version, onExport, places }: { pla
       </table>
       {failed && <div className="er-none data-state" role="alert"><span>{t('The sessions could not be read.')}</span>
         <button type="button" className="btn btn-secondary btn-sm" onClick={retry}>{t('Retry')}</button></div>}
-      {!failed && !list && <p className="loading-state data-state" role="status">{t('Loading…')}</p>}
+      {!failed && !list && <p className="loading-state data-state" role="status">{t('Loading')}</p>}
       {!failed && list?.total === 0 && (
         <p className="er-none data-state" role="status">{search ? t('No matching sessions.') : t('No sessions on record in this range.')}</p>
       )}

@@ -632,7 +632,7 @@ export function ReconnectServersModal({
           const key = endpointKey(s);
           const shownPort = r?.kind === 'done' ? r.port : portValid && selected.has(key) ? effectivePort(s) : s.port;
           const endpoint = displayEndpoint({ host: s.host, port: shownPort });
-          const chip = done ? OUTCOME_LABEL[done.outcome] : r?.kind === 'checking' ? { label: t('Checking…'), chip: 'chip-accent' } : r?.kind === 'waiting' ? { label: t('Waiting'), chip: 'chip-muted' } : recovering && s.connected ? OUTCOME_LABEL.reconnected : downEndpoints.includes(endpointKey(s)) ? { label: t('Server off'), chip: 'chip-muted' } : null;
+          const chip = done ? OUTCOME_LABEL[done.outcome] : r?.kind === 'checking' ? { label: t('Checking'), chip: 'chip-accent' } : r?.kind === 'waiting' ? { label: t('Waiting'), chip: 'chip-muted' } : recovering && s.connected ? OUTCOME_LABEL.reconnected : downEndpoints.includes(endpointKey(s)) ? { label: t('Server off'), chip: 'chip-muted' } : null;
           const badge = chip && <span className={`chip ${chip.chip}`}>{t(chip.label)}</span>;
           const trust = r?.kind === 'done' && r.result.outcome === 'host-key-changed' && (
             <TrustServerKey host={s.host} port={r.port} disabled={running}
@@ -759,7 +759,7 @@ export function ReconnectServersModal({
             {notice ||
               (single && !recovering ? (address && !validHost(address.trim()) || !portValid ? hint : '') : running
                 ? (recovering ? t('{ok} reconnected, {bad} need attention, {waiting} waiting', counts)
-                  : targets.length === 1 ? t('Checking {targets} server, one at a time…', { targets: targets.length }) : t('Checking {targets} servers, one at a time…', { targets: targets.length }))
+                  : targets.length === 1 ? t('Checking {targets} server, one at a time', { targets: targets.length }) : t('Checking {targets} servers, one at a time', { targets: targets.length }))
                 : tried > 0 && (!single || singleResult)
                   ? (counts.bad ? t('{ok} reconnected, {bad} need attention.', { ok: counts.ok, bad: counts.bad }) : t('{ok} reconnected.', { ok: counts.ok }))
                   : hint)}
@@ -771,7 +771,7 @@ export function ReconnectServersModal({
                   stopRef.current = true;
                   setStopping(true);
                 }}>
-                {stopping ? t('Stopping…') : t('Stop')}
+                {stopping ? t('Stopping') : t('Stop')}
               </button>
             ) : (
               !allDone && <button type="button" className="btn btn-ghost" onClick={onClose}>
@@ -793,7 +793,7 @@ export function ReconnectServersModal({
                 style={fullPanel ? undefined : { height: 40, fontSize: 14, padding: '0 18px' }}
               >
                 <MIcon name={running ? 'hourglass_top' : 'link'} size={16} />
-                {running ? t('Reconnecting…') : single ? t(recovering && singleResult ? 'Try again' : 'Connect') : (tried > 0 ? (targets.length === 1 ? t('Try again {targets} server', { targets: targets.length }) : t('Try again {targets} servers', { targets: targets.length })) : (targets.length === 1 ? t('Reconnect {targets} server', { targets: targets.length }) : t('Reconnect {targets} servers', { targets: targets.length })))}
+                {running ? t('Reconnecting') : single ? t(recovering && singleResult ? 'Try again' : 'Connect') : (tried > 0 ? (targets.length === 1 ? t('Try again {targets} server', { targets: targets.length }) : t('Try again {targets} servers', { targets: targets.length })) : (targets.length === 1 ? t('Reconnect {targets} server', { targets: targets.length }) : t('Reconnect {targets} servers', { targets: targets.length })))}
               </button>
             )}
           </div>

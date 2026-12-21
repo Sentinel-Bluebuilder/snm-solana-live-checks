@@ -137,7 +137,7 @@ export function System() {
               title={t('Read this computer and Docker again')}
             >
               <MIcon name="refresh" size={14} />
-              {refreshing ? t('Refreshing…') : t('Refresh')}
+              {refreshing ? t('Refreshing') : t('Refresh')}
             </button>
           </>
         }
@@ -148,7 +148,7 @@ export function System() {
           {readFailed ? <div className="empty-state data-state" role="alert">
             <div className="empty-state-title">{t('Could not read this computer')}</div>
             <button type="button" className="btn btn-secondary" disabled={refreshing} onClick={() => void load()}>{t('Retry')}</button>
-          </div> : <div className="loading-state data-state" role="status">{t('Loading…')}</div>}
+          </div> : <div className="loading-state data-state" role="status">{t('Loading')}</div>}
         </div>
       ) : (
         <>
@@ -401,7 +401,7 @@ function MemoryCard({
             </>
           ) : (
             <ZoneIdle
-              text={stats ? t('Collecting readings…') : t('Switch Live on to watch memory over the last minute.')}
+              text={stats ? t('Collecting readings') : t('Switch Live on to watch memory over the last minute.')}
             />
           )}
         </div>

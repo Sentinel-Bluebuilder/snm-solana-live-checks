@@ -132,7 +132,7 @@ export function OnChainSpecs() {
               disabled={refreshing}
               title={t('Read this computer and Docker again')}
             >
-              {refreshing ? t('Refreshing…') : t('Refresh')}
+              {refreshing ? t('Refreshing') : t('Refresh')}
             </button>
           </>
         }
@@ -146,7 +146,7 @@ export function OnChainSpecs() {
           <button type="button" className="btn btn-secondary" disabled={refreshing} onClick={() => void loadSystem()}>{t('Retry')}</button>
         </div>
       ) : (
-        <div className="card skeleton loading-region" style={{ minHeight: 150 }} role="status" aria-busy="true" aria-label={t('Loading…')} />
+        <div className="card skeleton loading-region" style={{ minHeight: 150 }} role="status" aria-busy="true" aria-label={t('Loading')} />
       )}
       <div className="sy-split">
         <div className="sy-stack">
@@ -160,7 +160,7 @@ export function OnChainSpecs() {
               <h2 className="card-title" id="specs-feed-title">{t('On-chain specs feed')}</h2>
             </div>
             <div className="sy-caption">
-              {loadingEvents ? t('Loading…') : eventsFailed ? t('Not available') : pager.total === 0
+              {loadingEvents ? t('Loading') : eventsFailed ? t('Not available') : pager.total === 0
                 ? t('No posts yet')
                 : pager.total === 1
                   ? t('{specsEvents} post', { specsEvents: formattedTotal })
@@ -169,7 +169,7 @@ export function OnChainSpecs() {
           </div>
           <div className="sy-scroll data-viewport flex-1" data-empty={pager.total === 0 || undefined} data-full-page={pager.fullPage || undefined} ref={feedScroll}>
             {loadingEvents && pager.total === 0 ? (
-              <div className="loading-state data-state" role="status">{t('Loading…')}</div>
+              <div className="loading-state data-state" role="status">{t('Loading')}</div>
             ) : eventsFailed && pager.total === 0 ? (
               <div className="sy-empty data-state" role="alert">
                 <div className="empty-state-title">{t('The activity record could not be read')}</div>

@@ -27,7 +27,7 @@ export function hnsState(node: DeployedNode, status: NodeLiveStatus | null): {
   if (!node.handshakeDns) return { label: t('Off'), tone: 'muted' };
   if (node.hnsdError) return { label: t('Not running'), tone: 'err' };
   // A restart or protocol switch recreates the container: the last probe is stale until it settles.
-  if (status?.configChange) return { label: t('Restarting…'), tone: 'warn' };
+  if (status?.configChange) return { label: t('Restarting'), tone: 'warn' };
   // 0.3.1 images route users' DNS through the node; older images run hnsd for the node only.
   if (status?.hnsdRunning === true && status.hnsRouting === true) {
     // 0.3.5+: "running" alone doesn't mean HNS names resolve; the chain must be synced.
@@ -117,7 +117,7 @@ export function HnsResolverControl({ node, status }: { node: DeployedNode; statu
           checked={enabled}
           onChange={(v) => void toggle(v)}
           disabled={busy || blocked}
-          label={busy ? t('Applying…') : enabled ? t('On') : t('Off')}
+          label={busy ? t('Applying') : enabled ? t('On') : t('Off')}
           title={blockedWhy}
         />
         {enabled && <span className={CHIP[s.tone]} style={{ fontSize: 11, padding: '4px 8px' }}>{t(s.label)}</span>}

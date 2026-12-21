@@ -142,7 +142,7 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
   const facts = local && network ? found : { ...found, publicIp: found.publicIp ?? address };
   const unread = !network || !!network.problem;
 
-  const again = <button type="button" className="btn btn-primary" disabled={reading} onClick={() => void read(true)}>{reading ? t('Reading…') : t('Try again')}</button>;
+  const again = <button type="button" className="btn btn-primary" disabled={reading} onClick={() => void read(true)}>{reading ? t('Reading') : t('Try again')}</button>;
   const reconnect = noLogin && !serverOff && (
     <button type="button" className="btn btn-primary btn-sm" onClick={() => void openReconnect()}>
       <MIcon name="link" size={14} />{t('Reconnect server')}
@@ -150,7 +150,7 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
   );
   const outside = (
     <button type="button" className="btn btn-secondary" disabled={checking !== null} onClick={() => void checkPort()}>
-      {checking ? t('Testing port…') : t('Test public port')}
+      {checking ? t('Testing port') : t('Test public port')}
     </button>
   );
   const banner: { tone: 'green' | 'yellow' | 'red' | 'off'; icon?: string; title: string; body: string; actions?: ReactNode } | null =
@@ -202,7 +202,7 @@ export function NodeNetworkPanel({ node }: { node: DeployedNode }) {
           <div className="nw-actions">
             {reconnect}
             <button type="button" className="btn btn-secondary btn-sm" disabled={reading} onClick={() => void read(true)}>
-              <MIcon name="refresh" size={14} />{reading ? t('Reading…') : t('Check again')}
+              <MIcon name="refresh" size={14} />{reading ? t('Reading') : t('Check again')}
             </button>
           </div>
         </header>

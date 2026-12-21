@@ -259,7 +259,7 @@ export function ReportHistory({
         {rows.length === 0 && (current?.failed
           ? <p className="er-none data-state" role="status">{t('Not available')}</p>
           : data ? <p className="er-none data-state" role="status">{t('No records for these dates and filters.')}</p>
-            : <p className="loading-state data-state" role="status">{t('Loading…')}</p>)}
+            : <p className="loading-state data-state" role="status">{t('Loading')}</p>)}
       </DataViewport>
       <TablePager pager={pager} status={rows.length ? undefined : current?.failed ? 'unavailable' : !data ? 'loading' : undefined} />
     </section>

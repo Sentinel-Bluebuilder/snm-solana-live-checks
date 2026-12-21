@@ -27,7 +27,7 @@ main:has(> div > .er-page) { scrollbar-gutter: stable; }
   margin: 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--bg-card);
+  background: var(--card-surface);
   backdrop-filter: blur(12px);
 }
 .er-kpi {
@@ -1263,7 +1263,9 @@ th[aria-sort='descending'] .er-sort { color: var(--text); }
 .er-receipt-results > p { margin-block: 0 4px; }
 .er-receipt-results summary { cursor: pointer; font-size: 13px; font-weight: 500; margin-block: 10px; }
 .er-receipt-results .report-scroll { margin-block-start: 8px; }
-.er-receipt-results tbody th { text-align: start; border-block-end: 1px solid var(--border); }
+.er-receipt-results tbody th { text-align: center; border-block-end: 1px solid var(--border); }
+/* Owner 2026-12-21: headings and values centred in tables and fact grids (standard 1.22 "Text alignment"). */
+.er-receipt-check .report-facts { text-align: center; }
 .er-receipt-results tbody tr:last-child th { border-block-end: 0; }
 .er-receipt-results tbody td:nth-child(2) { white-space: normal; }
 .er-detail-note { display: block; color: var(--text-dim); font-size: 12px; }

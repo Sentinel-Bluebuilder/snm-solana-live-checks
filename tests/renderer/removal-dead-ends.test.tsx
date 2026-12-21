@@ -8,7 +8,7 @@ import type { DeployedNode, RemovalStage } from '../../src/shared/types';
  * T1 (0.3.1 plan): every removal state the app can persist must either (a) offer an
  * enabled action, or (b) be an honest wait that says what is happening. A failure the
  * user can see (removalError, pendingHostCleanup) must ALWAYS come with an enabled
- * button. v0.3.0 shipped a state that showed "Working…" while every retry failed
+ * button. v0.3.0 shipped a state that showed "Working" while every retry failed
  * (Docker Desktop off), and one where host cleanup failed with SSH connected and the
  * card showed neither the reason nor a way out.
  */
@@ -110,7 +110,7 @@ describe('T1 removal card has no dead ends', () => {
         const honestWait = container.querySelector('[role="status"]')?.textContent?.includes(removalLabel(c.stage));
         expect(enabled.length > 0 || honestWait).toBe(true);
       }
-      // "Working…" must never be the only thing on screen next to a known failure.
+      // "Working" must never be the only thing on screen next to a known failure.
       if (visibleFailure) expect(text).not.toMatch(/^\s*Removing the node[^]*$/);
     });
   });

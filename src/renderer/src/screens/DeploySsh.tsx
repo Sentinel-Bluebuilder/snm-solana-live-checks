@@ -156,7 +156,7 @@ export function DeploySsh() {
   const status = !loginComplete ? t('Enter the server login')
     : !ready ? t('Review the node settings')
     : priceError ? priceError
-    : testing ? t('Testing SSH and the ports…') : deploying ? t('Starting deployment…')
+    : testing ? t('Testing SSH and the ports') : deploying ? t('Starting deployment')
     : blocked ? t(reach.message ?? 'Users cannot reach this server')
     : result?.ok ? [t('Connected'), result.osInfo, result.latencyMs !== undefined ? `${result.latencyMs} ms` : ''].filter(Boolean).join(', ')
     : result ? (result.message ? t(result.message) : t('Connection failed')) : t('Connection tested on deploy');
@@ -242,12 +242,12 @@ export function DeploySsh() {
               {!testing && serverKeyChanged(result?.message) && (
                 <TrustServerKey host={form.host.trim()} port={Number(portText)} onTrusted={() => void runTest(true)} disabled={busy} />
               )}
-              <button type="button" className="btn btn-secondary" onClick={() => void runTest(true)} disabled={!loginComplete || busy}>{testing ? t('Testing…') : blocked ? t('Check again') : t('Test connection')}</button>
+              <button type="button" className="btn btn-secondary" onClick={() => void runTest(true)} disabled={!loginComplete || busy}>{testing ? t('Testing') : blocked ? t('Check again') : t('Test connection')}</button>
               {blocked && !reach.busy.length && !!wallet?.address && (
                 <button type="button" className="btn btn-ghost" onClick={() => void startDeploy(true)} disabled={busy || !ready} title={t('Users cannot reach the node until the ports are open.')}>{t('Deploy anyway')}</button>
               )}
               <button type="button" className="btn btn-primary dl-submit" onClick={() => void startDeploy()} disabled={busy || blocked || (!!wallet?.address && !ready)}>
-                {deploying ? t('Starting…') : wallet?.address ? t('Deploy node') : t('Create or restore a wallet')}<MIcon name="arrow_forward" size={14} />
+                {deploying ? t('Starting') : wallet?.address ? t('Deploy node') : t('Create or restore a wallet')}<MIcon name="arrow_forward" size={14} />
               </button>
             </div>
           </footer>
@@ -266,11 +266,11 @@ export function DeploySsh() {
                 {t('{value}{username}. Use root or a user with passwordless sudo.', { value: secret.mode === 'key' ? t('SSH Key') : t('SSH Password'), username: form.username.trim() && ` ${t('for {username}', { username: form.username.trim() })}` })}
               </CheckRow>
               <CheckRow icon="link" label={t('Connection test')} pass={result?.ok}>
-                {testing ? t('Testing SSH…') : result?.ok ? t('SSH access verified.')
+                {testing ? t('Testing SSH') : result?.ok ? t('SSH access verified.')
                   : result ? (result.message ? t(result.message) : t('Connection failed.')) : t('Test connection checks the login and reads host and Docker capacity when available.')}
               </CheckRow>
               <CheckRow icon="public" label={t('Public port test')} pass={reach?.unproven ? undefined : reach?.ok}>
-                {testing ? t('Checking TCP and UDP…') : !reach ? t('Test connection also checks that users reach ports {ports}.', { ports: nodePortValid ? `${nodePort}-${nodePort + portCount - 1}` : '…' })
+                {testing ? t('Checking TCP and UDP') : !reach ? t('Test connection also checks that users reach ports {ports}.', { ports: nodePortValid ? `${nodePort}-${nodePort + portCount - 1}` : '…' })
                   : reach.ok ? (reach.unproven ? t(reach.unproven) : t('The server responded on every TCP and UDP port tested.')) : t(reach.message ?? '')}
               </CheckRow>
             </ul>

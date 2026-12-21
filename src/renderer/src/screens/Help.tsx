@@ -37,7 +37,7 @@ function GuideCard({ guide, searching, exporting, onExport }: {
         </button>
       ) : (
         <button type="button" className="hp-action" onClick={onExport} disabled={exporting}>
-          {exporting ? t('Exporting…') : t(action.label)}<MIcon name="download" size={14} />
+          {exporting ? t('Exporting') : t(action.label)}<MIcon name="download" size={14} />
         </button>
       )}
     </article>
@@ -79,8 +79,8 @@ function SupportTools({ exporting, onExport }: { exporting: boolean; onExport: (
 
   const manualUpdates = updater.stage === 'idle' && !!updater.error;
   const updateStatus = {
-    idle: '', checking: t('Checking for updates…'), available: t('Update available'),
-    downloading: updater.percent === undefined ? t('Downloading update…') : t('Downloading {percent}%', { percent: updater.percent }),
+    idle: '', checking: t('Checking for updates'), available: t('Update available'),
+    downloading: updater.percent === undefined ? t('Downloading update') : t('Downloading {percent}%', { percent: updater.percent }),
     ready: '', 'up-to-date': '', error: updater.error || t('Could not check for updates.'),
   }[updater.stage];
 
@@ -93,7 +93,7 @@ function SupportTools({ exporting, onExport }: { exporting: boolean; onExport: (
         <MIcon name="system_update_alt" size={14} />{updater.stage === 'ready' ? (updater.version ? t('Install update v{version}', { version: updater.version }) : t('Install update')) : t('Check for updates')}
       </button>}
       <button className="btn btn-secondary btn-sm" onClick={onExport} disabled={exporting}>
-        <MIcon name="download" size={14} />{exporting ? t('Exporting…') : t('Export diagnostics')}
+        <MIcon name="download" size={14} />{exporting ? t('Exporting') : t('Export diagnostics')}
       </button>
     </div>
   );

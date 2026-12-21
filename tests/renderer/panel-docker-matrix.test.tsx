@@ -409,7 +409,7 @@ describe('H4: wallet activity', () => {
     api.events.list.mockResolvedValue([]);
     render(<WalletHistory nodeId={nodeId} />);
     const table = within(screen.getByRole('table', { name: 'Wallet activity' }));
-    expect(table.getByText('Loading activity…')).toBeTruthy();
+    expect(table.getByText('Loading activity')).toBeTruthy();
     expect((await table.findByText('No wallet activity recorded yet.')).closest('td')?.colSpan).toBe(4);
     expect(table.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Activity', 'Date & time', 'Amount', 'Transaction']);
     expect(screen.getByText('0 events')).toBeTruthy();
