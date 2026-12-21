@@ -149,7 +149,8 @@ export function buildAdoptedNode(i: AdoptInput): DeployedNode {
  */
 export const NODE_KEY_CANDIDATES = ['keys/operator.json', 'node/keys/operator.json', 'ctl/keys/owner.json'] as const;
 
-const MISSING_FILE = /No such file or directory|ENOENT/;
+// readScript (node-home-files.ts) answers "No such folder: keys" when the key's folder itself is missing.
+const MISSING_FILE = /No such file or directory|No such folder|ENOENT/;
 
 /**
  * The first candidate that holds a valid keypair (read with sudo by the remote runtime). 'none' when every

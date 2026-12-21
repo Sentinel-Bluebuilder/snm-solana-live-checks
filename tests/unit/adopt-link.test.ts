@@ -47,6 +47,8 @@ vi.mock('../../src/main/services/node-runtime', () => ({
     readFile: async (rel: string) => {
       if (folders[n.id] === 'unreadable') throw new Error('connection reset');
       if (folders[n.id] === 'no key') throw new Error(`reading ${rel} on runner@${HOST} failed: ${rel}: No such file or directory`);
+      // What readScript (node-home-files.ts) prints when the key's folder itself is missing (journey 16, run 50800574305).
+      if (folders[n.id] === 'no keys folder') throw new Error(`reading ${rel} on runner@${HOST} failed: No such folder: ${rel.split('/')[0]}`);
       return rel === 'keys/operator.json' ? folders[n.id] : 'service = "xray"\n[api]\nport = 20000\n';
     },
   }),
@@ -159,6 +161,16 @@ describe('reconnecting the server of a node recovered from the wallet phrase', (
     expect(r).toMatchObject({ outcome: 'no-node-found', adopted: [] });
     expect(r.skipped).toEqual([{ home: HOME, reason: expect.stringMatching(/no node key/) }]);
     expect(store.nodes).toEqual([]);
+  });
+
+  // Journey 16 (run 50800574305): the leftover had no keys/ folder at all, and the server's answer
+  // "No such folder: keys" still counted as unread.
+  it('a leftover folder with no keys folder answers no-node-found too', async () => {
+    store.nodes = [];
+    folders = { [HOME]: 'no keys folder' };
+    const r = await adoptHost(creds);
+    expect(r).toMatchObject({ outcome: 'no-node-found', adopted: [] });
+    expect(r.skipped).toEqual([{ home: HOME, reason: expect.stringMatching(/no node key/) }]);
   });
 
   it('a folder with no key file still keeps a recovered node of this server waiting', async () => {
