@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "Классика, работает почти везде.",
   "QUIC; built for lossy, long links.": "QUIC; для длинных каналов с потерями.",
   "Main protocol": "Основной протокол",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "Ваш узел предлагает каждый отмеченный протокол под одним залогом. Старые клиентские приложения читают только один протокол на узел и подключаются через основной. Выберите протокол, доступный большинству ваших пользователей. Если отмечен один протокол, он и есть основной.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "Ваш узел предлагает каждый отмеченный протокол под одним залогом и публикует их все в блокчейне. Основной протокол — тот, который узел сообщает как свой тип. Приложения, читающие только его (старые клиенты dVPN), подключаются только через него; новые приложения могут использовать любой отмеченный протокол. Если отмечен один протокол, он и есть основной.",
   "VPN protocols": "Протоколы VPN",
   "VPN protocol": "Протокол VPN",
   "one or more, one bond for all": "один или несколько, один залог на все",
@@ -243,7 +243,7 @@
   "Check again": "Проверить снова",
   "Processor": "Процессор",
   "of {total}": "из {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake (HNS) — система имён, которую не контролирует ни одна компания или правительство. Когда она включена, пользователи вашей ноды могут открывать имена HNS; обычные сайты работают как прежде. Один раз загружается около 210 МБ, затем используется около 10 МБ памяти. По умолчанию выключено. Изменить можно позже на странице ноды.",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "Когда это включено, ваша нода отвечает на все DNS-запросы своих пользователей, какой бы DNS-сервер ни был указан на их устройстве. Имена в обычных доменах верхнего уровня (.com, .org, коды стран) отправляются в Cloudflare DNS (1.1.1.1). Все остальные имена ищутся в блокчейне Handshake (HNS), поэтому пользователи могут открывать сайты Handshake. Нода один раз загружает заголовки блоков Handshake (около 210 МБ, несколько минут), а затем около 1 МБ в час. Ей нужен исходящий TCP к пирам Handshake. Память: около 160 МБ во время первой синхронизации, затем около 20 МБ. По умолчанию выключено. Изменить можно позже на странице ноды.",
   "HNS Resolver": "HNS-резолвер",
   "What is the HNS Resolver?": "Что такое HNS-резолвер?",
   "Off": "Выключено",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "Откройте настройки «Протоколы» ноды. Отметьте предлагаемые протоколы и выберите основной.",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "Оставьте первый порт. Проверьте новый диапазон и откройте дополнительные порты в брандмауэре.",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "Нажмите «Применить протоколы», чтобы перезапустить ноду, при необходимости обновить образ и проверить запись в списке.",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "Включите резолвер Handshake, чтобы пользователи могли открывать имена Handshake, подключившись к вашей ноде.",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "Первая загрузка — около 210 МБ. Резолвер занимает около 10 МБ памяти.",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "Когда резолвер включён, нода отвечает на все DNS-запросы своих пользователей: обычные домены — через Cloudflare DNS (1.1.1.1), имена Handshake — из блокчейна Handshake.",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "Первая синхронизация загружает около 210 МБ заголовков блоков, затем около 1 МБ в час. Память: около 160 МБ во время первой синхронизации, затем около 20 МБ.",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "Дайте резолверу несколько минут на синхронизацию, прежде чем пробовать имя Handshake через VPN.",
   "Several protocols are refused": "Несколько протоколов отклоняются",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "Для нескольких протоколов нужен готовый образ ноды. Для развёртывания используйте версию 0.3.8 или новее.",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "Нода только что запущена. Обычно она отвечает в течение двух минут.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker на этом компьютере не запущен, поэтому нода выключена. Запустите Docker, и нода вернётся сама.",
   "{computer} Press Restart to run it again.": "{computer} Нажмите «Перезапустить», чтобы включить её снова.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker не запущен на {label}. Запустите его на сервере (sudo systemctl start docker) и повторите попытку.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} устанавливает системные обновления, поэтому Docker пока нельзя установить. Подождите несколько минут и повторите попытку."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты."
 }

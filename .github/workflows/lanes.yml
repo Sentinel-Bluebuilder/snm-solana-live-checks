@@ -326,13 +326,16 @@ jobs:
           set +e
           if [ "${{ inputs.driver }}" = measure ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
-            node tests/e2e/campaign/measure-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --public-ip "$PUBLIC_IP" \
+            # Electron on macOS keeps the profile in ~/Library/Application Support whatever XDG_CONFIG_HOME says
+            # (run 50877790697: the driver looked in .live-profile and found no CLI endpoint). Driver only.
+            PROF="$XDG_CONFIG_HOME"; [ "$LANE_OS" != mac ] || PROF="$HOME/Library/Application Support"
+            XDG_CONFIG_HOME="$PROF" node tests/e2e/campaign/measure-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --public-ip "$PUBLIC_IP" \
               --lane "${{ matrix.lane }}" --proxy "http://${MEASURE_HOST:-172.17.0.1}:18899" --app-source "${MEASURE_HOST:-}" \
               --counts "$RUNNER_TEMP/app-count.json" --cdp 9333 \
               --out "$RUNNER_TEMP/measure-lane-${{ matrix.lane }}.json" --summary "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
               --variant "${{ startsWith(inputs.variant, '{') && fromJSON(inputs.variant)[format('{0}', matrix.lane)] || !startsWith(inputs.variant, '{') && inputs.variant || 'one' }}" --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" \
               --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" --start-old "$RUNNER_TEMP/app-start-old.sh" \
-              --profile "$XDG_CONFIG_HOME" --window-cmd "$RUNNER_TEMP/window-cmd" --app-log "$RUNNER_TEMP/app.log"
+              --profile "$PROF" --window-cmd "$RUNNER_TEMP/window-cmd" --app-log "$RUNNER_TEMP/app.log"
             RC=$?
           elif [ "${{ inputs.driver }}" = cli-combos ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1

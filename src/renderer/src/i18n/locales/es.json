@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "El clásico, funciona casi en cualquier lugar.",
   "QUIC; built for lossy, long links.": "QUIC; pensado para enlaces largos y con pérdidas.",
   "Main protocol": "Protocolo principal",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "Tu nodo ofrece cada protocolo que marques, con una sola fianza. Las apps cliente antiguas leen solo un protocolo por nodo: se conectan con el principal. Elige el protocolo que más usuarios puedan alcanzar. Con un solo protocolo marcado, ese es el principal.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "Tu nodo ofrece cada protocolo que marques, con una sola fianza, y los publica todos en la cadena. El protocolo principal es el que el nodo declara como su tipo. Las apps que solo leen ese dato (clientes dVPN antiguos) se conectan únicamente con él; las apps nuevas pueden usar cualquier protocolo marcado. Con un solo protocolo marcado, ese es el principal.",
   "VPN protocols": "Protocolos VPN",
   "VPN protocol": "Protocolo VPN",
   "one or more, one bond for all": "uno o más, una sola fianza para todos",
@@ -243,7 +243,7 @@
   "Check again": "Comprobar de nuevo",
   "Processor": "Procesador",
   "of {total}": "de {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake (HNS) es un sistema de nombres que no controla ninguna empresa ni gobierno. Con esto activado, los usuarios de tu nodo pueden abrir nombres HNS; los sitios web normales funcionan igual que antes. Descarga unos 210 MB una vez y luego usa unos 10 MB de memoria. Desactivado por defecto. Puedes cambiarlo después en la página del nodo.",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "Con esto activado, tu nodo responde todas las consultas DNS de sus usuarios, sea cual sea el servidor DNS de su dispositivo. Los nombres bajo los dominios de nivel superior habituales (.com, .org, códigos de país) se envían a Cloudflare DNS (1.1.1.1). Todos los demás nombres se buscan en la blockchain de Handshake (HNS), así los usuarios pueden abrir sitios de Handshake. El nodo descarga una vez las cabeceras de bloque de Handshake (unos 210 MB, unos minutos) y después alrededor de 1 MB por hora. Necesita TCP saliente hacia los pares de Handshake. Memoria: unos 160 MB durante la primera sincronización y luego unos 20 MB. Desactivado por defecto. Puedes cambiarlo después en la página del nodo.",
   "HNS Resolver": "Resolver HNS",
   "What is the HNS Resolver?": "¿Qué es el resolver HNS?",
   "Off": "Desactivado",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "Abre los ajustes de Protocolos del nodo. Selecciona los protocolos que ofreces y elige el principal.",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "Mantén el primer puerto. Revisa el nuevo rango y abre en el cortafuegos los puertos adicionales.",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "Elige Aplicar protocolos para reiniciar, actualizar la imagen si hace falta y comprobar el listado.",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "Activa el resolvedor de Handshake para que los usuarios abran nombres de Handshake mientras están conectados a tu nodo.",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "La primera descarga es de unos 210 MB. El resolvedor usa unos 10 MB de memoria.",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "Con el resolvedor activado, el nodo responde todas las consultas DNS de sus usuarios: los dominios habituales a través de Cloudflare DNS (1.1.1.1) y los nombres de Handshake desde la blockchain de Handshake.",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "La primera sincronización descarga unos 210 MB de cabeceras de bloque y luego alrededor de 1 MB por hora. Memoria: unos 160 MB durante la primera sincronización y luego unos 20 MB.",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "Deja que el resolvedor se sincronice unos minutos antes de probar un nombre de Handshake por la VPN.",
   "Several protocols are refused": "Se rechazan varios protocolos",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "Varios protocolos requieren la imagen precompilada del nodo. Usa la versión 0.3.8 o posterior para el despliegue.",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "El nodo acaba de iniciarse. Suele responder en unos dos minutos.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker no está en marcha en este equipo, así que el nodo está apagado. Inicia Docker y el nodo vuelve solo.",
   "{computer} Press Restart to run it again.": "{computer} Pulsa Reiniciar para volver a ponerlo en marcha.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está encendido, pero este nodo no responde. Reinicia el nodo o comprueba que sus puertos están abiertos.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker no está en ejecución en {label}. Inícielo en el servidor (sudo systemctl start docker) y vuelva a intentarlo.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} está instalando actualizaciones del sistema, así que Docker aún no se puede instalar. Espere unos minutos y vuelva a intentarlo."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está encendido, pero este nodo no responde. Reinicia el nodo o comprueba que sus puertos están abiertos."
 }

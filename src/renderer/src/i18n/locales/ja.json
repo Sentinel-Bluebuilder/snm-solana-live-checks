@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "定番。ほぼどこでも動きます。",
   "QUIC; built for lossy, long links.": "QUIC。損失が多く距離の長い回線向け。",
   "Main protocol": "メインプロトコル",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "ノードはチェックしたすべてのプロトコルを、1つのボンドで提供します。古いクライアントアプリはノードごとに1つのプロトコルしか読めず、メインのプロトコルで接続します。多くのユーザーが届くプロトコルを選んでください。1つだけチェックした場合は、それがメインです。",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "ノードはチェックしたすべてのプロトコルを1つのボンドで提供し、すべてをチェーンに掲載します。メインのプロトコルは、ノードが自分の種類として報告するものです。それしか読まないアプリ（古いdVPNクライアント）はメインのプロトコルでしか接続できません。新しいアプリはチェックしたどのプロトコルでも使えます。1つだけチェックした場合は、それがメインです。",
   "VPN protocols": "VPNプロトコル",
   "VPN protocol": "VPNプロトコル",
   "one or more, one bond for all": "1つ以上選択、保証金は共通で1つ",
@@ -243,7 +243,7 @@
   "Check again": "もう一度確認",
   "Processor": "プロセッサー",
   "of {total}": "全{total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake (HNS) は、企業や政府が管理しない名前の仕組みです。オンにすると、ノードの利用者がHNS名を開けます。通常のサイトはこれまで通り使えます。最初に約210 MBをダウンロードし、その後は約10 MBのメモリを使います。初期設定はオフです。後からノードのページで変更できます。",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "オンにすると、利用者の端末がどのDNSサーバーを使っていても、ノードが利用者のすべてのDNS問い合わせに応答します。一般的なトップレベルドメイン（.com、.org、国別コード）の名前は Cloudflare DNS（1.1.1.1）に送られます。それ以外の名前は Handshake（HNS）のブロックチェーンで調べるため、利用者は Handshake のサイトを開けます。ノードは Handshake のブロックヘッダーを一度ダウンロードし（約210 MB、数分）、その後は1時間に約1 MBです。Handshake のピアへの外向き TCP 接続が必要です。メモリ：最初の同期中は約160 MB、その後は約20 MB。初期設定はオフです。後からノードのページで変更できます。",
   "HNS Resolver": "HNSリゾルバー",
   "What is the HNS Resolver?": "HNSリゾルバーとは？",
   "Off": "オフ",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "ノードの「プロトコル」設定を開きます。提供するプロトコルを選び、メインを 1 つ決めます。",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "最初のポートはそのままにします。新しい範囲を確認し、追加のポートをファイアウォールで開いてください。",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "「プロトコルを適用」を選ぶと、再起動し、必要ならイメージを更新して、掲載を確認します。",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "Handshake リゾルバーを有効にすると、ノードに接続中の利用者が Handshake 名を開けます。",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "最初のダウンロードは約 210 MB です。リゾルバーのメモリ使用量は約 10 MB です。",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "リゾルバーをオンにすると、ノードは利用者のすべてのDNS問い合わせに応答します。一般的なドメインは Cloudflare DNS（1.1.1.1）経由、Handshake の名前は Handshake のブロックチェーンから解決します。",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "最初の同期で約 210 MB のブロックヘッダーをダウンロードし、その後は1時間に約 1 MB です。メモリ：最初の同期中は約 160 MB、その後は約 20 MB です。",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "VPN 経由で Handshake 名を試す前に、リゾルバーの同期を数分待ってください。",
   "Several protocols are refused": "複数のプロトコルが拒否される",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "複数のプロトコルにはビルド済みノードイメージが必要です。デプロイにはバージョン 0.3.8 以降を使ってください。",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "ノードは起動したばかりです。通常は2分以内に応答します。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "このコンピューターでDockerが動いていないため、ノードは停止しています。Dockerを起動すると、ノードは自動的に戻ります。",
   "{computer} Press Restart to run it again.": "{computer} もう一度動かすには「再起動」を押してください。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} で Docker が動いていません。サーバーで起動してから (sudo systemctl start docker)、もう一度お試しください。",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} はシステム更新をインストール中のため、まだ Docker をインストールできません。数分待ってからもう一度お試しください。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。"
 }

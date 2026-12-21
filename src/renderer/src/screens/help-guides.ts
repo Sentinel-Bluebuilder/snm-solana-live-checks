@@ -139,8 +139,8 @@ export const HELP_SECTIONS: HelpSection[] = [
       {
         title: msg('HNS resolver'),
         points: [
-          msg('Enable the Handshake resolver so users can open Handshake names while connected to your node.'),
-          msg('The first download is about 210 MB. The resolver uses about 10 MB of memory.'),
+          msg('With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.'),
+          msg('The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.'),
           msg('Give the resolver a few minutes to sync before trying a Handshake name over VPN.'),
         ],
         action: myNodes,

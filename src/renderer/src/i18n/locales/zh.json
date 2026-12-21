@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "经典方案，几乎处处可用。",
   "QUIC; built for lossy, long links.": "QUIC；为高丢包、长距离链路设计。",
   "Main protocol": "主协议",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "您的节点以一份保证金提供所有勾选的协议。旧版客户端每个节点只读取一个协议，会用主协议连接。请选择大多数用户能连通的协议。只勾选一个协议时，它就是主协议。",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "您的节点以一份保证金提供所有勾选的协议，并全部发布到链上。主协议是节点报告为自身类型的那一种。只读取这一项的应用（旧版 dVPN 客户端）只能用主协议连接；新版应用可以使用任何已勾选的协议。只勾选一个协议时，它就是主协议。",
   "VPN protocols": "VPN 协议",
   "VPN protocol": "VPN 协议",
   "one or more, one bond for all": "可选一个或多个，共用一份保证金",
@@ -243,7 +243,7 @@
   "Check again": "再次检查",
   "Processor": "处理器",
   "of {total}": "共 {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake (HNS) 是一个不受任何公司或政府控制的域名系统。开启后，您节点的用户可以访问 HNS 域名；普通网站不受影响。首次会下载约 210 MB，之后占用约 10 MB 内存。默认关闭。以后可在节点页面更改。",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "开启后，无论用户设备使用哪个 DNS 服务器，您的节点都会应答其用户的所有 DNS 查询。常见顶级域名（.com、.org、国家代码）下的名称发往 Cloudflare DNS（1.1.1.1）。其他所有名称都在 Handshake（HNS）区块链上查询，因此用户可以打开 Handshake 网站。节点会一次性下载 Handshake 区块头（约 210 MB，几分钟），之后每小时约 1 MB。需要到 Handshake 对等节点的出站 TCP 连接。内存：首次同步期间约 160 MB，之后约 20 MB。默认关闭。以后可在节点页面更改。",
   "HNS Resolver": "HNS 解析器",
   "What is the HNS Resolver?": "什么是 HNS 解析器？",
   "Off": "关闭",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "打开节点的“协议”设置。选择要提供的协议，并指定主协议。",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "保留起始端口。检查新的端口范围，并在防火墙中开放新增的端口。",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "选择“应用协议”以重启节点、按需更新镜像并检查上架信息。",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "启用 Handshake 解析器，让连接到你节点的用户可以打开 Handshake 域名。",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "首次下载约 210 MB。解析器约占用 10 MB 内存。",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "开启解析器后，节点会应答其用户的所有 DNS 查询：常见域名通过 Cloudflare DNS（1.1.1.1），Handshake 名称从 Handshake 区块链解析。",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "首次同步下载约 210 MB 区块头，之后每小时约 1 MB。内存：首次同步期间约 160 MB，之后约 20 MB。",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "通过 VPN 访问 Handshake 域名前，请先给解析器几分钟同步时间。",
   "Several protocols are refused": "多协议被拒绝",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "多协议需要预构建的节点镜像。部署时请使用 0.3.8 或更高版本。",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "节点刚刚启动，通常在两分钟内响应。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "这台电脑上的 Docker 没有运行，所以节点已停止。启动 Docker 后节点会自行恢复。",
   "{computer} Press Restart to run it again.": "{computer}点击“重启”即可重新运行。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} 上的 Docker 未运行。请在服务器上启动它（sudo systemctl start docker），然后重试。",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} 正在安装系统更新，暂时无法安装 Docker。请等待几分钟后重试。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。"
 }

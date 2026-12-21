@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "الخيار التقليدي، يعمل في كل مكان تقريبًا.",
   "QUIC; built for lossy, long links.": "QUIC؛ مصمم للروابط الطويلة كثيرة الفقد.",
   "Main protocol": "البروتوكول الرئيسي",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "تقدّم عقدتك كل بروتوكول تختاره، بضمان واحد. تقرأ تطبيقات العملاء القديمة بروتوكولًا واحدًا فقط لكل عقدة: فتتصل بالبروتوكول الرئيسي. اختر البروتوكول الذي يصل إليه معظم مستخدميك. إذا اخترت بروتوكولًا واحدًا، فهو البروتوكول الرئيسي.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "تقدّم عقدتك كل بروتوكول تختاره بضمان واحد، وتنشرها كلها على السلسلة. البروتوكول الرئيسي هو الذي تعلنه العقدة نوعًا لها. التطبيقات التي تقرأ هذا النوع فقط (عملاء dVPN القديمة) تتصل به وحده، والتطبيقات الأحدث تستطيع استخدام أي بروتوكول اخترته. إذا اخترت بروتوكولًا واحدًا، فهو البروتوكول الرئيسي.",
   "VPN protocols": "بروتوكولات VPN",
   "VPN protocol": "بروتوكول VPN",
   "one or more, one bond for all": "واحد أو أكثر، بضمان واحد للجميع",
@@ -243,7 +243,7 @@
   "Check again": "تحقق مجددًا",
   "Processor": "المعالج",
   "of {total}": "من أصل {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake (HNS) نظام أسماء لا تتحكم فيه أي شركة أو حكومة. عند تفعيله يستطيع مستخدمو عقدتك فتح أسماء HNS، وتعمل المواقع العادية كالسابق. يُنزّل نحو 210 MB مرة واحدة ثم يستخدم نحو 10 MB من الذاكرة. متوقف افتراضيًا، ويمكنك تغييره لاحقًا من صفحة العقدة.",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "عند تفعيله، تجيب عقدتك عن كل استعلامات DNS التي يرسلها مستخدموها، أيًّا كان خادم DNS الذي تستخدمه أجهزتهم. تُرسَل الأسماء ضمن النطاقات العليا المعتادة (.com و.org ورموز الدول) إلى Cloudflare DNS (1.1.1.1). ويُبحث عن كل الأسماء الأخرى في سلسلة كتل Handshake (HNS)، فيستطيع المستخدمون فتح مواقع Handshake. تُنزّل العقدة ترويسات كتل Handshake مرة واحدة (نحو 210 MB، بضع دقائق) ثم نحو 1 MB في الساعة. وتحتاج إلى اتصال TCP صادر إلى أقران Handshake. الذاكرة: نحو 160 MB أثناء المزامنة الأولى، ثم نحو 20 MB. متوقف افتراضيًا، ويمكنك تغييره لاحقًا من صفحة العقدة.",
   "HNS Resolver": "محلّل HNS",
   "What is the HNS Resolver?": "ما هو محلّل HNS؟",
   "Off": "متوقف",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "افتح إعدادات «البروتوكولات» للعقدة. حدّد البروتوكولات المعروضة واختر الرئيسي منها.",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "أبقِ المنفذ الأول. تحقّق من النطاق الجديد وافتح أي منافذ إضافية في جدار الحماية.",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "اختر «تطبيق البروتوكولات» لإعادة التشغيل وتحديث الصورة عند الحاجة والتحقق من الإدراج.",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "فعّل محلّل Handshake ليتمكن المستخدمون المتصلون بعقدتك من فتح أسماء Handshake.",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "يبلغ التنزيل الأول نحو 210 MB. يستخدم المحلّل نحو 10 MB من الذاكرة.",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "عند تفعيل المحلّل تجيب العقدة عن كل استعلامات DNS لمستخدميها: النطاقات المعتادة عبر Cloudflare DNS (1.1.1.1)، وأسماء Handshake من سلسلة كتل Handshake.",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "تُنزّل المزامنة الأولى نحو 210 MB من ترويسات الكتل، ثم نحو 1 MB في الساعة. الذاكرة: نحو 160 MB أثناء المزامنة الأولى، ثم نحو 20 MB.",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "امنح المحلّل بضع دقائق للمزامنة قبل تجربة اسم Handshake عبر VPN.",
   "Several protocols are refused": "رُفضت عدة بروتوكولات",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "تتطلب البروتوكولات المتعددة صورة العقدة الجاهزة. استخدم الإصدار 0.3.8 أو أحدث للنشر.",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "بدأت العقدة للتو. تستجيب عادة خلال دقيقتين.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker لا يعمل على هذا الحاسوب، لذلك العقدة متوقفة. شغّل Docker وستعود العقدة تلقائيًا.",
   "{computer} Press Restart to run it again.": "{computer} اضغط «إعادة تشغيل» لتعمل مجددًا.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker لا يعمل على {label}. شغّله على الخادم (sudo systemctl start docker) ثم حاول مرة أخرى.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "يقوم {label} بتثبيت تحديثات النظام، لذا لا يمكن تثبيت Docker بعد. انتظر بضع دقائق ثم حاول مرة أخرى."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة."
 }

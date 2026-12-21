@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "전통적인 방식. 거의 어디서나 작동합니다.",
   "QUIC; built for lossy, long links.": "QUIC. 손실이 많고 먼 회선에 적합합니다.",
   "Main protocol": "기본 프로토콜",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "노드는 선택한 모든 프로토콜을 하나의 본드로 제공합니다. 이전 클라이언트 앱은 노드당 하나의 프로토콜만 읽으며, 기본 프로토콜로 연결합니다. 대부분의 사용자가 접속할 수 있는 프로토콜을 고르세요. 프로토콜을 하나만 선택하면 그것이 기본 프로토콜입니다.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "노드는 선택한 모든 프로토콜을 하나의 본드로 제공하고 모두 체인에 게시합니다. 기본 프로토콜은 노드가 자신의 유형으로 알리는 프로토콜입니다. 그것만 읽는 앱(이전 dVPN 클라이언트)은 기본 프로토콜로만 연결하고, 최신 앱은 선택한 어떤 프로토콜이든 쓸 수 있습니다. 프로토콜을 하나만 선택하면 그것이 기본 프로토콜입니다.",
   "VPN protocols": "VPN 프로토콜",
   "VPN protocol": "VPN 프로토콜",
   "one or more, one bond for all": "하나 이상, 보증금은 하나로 공통",
@@ -243,7 +243,7 @@
   "Check again": "다시 확인",
   "Processor": "프로세서",
   "of {total}": "전체 {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "Handshake(HNS)는 어떤 회사나 정부도 통제하지 않는 이름 체계입니다. 켜면 노드 사용자가 HNS 이름을 열 수 있고 일반 웹사이트는 그대로 작동합니다. 처음에 약 210 MB를 내려받고 이후 약 10 MB의 메모리를 사용합니다. 기본값은 꺼짐이며 나중에 노드 페이지에서 바꿀 수 있습니다.",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "켜면 사용자 기기가 어떤 DNS 서버를 쓰든 노드가 사용자의 모든 DNS 조회에 직접 응답합니다. 일반적인 최상위 도메인(.com, .org, 국가 코드)의 이름은 Cloudflare DNS(1.1.1.1)로 보냅니다. 그 밖의 모든 이름은 Handshake(HNS) 블록체인에서 조회하므로 사용자가 Handshake 사이트를 열 수 있습니다. 노드는 Handshake 블록 헤더를 한 번 내려받고(약 210 MB, 몇 분) 이후에는 시간당 약 1 MB를 씁니다. Handshake 피어로 나가는 TCP 연결이 필요합니다. 메모리: 첫 동기화 중 약 160 MB, 이후 약 20 MB. 기본값은 꺼짐이며 나중에 노드 페이지에서 바꿀 수 있습니다.",
   "HNS Resolver": "HNS 리졸버",
   "What is the HNS Resolver?": "HNS 리졸버란 무엇인가요?",
   "Off": "꺼짐",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "노드의 프로토콜 설정을 여세요. 제공할 프로토콜을 고르고 주 프로토콜을 정하세요.",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "첫 포트는 그대로 두세요. 새 범위를 확인하고 추가 포트를 방화벽에서 여세요.",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "프로토콜 적용을 선택하면 다시 시작하고, 필요하면 이미지를 업데이트하고, 등록 정보를 확인합니다.",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "Handshake 리졸버를 켜면 노드에 연결된 사용자가 Handshake 이름을 열 수 있습니다.",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "첫 다운로드는 약 210MB입니다. 리졸버는 메모리를 약 10MB 씁니다.",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "리졸버를 켜면 노드가 사용자의 모든 DNS 조회에 응답합니다. 일반 도메인은 Cloudflare DNS(1.1.1.1)를 거치고, Handshake 이름은 Handshake 블록체인에서 조회합니다.",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "첫 동기화는 블록 헤더 약 210MB를 내려받고 이후 시간당 약 1MB를 씁니다. 메모리: 첫 동기화 중 약 160MB, 이후 약 20MB.",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "VPN으로 Handshake 이름을 시도하기 전에 리졸버가 몇 분 동안 동기화하도록 기다리세요.",
   "Several protocols are refused": "여러 프로토콜이 거부됨",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "여러 프로토콜에는 사전 빌드 노드 이미지가 필요합니다. 배포에는 0.3.8 이상 버전을 사용하세요.",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "노드가 방금 시작되었습니다. 보통 2분 안에 응답합니다.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "이 컴퓨터에서 Docker가 실행되고 있지 않아 노드가 꺼져 있습니다. Docker를 시작하면 노드가 스스로 돌아옵니다.",
   "{computer} Press Restart to run it again.": "{computer} 다시 실행하려면 다시 시작을 누르세요.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label}에서 Docker가 실행되고 있지 않습니다. 서버에서 시작한 후(sudo systemctl start docker) 다시 시도하세요.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label}에서 시스템 업데이트를 설치하는 중이라 아직 Docker를 설치할 수 없습니다. 몇 분 기다린 후 다시 시도하세요."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요."
 }

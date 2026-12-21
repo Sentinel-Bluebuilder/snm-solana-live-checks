@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "گزینه کلاسیک؛ تقریباً همه‌جا کار می‌کند.",
   "QUIC; built for lossy, long links.": "QUIC؛ مناسب خطوط طولانی و پراتلاف.",
   "Main protocol": "پروتکل اصلی",
-  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "گره شما هر پروتکلی را که تیک بزنید، با یک وثیقه ارائه می‌کند. برنامه‌های قدیمی فقط یک پروتکل برای هر گره می‌خوانند: با پروتکل اصلی وصل می‌شوند. پروتکلی را انتخاب کنید که بیشتر کاربرانتان به آن دسترسی دارند. با یک پروتکل تیک‌خورده، همان پروتکل اصلی است.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "گره شما هر پروتکلی را که تیک بزنید با یک وثیقه ارائه می‌کند و همه را روی زنجیره منتشر می‌کند. پروتکل اصلی همانی است که گره به‌عنوان نوع خود اعلام می‌کند. برنامه‌هایی که فقط همین را می‌خوانند (کلاینت‌های قدیمی dVPN) فقط با آن وصل می‌شوند؛ برنامه‌های جدیدتر می‌توانند از هر پروتکل تیک‌خورده استفاده کنند. با یک پروتکل تیک‌خورده، همان پروتکل اصلی است.",
   "VPN protocols": "پروتکل‌های VPN",
   "VPN protocol": "پروتکل VPN",
   "one or more, one bond for all": "یکی یا بیشتر، با یک وثیقه برای همه",
@@ -243,7 +243,7 @@
   "Check again": "بررسی دوباره",
   "Processor": "پردازنده",
   "of {total}": "از {total}",
-  "Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.": "‏Handshake (HNS) سامانه نامی است که هیچ شرکت یا دولتی آن را کنترل نمی‌کند. با روشن بودن آن، کاربران نود شما می‌توانند نام‌های HNS را باز کنند و سایت‌های عادی مثل قبل کار می‌کنند. یک بار حدود 210 MB دانلود می‌کند و سپس حدود 10 MB حافظه مصرف می‌کند. به‌طور پیش‌فرض خاموش است و بعداً از صفحه نود قابل تغییر است.",
+  "With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.": "با روشن بودن این گزینه، نود شما به همه پرس‌وجوهای DNS کاربرانش پاسخ می‌دهد، هر سرور DNS که دستگاهشان استفاده کند. نام‌های زیر دامنه‌های سطح بالای معمول (.com، .org، کدهای کشور) به Cloudflare DNS (1.1.1.1) فرستاده می‌شوند. همه نام‌های دیگر در بلاک‌چین Handshake (HNS) جست‌وجو می‌شوند تا کاربران بتوانند سایت‌های Handshake را باز کنند. نود سرآیندهای بلوک Handshake را یک بار دانلود می‌کند (حدود 210 MB، چند دقیقه) و پس از آن حدود 1 MB در ساعت. به TCP خروجی به همتاهای Handshake نیاز دارد. حافظه: حدود 160 MB در همگام‌سازی نخست، سپس حدود 20 MB. به‌طور پیش‌فرض خاموش است و بعداً از صفحه نود قابل تغییر است.",
   "HNS Resolver": "رزولور HNS",
   "What is the HNS Resolver?": "رزولور HNS چیست؟",
   "Off": "خاموش",
@@ -2669,8 +2669,8 @@
   "Open the node’s Protocols settings. Select the protocols to offer and choose the main one.": "تنظیمات «پروتکل‌ها»ی نود را باز کنید. پروتکل‌های ارائه‌شده را برگزینید و پروتکل اصلی را تعیین کنید.",
   "Keep the first port. Check the new range and open any extra ports in the firewall.": "نخستین پورت را نگه دارید. بازه جدید را بررسی کنید و پورت‌های اضافی را در دیوار آتش باز کنید.",
   "Choose Apply protocols to restart, update the image if needed and check the listing.": "«اعمال پروتکل‌ها» را انتخاب کنید تا نود دوباره راه‌اندازی شود، در صورت نیاز ایمیج به‌روز شود و فهرست‌شدن بررسی شود.",
-  "Enable the Handshake resolver so users can open Handshake names while connected to your node.": "رزولور Handshake را فعال کنید تا کاربرانِ وصل به نود شما بتوانند نام‌های Handshake را باز کنند.",
-  "The first download is about 210 MB. The resolver uses about 10 MB of memory.": "نخستین دانلود حدود 210 MB است. رزولور حدود 10 MB حافظه مصرف می‌کند.",
+  "With the resolver on, the node answers all its users’ DNS lookups: the usual domains through Cloudflare DNS (1.1.1.1), Handshake names from the Handshake blockchain.": "با روشن بودن رزولور، نود به همه پرس‌وجوهای DNS کاربرانش پاسخ می‌دهد: دامنه‌های معمول از طریق Cloudflare DNS (1.1.1.1) و نام‌های Handshake از بلاک‌چین Handshake.",
+  "The first sync downloads about 210 MB of block headers, then about 1 MB an hour. Memory: about 160 MB during the first sync, then about 20 MB.": "همگام‌سازی نخست حدود 210 MB سرآیند بلوک دانلود می‌کند، سپس حدود 1 MB در ساعت. حافظه: حدود 160 MB در همگام‌سازی نخست، سپس حدود 20 MB.",
   "Give the resolver a few minutes to sync before trying a Handshake name over VPN.": "پیش از امتحان یک نام Handshake از راه VPN، چند دقیقه به رزولور فرصت همگام‌سازی بدهید.",
   "Several protocols are refused": "چند پروتکل رد می‌شود",
   "Multiple protocols require the prebuilt node image. Use version 0.3.8 or later for deployment.": "چند پروتکل به ایمیج آماده نود نیاز دارد. برای استقرار از نسخه 0.3.8 یا جدیدتر استفاده کنید.",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "نود تازه شروع شده است. معمولاً ظرف دو دقیقه پاسخ می‌دهد.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker روی این رایانه اجرا نمی‌شود، پس نود خاموش است. Docker را راه‌اندازی کنید تا نود خودش برگردد.",
   "{computer} Press Restart to run it again.": "{computer} برای اجرای دوباره «راه‌اندازی مجدد» را بزنید.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker روی {label} اجرا نمی‌شود. آن را روی سرور اجرا کنید (sudo systemctl start docker) و دوباره تلاش کنید.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} در حال نصب به‌روزرسانی‌های سیستم است، بنابراین هنوز نمی‌توان Docker را نصب کرد. چند دقیقه صبر کنید و دوباره تلاش کنید."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید."
 }

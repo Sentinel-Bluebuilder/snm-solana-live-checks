@@ -7,7 +7,7 @@ import { msg, t } from '../i18n';
 
 /** Plain-words explanation shown behind the "?" next to every HNS switch. */
 export const HNS_HELP =
-  msg('Handshake (HNS) is a naming system no company or government controls. With this on, users of your node can open HNS names; normal websites work as before. It downloads about 210 MB once, then uses about 10 MB of memory. Off by default. You can change it later on the node’s page.');
+  msg('With this on, your node answers every DNS lookup its users make, whatever DNS server their device uses. Names under the usual top-level domains (.com, .org, country codes) are sent to Cloudflare DNS (1.1.1.1). All other names are looked up on the Handshake (HNS) blockchain, so users can open Handshake sites. The node downloads Handshake’s block headers once (about 210 MB, a few minutes) and then about 1 MB an hour. It needs outbound TCP to Handshake peers. Memory: about 160 MB during the first sync, then about 20 MB. Off by default; you can change it later on the node’s page.');
 
 /** Deploy-page switch: "HNS Resolver" + the "?" help. */
 export function HnsDeploySwitch({ checked, onChange }: { checked: boolean; onChange: (v: boolean) => void }) {
