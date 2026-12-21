@@ -79,7 +79,13 @@ ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'set -e
   for i in 1 2 3; do sudo -n -E apt-get update -qq && sudo -n -E apt-get install -y -qq ufw locales >/dev/null && break
     [ "$i" = 3 ] && exit 1; sleep 10; done
   sudo -n locale-gen en_US.UTF-8 >/dev/null
-  sudo -n ufw allow 22/tcp >/dev/null && sudo -n ufw --force enable >/dev/null && sudo -n ufw status | head -1' \
+  sudo -n ufw allow 22/tcp >/dev/null
+  # Run 50801505029: with ufw on, containers timed out on DNS ("lookup devnet.helius-rpc.com on 192.168.5.1:53:
+  # i/o timeout"): the colima VM resolves through an address of its own, so container DNS is INPUT, which ufw
+  # denies. A real VPS resolves upstream; let the Docker bridges (default pools) ask the VM resolver.
+  for net in 172.16.0.0/12 192.168.0.0/16; do sudo -n ufw allow from "$net" to any port 53 >/dev/null; done
+  sudo -n ufw --force enable >/dev/null && sudo -n ufw status | head -1
+  echo "VM resolver: $(awk "/^nameserver/ { print \$2 }" /etc/resolv.conf | tr "\n" " ")"' \
   || { echo "::error::could not install ufw + en_US.UTF-8 in the colima VM"; exit 1; }
 out=$(ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'true' 2>&1)
 [ -z "$out" ] || { echo "::error::a bare SSH command still prints: $out"; exit 1; }
@@ -88,10 +94,10 @@ ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'set -e
   [ "$(uname -s)" = Linux ] && test -r /proc/self/status && command -v sha256sum >/dev/null
   d="$HOME/.snm-ssh-self-probe"; mkdir -p "$d"; echo in > "$d/in"
   sudo -n docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v "$d:/data" alpine:3 \
-    sh -c "test \"\$(cat /data/in)\" = in && echo out > /data/out && test -c /dev/net/tun && ip link add wg0 type wireguard"
+    sh -c "test \"\$(cat /data/in)\" = in && echo out > /data/out && test -c /dev/net/tun && ip link add wg0 type wireguard && nslookup api.devnet.solana.com >/dev/null"
   test "$(cat "$d/out")" = out
   sudo -n rm -rf "$d"
-  echo "$(uname -sr), docker $(sudo -n docker version --format "{{.Server.Version}}") over SSH: bind mount, tun, wireguard OK"'
+  echo "$(uname -sr), docker $(sudo -n docker version --format "{{.Server.Version}}") over SSH: bind mount, tun, wireguard, DNS behind ufw OK"'
 echo "SSH to $U@127.0.0.1 (colima Linux VM) with passwordless sudo and Docker works"
 {
   echo "SNM_LIVE_SSH_USER=$U"
