@@ -1,7 +1,7 @@
 // Journey 13, part 1 (FINAL-TEST-PLAN phase 4): Earnings and Usage, every view, on a wallet with no nodes yet.
 // Earnings: every tab (Overview, Nodes, Direct payments, Subscriptions, Fees, Withdrawals, History), every time
-// range, every "Group earnings by" choice; on Fees the receipt check opens as a modal, Start check is held back with
-// no nodes, Escape and the close button each shut it. Usage: every tab, every range, Show Data / Connected time,
+// range, every "Group earnings by" choice; on Fees the receipt check opens as a modal, Start check answers "No nodes to
+// check" with no nodes, Escape and the close button each shut it. Usage: every tab, every range, Show Data / Connected time,
 // every "Split the chart by" choice, Filter panel open/closed, the Export CSV menu lists its four files and Escape
 // closes it. Each screen gets the DOM checks at both sizes; the pressed control must follow each click.
 // Not here (part 2, needs a funded wallet + paid sessions, i.e. the lanes): figures against the money check and
@@ -85,14 +85,19 @@ async function earnings(t) {
     await t.check(`earnings tab ${name}`, { keep: name === 'Fees' });
   }
 
-  // Receipt check on Fees: a modal, held back with no nodes, Escape and the close button shut it.
+  // Receipt check on Fees: a modal; with no nodes Start check answers "No nodes to check"; Escape and the close button shut it.
   await tab(t, 'Earnings', 'Fees');
   for (const how of ['Escape', 'close button']) {
     await t.click('Check records against Solana', { sel: 'button' });
     await t.until(`!!document.querySelector('dialog.er-receipt-check[open]')`, 'receipt check dialog open', 15000);
     const start = await t.page.js(`[...document.querySelectorAll('dialog.er-receipt-check[open] footer button')].map((b) => ({ text: b.textContent.trim(), disabled: b.disabled }))`);
-    if (!start.some((b) => b.text === 'Start check' && b.disabled)) throw new Error(`receipt check with no nodes must hold Start check back, footer: ${q(start)}`);
-    if (how === 'Escape') { await t.check('earnings receipt check', { keep: true }); await key(t, 'Escape', 'Escape', 27); }
+    if (!start.some((b) => b.text === 'Start check' && !b.disabled)) throw new Error(`receipt check must offer Start check, footer: ${q(start)}`);
+    if (how === 'Escape') {
+      // With no nodes the check ends at once with its own answer (ReceiptHistoryCheck: "No nodes to check").
+      await t.click('Start check', { within: 'dialog.er-receipt-check[open] footer', sel: 'button', exact: true });
+      await t.until(`[...document.querySelectorAll('dialog.er-receipt-check[open] [role=status]')].some((e) => e.textContent.includes('No nodes to check'))`, 'receipt check answer "No nodes to check"', 30000);
+      await t.check('earnings receipt check', { keep: true }); await key(t, 'Escape', 'Escape', 27);
+    }
     else await t.click('Close dialog', { within: 'dialog.er-receipt-check[open]' });
     await t.until(`!document.querySelector('dialog.er-receipt-check[open]')`, `receipt check closed by ${how}`, 10000);
   }

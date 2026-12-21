@@ -20,6 +20,8 @@ const CHECK_SOURCE = `(() => {
     (typeof e.className === 'string' && e.className.trim() ? '.' + e.className.trim().split(/\\s+/).slice(0, 2).join('.') : '');
   const text = (e) => (e.textContent || e.value || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
   const clips = (cs, axis) => ['hidden', 'clip'].includes(axis === 'y' ? cs.overflowY : cs.overflowX);
+  const scrollsX = (e) => { for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+    const cs = getComputedStyle(a); if (['auto', 'scroll', 'overlay'].includes(cs.overflowX) && a.scrollWidth > a.clientWidth + 1) return true; } return false; };
   const SCROLL_TEXT = '.node-name-label, .row-text, .tbl-line, .tbl-sub, .name-select';
   const dialogs = [...document.querySelectorAll('[role=dialog], [role=alertdialog], [aria-modal=true], dialog[open]')].filter(shown);
   const root = dialogs[dialogs.length - 1] || document.querySelector('main') || document.body;
@@ -62,7 +64,8 @@ const CHECK_SOURCE = `(() => {
     if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     const cs = getComputedStyle(e); const r = e.getBoundingClientRect();
     if (clips(cs, 'x') && e.scrollWidth > e.clientWidth + 1) out.push({ rule: 'TEXT-CLIPPED', el: name(e), text: text(e), detail: e.scrollWidth + 'px in ' + e.clientWidth + 'px' });
-    else if (r.right > vw + 1 || r.left < -1) out.push({ rule: 'TEXT-OFF-SCREEN', el: name(e), text: text(e), detail: 'x ' + Math.round(r.left) + '..' + Math.round(r.right) + ' of ' + vw });
+    // Past the window edge inside a box the user can scroll sideways (a wide table): reachable, not lost.
+    else if ((r.right > vw + 1 || r.left < -1) && !scrollsX(e)) out.push({ rule: 'TEXT-OFF-SCREEN', el: name(e), text: text(e), detail: 'x ' + Math.round(r.left) + '..' + Math.round(r.right) + ' of ' + vw });
   }
   const seen = new Set();
   return out.filter((p) => { const k = p.rule + p.el + p.text; if (seen.has(k)) return false; seen.add(k); return true; });
