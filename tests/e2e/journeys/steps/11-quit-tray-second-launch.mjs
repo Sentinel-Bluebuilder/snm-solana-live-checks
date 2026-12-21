@@ -101,7 +101,11 @@ export async function run(t, ctx) {
         if (how === 'close') {
           await t.page.js('window.close()').catch(() => null); // the page may go before it answers
           if (tray) {
-            await t.until(`document.visibilityState === 'hidden'`, `${combo}: window hidden`, 15000);
+            await t.until(`document.visibilityState === 'hidden'`, `${combo}: window hidden`, 15000).catch((err) => {
+              // Say why: the app quit (no tray), or it runs on but the page never heard it was hidden.
+              const lines = appLog(ctx.profile).split('\n').filter((l) => /tray|quit|window|close/i.test(l)).slice(-12);
+              throw new Error(`${err.message}; app ${exited(child) ? `exited (code ${child.exitCode} signal ${child.signalCode})` : 'still running'}; app log:\n${lines.join('\n')}`);
+            });
             await sleep(5000);
             if (exited(child)) throw new Error(`${combo}: the app quit; it must keep running in the tray`);
             await t.check(`${combo} hidden`);
