@@ -12,6 +12,7 @@ import { log } from './logger';
 import { getNode } from './nodes';
 import { checkFromOutside } from './outside-check';
 import { readRouter } from './router-ports';
+import { isHidden } from './scheduler';
 
 // ─── What this computer's network looks like ───
 // Two readings: what the verdict needs, then everything else for the Details card (cable or Wi-Fi, firewall, IPv6).
@@ -206,6 +207,9 @@ let last: Reading | undefined;
 const outsideByPort = new Map<number, OutsideCheck>();
 let lastStatus: NetworkStatus | undefined;
 const OUTSIDE_AGAIN_MS = 10 * 60_000;
+/** Nobody there (scheduler.ts `isHidden`): a closed port is asked again once an hour; ten minutes again on return. */
+const OUTSIDE_AWAY_MS = 60 * 60_000;
+const outsideAgainMs = (): number => (isHidden() ? OUTSIDE_AWAY_MS : OUTSIDE_AGAIN_MS);
 /** After this the node checks have the network read again: the connection or the provider may have changed. */
 const STATUS_OLD_MS = 30 * 60_000;
 
@@ -322,7 +326,7 @@ export async function networkStatus(fresh = false, full = false): Promise<Networ
   for (const [port, o] of outsideByPort) if (o.host !== facts.publicIp) outsideByPort.delete(port);
   const now = outsideOf(facts.publicIp);
   if (now) {
-    const old = ageMs(now.at) >= OUTSIDE_AGAIN_MS;
+    const old = ageMs(now.at) >= outsideAgainMs();
     // "Closed" is asked again when it is old, or the app would go on saying so after the router was set right.
     // On request only what was asked a moment ago: the services outside allow a limited number an hour.
     if (now.state === 'closed' ? fresh || old : fresh && !old) await checkOwnPort(now.port);
@@ -338,7 +342,7 @@ let refreshing = false;
 function refreshIfOld(port: number): void {
   const s = lastStatus;
   const o = outsideByPort.get(port);
-  const closedOld = o?.state === 'closed' && ageMs(o.at) >= OUTSIDE_AGAIN_MS;
+  const closedOld = o?.state === 'closed' && ageMs(o.at) >= outsideAgainMs();
   const old = !s || ageMs(s.facts.checkedAt) >= (s.facts.online ? STATUS_OLD_MS : FRESH_MS);
   if (refreshing || !(old || closedOld)) return;
   refreshing = true;

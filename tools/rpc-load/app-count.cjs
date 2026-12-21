@@ -67,7 +67,10 @@ if (OUT) {
     const request = m.request;
     m.request = function (...a) {
       const first = a[0];
-      const host = typeof first === 'string' || first instanceof URL ? hostOf(first) : `${first?.hostname ?? first?.host ?? '?'}${first?.port ? ':' + first.port : ''}`;
+      // Docker (dockerode) talks HTTP over a socket file: counted apart, by the socket's name only.
+      const host = typeof first === 'string' || first instanceof URL ? hostOf(first)
+        : first?.socketPath ? `socket:${String(first.socketPath).split(/[\\/]/).pop()}`
+        : `${first?.hostname ?? first?.host ?? '?'}${first?.port ? ':' + first.port : ''}`;
       counted.httpOut += 1;
       counted.httpHosts[host] = (counted.httpHosts[host] ?? 0) + 1;
       return request.apply(this, a);

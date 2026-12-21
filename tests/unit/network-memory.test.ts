@@ -52,6 +52,32 @@ describe('outside checks are remembered', () => {
     expect(net.usersBlockedAt(at, 20000)).toBe(false);
   });
 
+  it('nobody there: closed is asked again once an hour, not every ten minutes (measure lane eff1)', async () => {
+    const scheduler = await import('../../src/main/services/scheduler');
+    s.states = { 20000: 'closed' };
+    await net.checkOwnPort(20000);
+    scheduler.setHidden(true);
+    try {
+      for (let m = 1; m <= 59; m++) {
+        vi.advanceTimersByTime(MIN);
+        net.usersBlockedAt(at, 20000); // the node checks, every minute
+        await settle();
+      }
+      expect(s.ask, 'was 6: every ten minutes').toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(2 * MIN);
+      net.usersBlockedAt(at, 20000);
+      await settle();
+      expect(s.ask).toHaveBeenCalledTimes(2);
+    } finally {
+      scheduler.setHidden(false);
+    }
+    // Back: the ten minutes again.
+    vi.advanceTimersByTime(11 * MIN);
+    net.usersBlockedAt(at, 20000);
+    await settle();
+    expect(s.ask).toHaveBeenCalledTimes(3);
+  });
+
   it('closed is asked again before a page or a deploy repeats it', async () => {
     s.states = { 20000: 'closed' };
     await net.checkOwnPort(20000);
