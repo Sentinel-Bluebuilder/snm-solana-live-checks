@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 describe('renaming over a file another program holds open', () => {
-  it('on Windows a busy file is tried again with growing pauses, up to 0.5 s each', async () => {
+  it('on Windows a busy file is tried again with growing pauses, up to 0.1 s each', async () => {
     setPlatform('win32');
     let fails = 8;
     const rename = vi.spyOn(fs, 'rename').mockImplementation(async () => {
@@ -37,7 +37,23 @@ describe('renaming over a file another program holds open', () => {
     }) as typeof setTimeout);
     await renameOver('a', 'b');
     expect(rename).toHaveBeenCalledTimes(9);
-    expect(pauses).toEqual([20, 40, 80, 160, 320, 500, 500, 500]);
+    expect(pauses).toEqual([20, 40, 80, 100, 100, 100, 100, 100]);
+  });
+
+  // CI 50751029226 (Windows): a reader that holds the file open most of the time left 0.5 s pauses only ~25 tries in
+  // 10 s, none of them in a gap. Short pauses give ~100 tries in the same wait.
+  it('on Windows the 10 s wait holds at least 90 tries', async () => {
+    setPlatform('win32');
+    let clock = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => clock);
+    const rename = vi.spyOn(fs, 'rename').mockRejectedValue(coded('EPERM'));
+    const realSetTimeout = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => {
+      clock += ms ?? 0;
+      return realSetTimeout(fn, 0);
+    }) as typeof setTimeout);
+    await expect(renameOver('a', 'b')).rejects.toMatchObject({ code: 'EPERM' });
+    expect(rename.mock.calls.length).toBeGreaterThanOrEqual(90);
   });
 
   it.each(['EPERM', 'EACCES', 'EBUSY'])('on Windows %s is a busy file', async (code) => {
