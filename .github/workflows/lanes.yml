@@ -30,9 +30,9 @@ on:
         type: boolean
         default: false
       driver:
-        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live; cli-rest = the commands cli-e2e does not reach)
+        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live; cli-rest = the commands cli-e2e does not reach; cli-combos = deploy forms + commands sent twice)
         type: choice
-        options: [chaos, cli-e2e, cli-rest]
+        options: [chaos, cli-e2e, cli-rest, cli-combos]
         default: chaos
 
 permissions:
@@ -163,7 +163,12 @@ jobs:
           eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           bash "$RUNNER_TEMP/app-start.sh"
           set +e
-          if [ "${{ inputs.driver }}" = cli-rest ]; then
+          if [ "${{ inputs.driver }}" = cli-combos ]; then
+            node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+            bash tests/e2e/campaign/cli-combos-run.sh "$RUNNER_TEMP/lane.json" "$PUBLIC_IP" > "$RUNNER_TEMP/cli-combos.log" 2>&1
+            RC=$?
+            node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-combos.log"
+          elif [ "${{ inputs.driver }}" = cli-rest ]; then
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
             sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3
             bash tests/e2e/campaign/cli-rest-run.sh "$RUNNER_TEMP/lane.json" "$SNM_LIVE_SSH_USER" "$SNM_LIVE_SSH_KEY" "$PUBLIC_IP" \

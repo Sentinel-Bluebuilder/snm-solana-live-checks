@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // deploy.start in its different forms, then changing commands sent twice at once. Spends test tokens.
 //   node tests/e2e/cli-combos.mjs --logins <file.json>
-// The file: { "host", "port", "user", "password", "keyFile", "passphrase" } (keyFile is protected by passphrase).
+// The file: { "host", "port", "user", "password", "keyFile", "passphrase" } (keyFile is protected by passphrase),
+// optional "publicHost" (the address users dial when SSH goes to another one, e.g. 127.0.0.1 on a CI runner) and
+// "skipPortCheck": true (a host that takes no inbound traffic).
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
@@ -10,6 +12,8 @@ import { connectCli, sleep } from '../../scripts/e2e/nm032/nm032-cli.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const L = JSON.parse(await fs.readFile(process.argv[process.argv.indexOf('--logins') + 1], 'utf8'));
+const PUB = L.publicHost ?? L.host;
+const SKIP = L.skipPortCheck ? ' --skip-port-check' : '';
 const BITS = { wireguard: 1, v2ray: 2, openvpn: 4, amneziawg: 8, xray: 16, hysteria2: 32 };
 const results = [];
 const hide = (t) => [L.password, L.passphrase].reduce((s, x) => s.split(x).join('***'), String(t)).replace(/-----BEGIN[\s\S]*?-----END[^"]*/g, '<key>');
@@ -72,22 +76,22 @@ async function paid(id, service) {
 let a;
 let b;
 await check('remote, password login, one protocol, --lease --country --host', async () => {
-  a = await deploy(`deploy.start --target remote --moniker combo-a --gb 0.002 --hr 0.001 --lease 0.003 --service v2ray --port 25000 --country DE --host ${L.host} --ssh-host ${L.host} --ssh-port ${L.port} --ssh-user ${L.user} --ssh-password ${L.password}`, 120_000);
-  return `${await onChain(a, { gb: 0.002, hr: 0.001, lease: 0.003, protocols: ['v2ray'], country: 'DE', host: L.host, port: 25000 })} | ${await paid(a, 'v2ray')}`;
+  a = await deploy(`deploy.start --target remote --moniker combo-a --gb 0.002 --hr 0.001 --lease 0.003 --service v2ray --port 25000 --country DE --host ${PUB} --ssh-host ${L.host} --ssh-port ${L.port} --ssh-user ${L.user} --ssh-password ${L.password}${SKIP}`);
+  return `${await onChain(a, { gb: 0.002, hr: 0.001, lease: 0.003, protocols: ['v2ray'], country: 'DE', host: PUB, port: 25000 })} | ${await paid(a, 'v2ray')}`;
 });
 await sleep(7_000);
 await check('remote, login as JSON with a passphrase key, two protocols, --hns --remoteUrl, no --lease', async () => {
   const ssh = JSON.stringify({ host: L.host, port: L.port, username: L.user, privateKey: await fs.readFile(L.keyFile, 'utf8'), passphrase: L.passphrase });
-  b = await deploy(`deploy.start --target remote --moniker combo-b --gb 0.004 --hr 0.002 --protocols openvpn,xray --port 25100 --hns --remoteUrl ${L.host} --country FR --ssh '${ssh}'`);
+  b = await deploy(`deploy.start --target remote --moniker combo-b --gb 0.004 --hr 0.002 --protocols openvpn,xray --port 25100 --hns --remoteUrl ${PUB} --country FR --ssh '${ssh}'${SKIP}`);
   const n = await call(`nodes.get ${b}`);
   assert(n.handshakeDns === true, 'Handshake is not on');
-  return `${await onChain(b, { gb: 0.004, hr: 0.002, lease: 0.002, protocols: ['openvpn', 'xray'], country: 'FR', host: L.host, port: 25100 })} | ${await paid(b, 'openvpn')} | ${await paid(b, 'xray')}`;
+  return `${await onChain(b, { gb: 0.004, hr: 0.002, lease: 0.002, protocols: ['openvpn', 'xray'], country: 'FR', host: PUB, port: 25100 })} | ${await paid(b, 'openvpn')} | ${await paid(b, 'xray')}`;
 });
 await check('a second node on ports in use is refused and costs nothing', async () => {
   const before = (await call('nodes.list')).length;
   let reason;
   try {
-    await deploy(`deploy.start --target remote --moniker combo-c --gb 0.002 --hr 0.001 --service wireguard --port 25002 --ssh-host ${L.host} --ssh-port ${L.port} --ssh-user ${L.user} --ssh-password ${L.password}`);
+    await deploy(`deploy.start --target remote --moniker combo-c --gb 0.002 --hr 0.001 --service wireguard --port 25002 --ssh-host ${L.host} --ssh-port ${L.port} --ssh-user ${L.user} --ssh-password ${L.password}${SKIP}`);
   } catch (err) {
     reason = err.message;
   }
@@ -133,7 +137,7 @@ await check('nodes.restart twice', async () => {
 await check('nodes.updatePricing twice', async () => {
   const r = await twice(`nodes.updatePricing --nodeId ${a} --gb 0.005 --hr 0.002 --lease 0.004`);
   oneWorked(r);
-  return `${short(r)} | ${await onChain(a, { gb: 0.005, hr: 0.002, lease: 0.004, protocols: ['v2ray'], country: 'DE', host: L.host, port: 25000 })}`;
+  return `${short(r)} | ${await onChain(a, { gb: 0.005, hr: 0.002, lease: 0.004, protocols: ['v2ray'], country: 'DE', host: PUB, port: 25000 })}`;
 });
 await check('nodes.setProtocol twice', async () => {
   const r = await twice(`nodes.setProtocol ${a} --service wireguard`);
