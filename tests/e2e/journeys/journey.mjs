@@ -128,6 +128,13 @@ export async function attachWhere(port, probe, { width, height, ms = 150000, wha
   throw new Error(`timed out (${ms / 1000} s) waiting for a page where ${what}`);
 }
 
+// Fields that can hold a secret on screen: the phrase entry, the phrase sheet and its check, SSH keys, passwords.
+export const SECRET_FIELDS = ['textarea', 'input[type=password]', '#ws-restore-phrase', '.ws-word-sheet bdi', '.ws-verify-words input'];
+const MASK_ON = `(() => { const s = document.createElement('style'); s.id = 'journey-secret-mask';
+  s.textContent = ${JSON.stringify(SECRET_FIELDS.join(', ') + ' { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; }')};
+  document.head.appendChild(s); return true; })()`;
+const MASK_OFF = `(() => { document.getElementById('journey-secret-mask')?.remove(); return true; })()`;
+
 // ─── A journey's toolbox ───
 export function journey({ page, outDir, size }) {
   const results = [];
@@ -136,6 +143,17 @@ export function journey({ page, outDir, size }) {
   const t = {
     page,
     results,
+    /** Screenshot with every secret field's text made transparent (layout unchanged): the artifacts are public and
+     *  the phase 6 secrets scan (tools/secrets-scan.mjs) fails on a phrase, key or password in one. */
+    async screenshot(file) {
+      await page.js(MASK_ON).catch((e) => console.log(`mask: ${e.message}`));
+      try {
+        const r = await page.send('Page.captureScreenshot', { format: 'png' });
+        fs.writeFileSync(file, Buffer.from(r.data, 'base64'));
+      } finally {
+        await page.js(MASK_OFF).catch((e) => console.log(`unmask: ${e.message}`));
+      }
+    },
     /** Drives another page from now on (the simulation view, or the app after a restart). */
     attach(next) { page = next; t.page = next; },
     settle: () => page.js('window.__nmInspect.settle(8000)', 12000).catch(() => 0),
@@ -228,8 +246,7 @@ export function journey({ page, outDir, size }) {
       if (problems.length || errors.length || keep) {
         shot = path.join(outDir, `${size}-${id}.png`);
         if (before) { await page.js(before); await t.settle(); }
-        const r = await page.send('Page.captureScreenshot', { format: 'png' });
-        fs.writeFileSync(shot, Buffer.from(r.data, 'base64'));
+        await t.screenshot(shot);
       }
       results.push({ size, step: id, problems, errors, shot });
       console.log(`${problems.length || errors.length ? 'FLAG' : 'ok  '}  ${size}  ${id}${problems.map((p) => `\n      ${p.rule} ${p.el} "${p.text ?? ''}" ${p.detail}`).join('')}${errors.map((e) => `\n      EXCEPTION ${e.text}`).join('')}`);

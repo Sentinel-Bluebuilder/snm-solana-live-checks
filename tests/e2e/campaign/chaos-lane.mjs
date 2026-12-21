@@ -178,7 +178,8 @@ const ACTIONS = {
     return `${r.downloadedBytes} B, revenue ${r.revenueBefore} → ${r.revenueAfter}`;
   },
   async withdraw(id) {
-    const n = await call(`nodes.get ${id}`);
+    // nodes.status reads the revenue live; nodes.get (the stored node) has no revenueDVPN, so this round never withdrew.
+    const n = await call(`nodes.status ${id}`, 120_000);
     const rev = Number(n?.revenueDVPN ?? 0);
     if (!(rev > 0)) return 'no revenue yet: nothing to withdraw (checked)';
     await call(`nodes.withdraw --nodeId ${id}`, 300_000);

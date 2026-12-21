@@ -53,8 +53,7 @@ for (const name of names) {
       } catch (err) {
         entry.error = err.message;
         const shot = path.join(outDir, `${name}-${size}-FAILED.png`);
-        const r = await t.page.send('Page.captureScreenshot', { format: 'png' }).catch(() => null);
-        if (r) fs.writeFileSync(shot, Buffer.from(r.data, 'base64'));
+        await t.screenshot(shot).catch((e) => console.log(`no failure screenshot: ${e.message}`));
         console.log(`FAIL  ${name} ${size}: ${err.message}`);
       }
     } catch (err) {

@@ -37,6 +37,7 @@ jobs:
           RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
           FULL_UP_TO: ${{ inputs.full_up_to }}
           CAPPED: ${{ inputs.capped }}
+          BUDGET_MIN: '95'
           OUT: ${{ runner.temp }}/history-check.json
         run: npx vite-node -c tools/rpc-load/vite.config.mts tools/rpc-load/history-check.ts 2>&1 | grep -v -i "https\?://" | tail -n 400; exit "${PIPESTATUS[0]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

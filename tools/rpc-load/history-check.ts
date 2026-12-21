@@ -18,6 +18,10 @@ const fullUpTo = Number(process.env.FULL_UP_TO ?? 500);
 const cappedMost = Number(process.env.CAPPED ?? 5);
 const keyLimit = Number(process.env.KEYS ?? 0);
 const MOST = 3000;
+/** Stop starting new keys after this many minutes, so the report is always written before the job's limit. */
+const budgetMin = Number(process.env.BUDGET_MIN ?? 90);
+const t0 = Date.now();
+const overBudget = (): boolean => Date.now() - t0 > budgetMin * 60_000;
 
 interface Move { sig: string; at: number; kind: string; base: number; destination?: string }
 interface KeyResult {
@@ -88,21 +92,27 @@ async function main(): Promise<void> {
   };
 
   const now = Date.now();
+  // The largest keys first, so the capped ones are always compared; then the whole ones.
   // Size every key first (own history, one page past the limit at most) to pick the whole and the capped ones.
   const sized: Array<{ key: string; own: ConfirmedSignatureInfo[]; complete: boolean; pages: number }> = [];
   for (const key of byKey.keys()) {
+    if (Date.now() - t0 > budgetMin * 20_000) break; // a third of the budget for sizing at most
     tally.sigPages = 0;
     const r = await pw.signaturesBefore(key, now);
     sized.push({ key, own: r.sigs, complete: r.complete, pages: tally.sigPages });
   }
   const whole = sized.filter((s) => s.complete && s.own.length <= fullUpTo);
   const large = sized.filter((s) => !whole.includes(s)).sort((a, b) => b.own.length - a.own.length).slice(0, cappedMost);
-  let picked = [...whole, ...large];
+  let picked = [...large, ...whole];
   if (keyLimit) picked = picked.slice(0, keyLimit);
   console.log(`keys compared: ${picked.length} (${whole.length} whole up to ${fullUpTo} own txs, ${large.length} large, inside the old reader's window)`);
 
   const results: KeyResult[] = [];
   for (const s of picked) {
+    if (overBudget()) {
+      console.log(`time budget of ${budgetMin} min reached: ${results.length} of ${picked.length} keys compared`);
+      break;
+    }
     const old = await movesOf(s.key, s.own);
     tally.sigPages = 0;
     tally.tokenAccounts = 0;
@@ -133,7 +143,7 @@ async function main(): Promise<void> {
   const newCalls = sum((r) => r.new.accounts + r.new.sigPages + r.new.txs);
   const lost = results.filter((r) => r.missing.length);
   const summary = {
-    keys: results.length, nodeKeysOnDevnet: byKey.size, oldCalls, newCalls,
+    keys: results.length, keysPicked: picked.length, keysSized: sized.length, nodeKeysOnDevnet: byKey.size, oldCalls, newCalls,
     saved: oldCalls ? Math.round((1 - newCalls / oldCalls) * 1000) / 10 : 0,
     oldMoves: sum((r) => r.old.moves), newMoves: sum((r) => r.new.moves), extraMoves: sum((r) => r.extra),
     keysWithMissingMoves: lost.length, missingMoves: sum((r) => r.missing.length), gone: sum((r) => r.gone),
