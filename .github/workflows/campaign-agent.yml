@@ -1,6 +1,6 @@
 name: Campaign agent
 
-# The test-campaign agents (owner 2026-12-21): exactly three, one per OS, no subagents, Anthropic API key, $100 total
+# The test-campaign agents (owner 2026-12-21): exactly three, one per OS, no subagents, Anthropic API key, no dollar cap (owner, later 12-21)
 # (linux 50, windows 25, mac 25). Each session works in the PRIVATE repo checkout (code, memory/, fixes), pushes there,
 # syncs this public test copy, dispatches tests here and exits: no agent waits while tests run. A session that leaves
 # work behind starts the next one itself. Windows and Mac agents also wake when CI goes red on their OS.
@@ -89,7 +89,8 @@ jobs:
       - name: Budget left for this agent
         id: budget
         run: |
-          cap=$(case "$AGENT_OS" in linux) echo 50 ;; *) echo 25 ;; esac)
+          # No dollar cap (owner 2026-12-21: "forget that $100 budget"): spend is still recorded per session.
+          cap=none
           spent=$(node -e "
             const fs = require('fs'); const f = 'memory/campaign/api-spend.csv'; let s = 0;
             if (fs.existsSync(f)) for (const l of fs.readFileSync(f, 'utf8').split('\n').slice(1)) { const c = l.split(','); if (c[1] === process.env.AGENT_OS) s += Number(c[3]) || 0; }
@@ -100,9 +101,7 @@ jobs:
           echo "spent $spent of $cap USD"
           echo "spent=$spent" >> "$GITHUB_OUTPUT"
           echo "cap=$cap" >> "$GITHUB_OUTPUT"
-          if node -e "process.exit(Number('$spent') >= Number('$cap') * 0.97 ? 0 : 1)"; then
-            echo "::warning::agent $AGENT_OS is out of budget: no session"; echo "go=false" >> "$GITHUB_OUTPUT"
-          else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
       - name: git identity
         if: steps.budget.outputs.go == 'true'
         run: |
@@ -124,15 +123,15 @@ jobs:
           display_report: 'false'
           claude_args: >-
             --model claude-opus-5-5 --max-turns 80
-            --disallowedTools Task
+            --disallowedTools Task,Agent
             --allowedTools Bash,Read,Edit,Write,Grep,Glob
           prompt: |
             You are the ${{ needs.pick.outputs.os }} agent of the Node Manager (Solana devnet) test campaign.
             You are one of exactly three agents (linux, windows, mac). Never start subagents.
             Read memory/campaign/AGENT-BRIEF.md first, then memory/campaign/state-${{ needs.pick.outputs.os }}.md
             and memory/CAMPAIGN.md. Do ONE unit of work, as the brief says, then update your state file, commit to main
-            (pull --rebase first, never force) and exit. Budget: ${{ steps.budget.outputs.spent }} of
-            ${{ steps.budget.outputs.cap }} USD spent.
+            (pull --rebase first, never force) and exit. Spent so far by this agent: ${{ steps.budget.outputs.spent }} USD
+            (no cap; still never waste turns).
             This session was started by: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
             Extra instruction: ${{ inputs.note }}
       - name: Why the session failed

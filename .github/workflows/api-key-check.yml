@@ -34,3 +34,13 @@ jobs:
               -d "{\"model\":\"claude-opus-5-5\",\"max_tokens\":$mt,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok.\"}]}")
             echo "max_tokens $mt -> HTTP $code $(jq -c '{type: .error.type, message: .error.message, stop: .stop_reason}' /tmp/b.json 2>/dev/null | cut -c1-250)"
           done
+      - name: Claude Code itself, one tiny prompt
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          npm i -g @anthropic-ai/claude-code >/dev/null 2>&1
+          claude --version
+          for m in claude-opus-5-5 claude-sonnet-5-5; do
+            claude -p "Say ok." --model "$m" --max-turns 1 --output-format json > /tmp/c.json 2>/tmp/c.err; rc=$?
+            echo "claude -p $m -> exit $rc $(jq -c '{is_error, result: (.result|tostring|.[0:200]), cost: .total_cost_usd}' /tmp/c.json 2>/dev/null) $(head -c 300 /tmp/c.err)"
+          done
