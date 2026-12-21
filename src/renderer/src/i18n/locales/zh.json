@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "节点至少需要一种协议。",
   "No port available for {type}.": "没有可供 {type} 使用的端口。",
   "The node's {size}-port block has no room left for {label}.": "节点的 {size} 个端口中已没有 {label} 的位置。",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} 运行的是 {kernel}，不是 Linux。节点需在 Linux 服务器上运行：请选择一台 Linux 服务器后重新部署。该服务器上未做任何更改，也未支付任何费用。",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server} 上的节点文件夹中，本应是文件的位置是一个链接，因此没有在那里读取或写入任何内容。节点可能已被篡改：请移除它并部署一个新节点。",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "无法在 Solana 上确认下一个节点密钥是否空闲，因此未启动也未付款。请稍后重试。详情：{message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "设置此节点时钱包已更换。未付款。请重新开始部署。",

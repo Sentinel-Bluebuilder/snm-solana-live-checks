@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ app: { getPath: () => '' } }));
 vi.mock('../../src/main/services/logger', () => ({ log: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
-const { LINK_FOUND, UPLOAD_CUT, readScript, refuseLocalLinks, removeScript, writeScript } = await import('../../src/main/services/node-home-files');
+const { LINK_FOUND, UPLOAD_CUT, KERNEL_PROBE, notLinuxError, readScript, refuseLocalLinks, removeScript, writeScript } = await import('../../src/main/services/node-home-files');
 
 let top: string;
 let home: string;
@@ -128,4 +128,16 @@ it('refuses a link in a node folder on this computer', async () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Mac lane 11 (run 50786722926) deployed over SSH to a macOS host: no sha256sum and no /proc there, so the upload check
+// failed and the app said "its disk is probably full". The scripts need Linux: a server that is not says so first.
+it('a server that is not Linux is refused by name, before anything is written', () => {
+  expect(notLinuxError('mac.local', 'KERNEL Darwin\nDocker version 27.4.0')?.message).toMatch(/mac\.local runs Darwin, not Linux/);
+  expect(notLinuxError('mac.local', 'KERNEL Darwin')?.message).not.toMatch(/disk/);
+  expect(notLinuxError('vps', 'KERNEL Linux\nDocker version 27.4.0')).toBeNull();
+  // No answer to the probe (an odd shell): not refused on a guess.
+  expect(notLinuxError('vps', 'Docker version 27.4.0')).toBeNull();
+  const here = spawnSync('sh', ['-c', KERNEL_PROBE], { encoding: 'utf8' }).stdout;
+  expect(notLinuxError('this computer', here) === null).toBe(process.platform === 'linux');
 });

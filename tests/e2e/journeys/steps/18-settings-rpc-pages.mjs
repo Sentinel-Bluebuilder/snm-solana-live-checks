@@ -25,7 +25,7 @@ async function openSettings(t) {
 
 async function save(t, what) {
   await t.click('Save changes', { within: '.settings-page' });
-  await t.until(`document.querySelector('.settings-page')?.innerText.includes('Settings saved')`, `"Settings saved" (${what})`, 20000);
+  await t.until(`document.querySelector('.settings-page')?.textContent.includes('Settings saved')`, `"Settings saved" (${what})`, 20000);
 }
 
 export async function run(t, ctx) {

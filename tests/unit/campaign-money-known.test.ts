@@ -23,6 +23,15 @@ describe('money check known lane wallets', () => {
     expect(known.has(addr('rc5', 0))).toBe(false);
   });
 
+  // Lane 11 run 50786722926 (rc1) went BAD on transfers of the efficiency lanes (rc=eff1) funded in the same window,
+  // and eff1's own check went BAD on lane 11's sweep. Both share the campaign wallet.
+  it('rc runs and efficiency runs know each other\'s lanes', () => {
+    const rcKnown: Set<string> = knownLaneAddresses(campaign, 'rc1');
+    for (const eff of ['eff1', 'eff2', 'eff9']) expect(rcKnown.has(addr(eff, 0))).toBe(true);
+    const effKnown: Set<string> = knownLaneAddresses(campaign, 'eff1');
+    for (const rc of ['rc1', 'rc2', 'rc9', 'eff2']) expect(effKnown.has(addr(rc, 11))).toBe(true);
+  });
+
   it('a non-numbered rc name knows only its own lanes', () => {
     const known: Set<string> = knownLaneAddresses(campaign, 'probe2');
     expect(known.has(addr('probe2', 11))).toBe(true);

@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "ノードには1つ以上のプロトコルが必要です。",
   "No port available for {type}.": "{type}に使えるポートがありません。",
   "The node's {size}-port block has no room left for {label}.": "ノードの{size}ポートの範囲に、{label}の空きがありません。",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} は Linux ではなく {kernel} で動作しています。ノードは Linux サーバーで動作します。Linux サーバーを選んでもう一度デプロイしてください。そこでは何も変更されておらず、支払いも発生していません。",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server} 上のノードのフォルダーで、ファイルがあるべき場所にリンクがあるため、読み書きは行いませんでした。ノードが改ざんされた可能性があります。削除して新しいノードをデプロイしてください。",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "次のノードの鍵が空いているかSolanaで確認できなかったため、何も開始せず、支払いもしていません。少し待ってからもう一度お試しください。詳細: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "このノードの設定中にウォレットが変わりました。支払いはしていません。デプロイをもう一度始めてください。",

@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "Un nœud a besoin d’au moins un protocole.",
   "No port available for {type}.": "Aucun port disponible pour {type}.",
   "The node's {size}-port block has no room left for {label}.": "Le bloc de {size} ports du nœud n’a plus de place pour {label}.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} tourne sous {kernel}, pas sous Linux. Les nœuds tournent sur un serveur Linux : choisissez un serveur Linux et relancez le déploiement. Rien n'a été modifié là-bas et rien n'a été payé.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "Le dossier du nœud sur {server} contient un lien à la place d’un fichier ; rien n’y a donc été lu ni écrit. Le nœud a peut-être été altéré : supprimez-le et déployez-en un nouveau.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "Impossible de vérifier sur Solana si la prochaine clé de nœud est libre : rien n’a été lancé ni payé. Réessayez dans un instant. Détails : {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "Le portefeuille a changé pendant la préparation de ce nœud. Rien n’a été payé. Relancez le déploiement.",

@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "노드에는 프로토콜이 하나 이상 필요합니다.",
   "No port available for {type}.": "{type}에 사용할 수 있는 포트가 없습니다.",
   "The node's {size}-port block has no room left for {label}.": "노드의 {size}포트 범위에 {label}을(를) 위한 자리가 없습니다.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server}은(는) Linux가 아닌 {kernel}에서 실행됩니다. 노드는 Linux 서버에서 실행됩니다: Linux 서버를 선택한 뒤 다시 배포하세요. 그곳에서는 아무것도 바뀌지 않았고 결제도 없었습니다.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "{server}의 노드 폴더에서 파일이 있어야 할 자리에 링크가 있어 아무것도 읽거나 쓰지 않았습니다. 노드가 변조되었을 수 있습니다: 제거하고 새 노드를 배포하세요.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "다음 노드 키가 비어 있는지 Solana에서 확인하지 못해 아무것도 시작하거나 지불하지 않았습니다. 잠시 후 다시 시도하세요. 세부 정보: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "이 노드를 설정하는 동안 지갑이 바뀌었습니다. 지불된 것은 없습니다. 배포를 다시 시작하세요.",

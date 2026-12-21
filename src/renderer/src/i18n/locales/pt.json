@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "Um nó precisa de pelo menos um protocolo.",
   "No port available for {type}.": "Nenhuma porta disponível para {type}.",
   "The node's {size}-port block has no room left for {label}.": "O bloco de {size} portas do nó não tem espaço para {label}.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} executa {kernel}, não Linux. Os nós rodam em um servidor Linux: escolha um servidor Linux e implante novamente. Nada foi alterado lá e nada foi pago.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "A pasta do nó em {server} contém um link no lugar de um arquivo, por isso nada foi lido nem gravado ali. O nó pode ter sido adulterado: remova-o e implante um novo.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "Não foi possível verificar na Solana se a próxima chave de nó está livre, então nada foi iniciado nem pago. Tente de novo em instantes. Detalhes: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "A carteira foi trocada enquanto este nó era configurado. Nada foi pago. Inicie a implantação de novo.",

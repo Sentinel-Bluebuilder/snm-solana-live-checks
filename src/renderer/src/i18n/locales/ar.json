@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "تحتاج العقدة إلى بروتوكول واحد على الأقل.",
   "No port available for {type}.": "لا يوجد منفذ متاح لـ {type}.",
   "The node's {size}-port block has no room left for {label}.": "لم يبقَ في نطاق العقدة ({size} منافذ) مكان لـ {label}.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "يعمل {server} بنظام {kernel} وليس Linux. تعمل العُقد على خادم Linux: اختر خادم Linux وأعد النشر. لم يتغيّر شيء هناك ولم يُدفع شيء.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "يحتوي مجلد العقدة على {server} على رابط في مكان ملف، لذلك لم يُقرأ أو يُكتب شيء هناك. ربما جرى العبث بالعقدة: أزلها وانشر عقدة جديدة.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "تعذّر التحقق على Solana من أن مفتاح العقدة التالي متاح، فلم يبدأ شيء ولم يُدفع شيء. أعد المحاولة بعد قليل. التفاصيل: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "تغيّرت المحفظة أثناء إعداد هذه العقدة. لم يُدفع شيء. ابدأ النشر مجددًا.",

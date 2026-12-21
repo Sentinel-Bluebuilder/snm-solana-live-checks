@@ -45,7 +45,7 @@ import { cliLayoutOf } from './cli-probe';
 import { connectClient, noSudoError, runRemote, shellQuote, uploadBuffer, uploadFile } from './ssh';
 import { assertContainerName, dockerApiError, dockerApiRequest, parseDockerApiAnswer, type DockerApiAnswer } from './docker-remote-api';
 import { log } from './logger';
-import { LINK_FOUND, UPLOAD_CUT, linkFoundError, readScript, refuseLocalLinks, removeScript, writeScript } from './node-home-files';
+import { KERNEL_PROBE, LINK_FOUND, UPLOAD_CUT, linkFoundError, notLinuxError, readScript, refuseLocalLinks, removeScript, writeScript } from './node-home-files';
 import { renameOver } from './atomic-file';
 export { renameOver };
 import { removePath, sudoRead, sudoWrite, withRootFallback } from './local-privileged';
@@ -469,7 +469,9 @@ class RemoteRuntime implements NodeRuntime {
 
   /** Install Docker if missing (get.docker.com), as the Cosmos app did. */
   async ensureDocker(onLog: (l: string) => void): Promise<void> {
-    const probe = await this.sh('docker --version 2>/dev/null || true', 15_000);
+    const probe = await this.sh(`${KERNEL_PROBE}; docker --version 2>/dev/null || true`, 15_000);
+    const notLinux = notLinuxError(this.label, probe.output);
+    if (notLinux) throw notLinux;
     if (/Docker version/i.test(probe.output)) return;
     onLog('[remote] Docker not found — installing from get.docker.com');
     const r = await this.sh(

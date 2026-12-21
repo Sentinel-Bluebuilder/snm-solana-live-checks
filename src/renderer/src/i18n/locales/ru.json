@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "Ноде нужен хотя бы один протокол.",
   "No port available for {type}.": "Нет свободного порта для {type}.",
   "The node's {size}-port block has no room left for {label}.": "В блоке портов ноды ({size}) нет места для {label}.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} работает на {kernel}, а не на Linux. Ноды работают на Linux-сервере: выберите Linux-сервер и разверните снова. Там ничего не изменено и ничего не оплачено.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "В папке ноды на {server} вместо файла находится ссылка, поэтому там ничего не читалось и не записывалось. Возможно, ноду взломали: удалите её и разверните новую.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "Не удалось проверить в Solana, свободен ли следующий ключ ноды, поэтому ничего не запущено и не оплачено. Повторите чуть позже. Подробности: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "Кошелёк сменился во время настройки этой ноды. Ничего не оплачено. Запустите развёртывание снова.",

@@ -3125,6 +3125,7 @@
   "A node needs at least one protocol.": "نود به حداقل یک پروتکل نیاز دارد.",
   "No port available for {type}.": "پورتی برای {type} در دسترس نیست.",
   "The node's {size}-port block has no room left for {label}.": "در بازه {size} پورتی نود جایی برای {label} نمانده است.",
+  "{server} runs {kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.": "{server} با {kernel} کار می‌کند، نه Linux. نودها روی سرور Linux اجرا می‌شوند: یک سرور Linux انتخاب کنید و دوباره مستقر کنید. آنجا چیزی تغییر نکرد و چیزی پرداخت نشد.",
   "The node's folder on {server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.": "در پوشهٔ نود روی {server} به‌جای یک فایل، یک پیوند قرار دارد؛ بنابراین چیزی در آنجا خوانده یا نوشته نشد. ممکن است نود دست‌کاری شده باشد: آن را حذف کنید و نود تازه‌ای راه‌اندازی کنید.",
   "Could not check on Solana whether the next node key is free, so nothing was started or paid. Try again in a moment. Details: {message}": "نشد در سولانا بررسی شود که کلید بعدی نود آزاد است یا نه، پس چیزی شروع یا پرداخت نشد. کمی بعد دوباره تلاش کنید. جزئیات: {message}",
   "The wallet was changed while this node was being set up. Nothing was paid. Start the deploy again.": "هنگام راه‌اندازی این نود، کیف پول عوض شد. چیزی پرداخت نشد. استقرار را دوباره شروع کنید.",

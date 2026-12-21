@@ -148,12 +148,17 @@ const LANE_SLOTS = 32;
 
 /**
  * Every lane wallet a campaign run may fund from the same campaign wallet while this check runs: lanes 0..31 of
- * this rc, and for rcN also of rc1..rc(N+1) (other OS lanes and a newer rc's runs share the campaign wallet).
+ * this rc, and for rcN also of rc1..rc(N+1) and eff1..eff9 (other OS lanes, a newer rc's runs and the efficiency
+ * lanes share the campaign wallet); an effN run knows rc1..rc9 and eff1..eff9.
  * rc1 run 50753696091 knew only its lanes 0-9 and called lane 11's fund/sweep transfers UNEXPLAINED.
  */
 export function knownLaneAddresses(campaign, rc) {
+  // The efficiency lanes (rc=eff1..eff9, lanes.yml driver=measure) fund from the same wallet at the same time
+  // (rc1 lane 11 run 50786722926 and eff1 run 50788334432 called each other's transfers unexplained).
+  const effs = Array.from({ length: 9 }, (_, i) => `eff${i + 1}`);
   const m = /^rc(\d+)$/.exec(rc);
-  const rcs = m ? Array.from({ length: Number(m[1]) + 1 }, (_, i) => `rc${i + 1}`) : [rc];
+  const rcs = m ? [...Array.from({ length: Number(m[1]) + 1 }, (_, i) => `rc${i + 1}`), ...effs]
+    : /^eff\d+$/.test(rc) ? [...Array.from({ length: 9 }, (_, i) => `rc${i + 1}`), ...effs] : [rc];
   const out = new Set();
   for (const name of rcs) for (let n = 0; n < LANE_SLOTS; n++) out.add(deriveLane(campaign, name, n).publicKey.toBase58());
   return out;

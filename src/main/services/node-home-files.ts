@@ -15,7 +15,20 @@ export const LINK_FOUND = 88;
 /** Exit code when an upload did not arrive whole. */
 export const UPLOAD_CUT = 86;
 
-export const linkFoundError = (server: string): Error =>
+/** Shell line that names the server's kernel; its answer goes to notLinuxError. */
+export const KERNEL_PROBE = 'echo "KERNEL $(uname -s 2>/dev/null)"';
+
+/**
+ * These scripts need Linux (sha256sum, /proc). On another system the upload check failed and the app blamed a full
+ * disk (Mac lane 11, macOS host over SSH, run 50786722926). Null when the server is Linux or did not answer the probe.
+ */
+export function notLinuxError(server: string, probeOutput: string): Error | null {
+  const kernel = /^KERNEL (\S+)/m.exec(probeOutput)?.[1];
+  if (!kernel || kernel === 'Linux') return null;
+  return new Error(`${server} runs ${kernel}, not Linux. Nodes run on a Linux server: pick a Linux server and deploy again. Nothing was changed there and nothing was paid.`);
+}
+
+export const linkFoundError =(server: string): Error =>
   new Error(`The node's folder on ${server} holds a link where a file belongs, so nothing was read or written there. The node may have been tampered with: remove it and deploy a new one.`);
 
 /**
