@@ -15,6 +15,7 @@
 import { execFileSync, execSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { AppCli, PROGRAM_ID, accountInfo, sleep, waitEndpoint } from '../ci-lib.mjs';
+import { pickRound } from './chaos-menu.mjs';
 
 // ─── Args ───
 const argv = process.argv.slice(2);
@@ -376,7 +377,8 @@ for (let n = 1; n <= ROUNDS && left() > 25; n++) {
     await round(n, 'cycle', async () => `${await removeOne(live[0])}; ${await deployOne()}`);
     continue;
   }
-  const kind = pick(MENU);
+  // A deploy round the lane cannot pay for becomes a free one (rc3: 48 VOID rounds refused for money).
+  const kind = await pickRound(MENU, pick, canDeploy);
   const id = pick(live);
   await round(n, kind, () => ACTIONS[kind](id));
 }

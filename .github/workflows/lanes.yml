@@ -362,7 +362,7 @@ jobs:
           set +e
           node tools/secrets-scan.mjs "${dirs[@]}" --json "$RUNNER_TEMP/secrets-scan.json" \
             --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/' \
-            --rpc-key-ok '(^|/)settings\.json(\.bak)?$'
+            --rpc-key-ok '(^|/)settings\.json(\.bak)?$' --rpc-key-ok '(^|/)nodes/[^/]+/ctl/config\.toml$'
           code=$?
           set -e
           rm -rf "$RUNNER_TEMP/scan-in"

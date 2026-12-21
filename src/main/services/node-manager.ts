@@ -13,7 +13,6 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction } 
 import { TOKEN_2022_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createCloseAccountInstruction } from '@solana/spl-token';
 import {
   CTL_HOME,
-  chainCtlImageTag,
   isRunning,
   containerName,
   removeContainer as removeLocalContainer,
@@ -696,16 +695,16 @@ export async function chainNode(node: DeployedNode): Promise<ChainNode | null> {
 const READ_CTL_ID = READ_CTL_HOME_ID;
 
 /**
- * A local dvpnctl for reads of any account. It signs nothing, so it holds a
- * throwaway key, never the app wallet or a node key.
+ * A dvpnctl for reads of any account: this computer's Docker, else a connected server (fix A; a
+ * Windows-containers-only Docker refused nodes.leases of a watched node, lane 15 Windows, 2026-12-21).
+ * It signs nothing, so it holds a throwaway key, never the app wallet or a node key.
  */
 async function withReadCtl<T>(fn: (rt: NodeRuntime) => Promise<T>): Promise<T> {
-  const imageTag = await chainCtlImageTag();
-  const rt = await openRuntime({ id: READ_CTL_ID, target: 'local', runtimeId: undefined, host: undefined, imageTag });
+  const rt = await openWalletCtl(READ_CTL_ID);
   try {
     await rt.prepare();
     await rt.writeFile('ctl/keys/owner.json', keypairToJson(Keypair.generate()), 0o600);
-    await rt.writeFile('ctl/config.toml', ctlConfigToml(await pickRPC()), 0o600);
+    await rt.writeFile('ctl/config.toml', ctlConfigToml(await pickRPC({ forRemoteHost: rt.kind === 'remote' })), 0o600);
     return await fn(rt);
   } finally {
     await rt.removeFile('ctl/keys/owner.json').catch((err: unknown) => log.warn('read ctl key cleanup failed', { err: (err as Error).message }));
