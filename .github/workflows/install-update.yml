@@ -85,6 +85,26 @@ jobs:
           if [ -d "$P" ]; then echo "FAIL install folder left: $(ls -A "$P" | head -5 | tr '\n' ' ')"; bad=1; else echo "PASS install folder removed"; fi
           if reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall' /s /f 'Sentinel Node Manager' /d >/dev/null 2>&1; then echo "FAIL uninstall entry left"; bad=1; else echo "PASS uninstall entry removed"; fi
           exit $bad
+      # M1 (memory/TEST-LIST.md): a person who uninstalled installs again; the kept wallet and settings come back as
+      # they were and every secret still opens (verify re-seals them with a password), then a second uninstall is clean.
+      - name: Reinstall this tree over the kept data, check it, uninstall again
+        run: |
+          P="$LOCALAPPDATA/Programs/sentinel-node-manager-solana"
+          EXE="$P/Sentinel Node Manager Solana.exe"
+          "$RUNNER_TEMP/new-setup.exe" /S
+          bad=0
+          if [ -e "$EXE" ]; then echo "PASS reinstalled"; else echo "FAIL program not there after reinstall"; exit 1; fi
+          if reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall' /s /f 'Sentinel Node Manager' /d >/dev/null 2>&1; then echo "PASS uninstall entry back"; else echo "FAIL no uninstall entry after reinstall"; bad=1; fi
+          sleep 8
+          taskkill /F /T /IM "Sentinel Node Manager Solana.exe" || echo "it was not running"
+          node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-reinstall.log" || bad=1
+          "$P/Uninstall Sentinel Node Manager Solana.exe" /S
+          for i in $(seq 1 90); do [ -e "$EXE" ] || break; sleep 1; done
+          sleep 5
+          if [ -e "$EXE" ]; then echo "FAIL program still there after the second uninstall"; bad=1; else echo "PASS removed again (${i} s)"; fi
+          if tasklist | grep -iE 'Sentinel Node|Un_A\.exe'; then echo "FAIL something still running"; bad=1; else echo "PASS nothing left running"; fi
+          if [ -d "$P" ]; then echo "FAIL install folder left: $(ls -A "$P" | head -5 | tr '\n' ' ')"; bad=1; else echo "PASS install folder removed"; fi
+          exit $bad
       - name: App logs
         if: failure()
         run: |

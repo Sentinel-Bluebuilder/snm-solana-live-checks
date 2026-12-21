@@ -215,6 +215,30 @@ function save() {
 
 /** Anything a phase wants kept in its report entry (set inside fn). */
 let phaseExtra;
+/** CPU, memory, network and block I/O of each running container (node and test clients), and the node log size. */
+function containerStats() {
+  try {
+    const out = execFileSync('docker', ['stats', '--no-stream', '--format', '{{json .}}'], { encoding: 'utf8', timeout: 60_000 });
+    const rows = {};
+    for (const line of out.trim().split('\n').filter(Boolean)) {
+      const j = JSON.parse(line);
+      rows[j.Name] = { cpu: j.CPUPerc, mem: j.MemUsage, net: j.NetIO, block: j.BlockIO, pids: j.PIDs };
+    }
+    for (const name of Object.keys(rows)) {
+      try {
+        const logPath = execFileSync('docker', ['inspect', '-f', '{{.LogPath}}', name], { encoding: 'utf8' }).trim();
+        const size = logPath ? execFileSync('sudo', ['-n', 'stat', '-c', '%s', logPath], { encoding: 'utf8' }).trim() : '';
+        rows[name].logBytes = size ? Number(size) : null;
+      } catch (err) {
+        rows[name].logBytes = 'unreadable: ' + err.message.split('\n')[0].slice(0, 80);
+      }
+    }
+    return rows;
+  } catch (err) {
+    return { unreadable: err.message.split('\n')[0].slice(0, 120) };
+  }
+}
+
 async function phase(name, fn) {
   phaseExtra = undefined;
   await fetch(`${PROXY}/mark?phase=${name}`, { method: 'POST' });
@@ -254,6 +278,13 @@ async function phase(name, fn) {
     for (const [label, d] of rows.sort((a, b) => b[1] - a[1]).slice(0, n)) out[label] = d;
     return out;
   };
+  // Bytes per host this phase (up/down), and the connections still open at its end.
+  const netBytes = {};
+  for (const [k, v] of Object.entries(appAfter.bytesByHost ?? {})) {
+    const b0 = appBefore.bytesByHost?.[k] ?? { up: 0, down: 0 };
+    const up = (v.up ?? 0) - (b0.up ?? 0); const down = (v.down ?? 0) - (b0.down ?? 0);
+    if (up > 0 || down > 0 || v.open) netBytes[k] = { up, down, open: v.open ?? 0 };
+  }
   const cpuSec = {};
   for (const [t, v] of Object.entries(appAfter.cpuSecByType ?? {})) if (typeof v === 'number') cpuSec[t] = +(v - (appBefore.cpuSecByType?.[t] ?? 0)).toFixed(2);
   const usage = await call('settings.rpcUsage', 60_000).catch((err) => ({ error: err.message }));
@@ -268,13 +299,19 @@ async function phase(name, fn) {
       files: appAfter.files ?? null,
       cpuMainSec: delta('cpuMainMs') === null ? null : +(delta('cpuMainMs') / 1000).toFixed(2), cpuSec,
       idleWakeupsPerSec: appAfter.idleWakeups ?? null,
+      netBytes, handles: appAfter.handles ?? null, userDataBytes: appAfter.userDataBytes ?? null,
+      // The 30 s samples taken during this phase (memory, CPU, handles, disk): growth per hour comes from these.
+      series: (appAfter.series ?? []).filter((x) => x.t >= t0),
     },
     who: {
       rpc: top('rpcByCaller'), docker: top('dockerByCaller'), timers: top('timersByCaller'),
       sqlCommits: top('sqlCommitsByCaller', 10), storeWrites: top('storeWritesByCaller', 10),
       ipcBytes: top('ipcBytes', 10), broadcasts: top('broadcasts', 10), broadcastBytes: top('broadcastBytes', 10),
+      ssh: top('sshByCaller'), programs: top('procsByCaller'),
+      connections: top('connsByHost', 20), tls: top('tlsByHost', 20), dns: top('dnsByHost', 20),
     },
     extra: phaseExtra,
+    containers: containerStats(),
     appRpcUsage: usage,
   });
   console.log(`${ok ? 'OK  ' : 'FAIL'}  ${name.padEnd(8)} ${minutes.toFixed(1)} min  ${String(detail).slice(0, 160)}`);

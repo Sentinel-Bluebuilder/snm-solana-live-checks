@@ -15,9 +15,10 @@ import type {
   VpnServiceType,
 } from '../../../shared/types';
 import { rich, t } from '../i18n';
+import { singleServerPort } from '../lib/batch-pool';
 
 export function DeploySsh() {
-  const { navigate, pushToast, wallet } = useApp();
+  const { navigate, pushToast, wallet, nodes } = useApp();
   const [form, setForm] = useState<SSHCredentials>({
     host: '',
     port: 22,
@@ -36,6 +37,12 @@ export function DeploySsh() {
   const portCount = nodePortCount(multiProtocol ? services : [service]);
   // First port of the node's 5-port block (api + service listeners).
   const [nodePort, setNodePort] = useState(41000);
+  // Until the user types a port, it follows the server: the first block free of the nodes already there (D2).
+  const [portTyped, setPortTyped] = useState(false);
+  const ports = singleServerPort(nodes, form.host, portCount, nodePort);
+  useEffect(() => {
+    if (!portTyped) setNodePort(ports.suggested);
+  }, [portTyped, ports.suggested]);
   const [pricingUnit, setPricingUnit] = useState<PricingUnit>('tDVPN');
   const [gigabytePrice, setGigabytePrice] = useState('0.002');
   const [hourlyPrice, setHourlyPrice] = useState('0.001');
@@ -58,7 +65,9 @@ export function DeploySsh() {
     ? t('Port must be a whole number.')
     : !nodePortValid
       ? t('Port must be between 1024 and {value} (the node uses {portCount} consecutive ports).', { value: 65536 - portCount, portCount })
-      : null;
+      : ports.clash
+        ? `${t('Ports overlap another node')} (${ports.clash.port}–${ports.clash.port + ports.clash.size - 1})`
+        : null;
 
   const priceError = pricesError([gigabytePrice, hourlyPrice, Number(leasePrice) === 0 ? hourlyPrice : leasePrice], pricingUnit);
   const pricesValid = !priceError;
@@ -151,7 +160,7 @@ export function DeploySsh() {
   const reach = result?.ok ? result.reach : undefined;
   const blocked = !!reach && !reach.ok;
   const loginComplete = Boolean(form.host.trim() && form.username.trim() && credentialEntered) && sshPortValid;
-  const ready = loginComplete && moniker.trim().length >= 3 && nodePortValid;
+  const ready = loginComplete && moniker.trim().length >= 3 && nodePortValid && !ports.clash;
   const busy = testing || deploying;
   const status = !loginComplete ? t('Enter the server login')
     : !ready ? t('Review the node settings')
@@ -206,7 +215,7 @@ export function DeploySsh() {
                   <input className="field-input mono-inline" value={moniker} onChange={(e) => setMoniker(e.target.value)} aria-invalid={moniker.trim().length < 3} />
                 </label>
                 <label><span className="field-label">{t('First port')}{' '}{nodePortValid && <span className="dl-hint">({nodePort}–{nodePort + portCount - 1})</span>}</span>
-                  <input className="field-input" type="number" value={nodePort || ''} onChange={(e) => setNodePort(Number(e.target.value))} aria-invalid={!nodePortValid} />
+                  <input className="field-input" type="number" value={nodePort || ''} onChange={(e) => { setPortTyped(true); setNodePort(Number(e.target.value)); }} aria-invalid={!nodePortValid || !!ports.clash} />
                 </label>
                 {moniker.trim().length < 3 && <p className="col-span-full dl-field-error">{t('Use at least three characters for the node name.')}</p>}
                 {nodePortError && <p className="col-span-full dl-field-error">{nodePortError}</p>}

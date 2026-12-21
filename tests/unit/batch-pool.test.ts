@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { batchFunding, serverBlocks, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, respacePorts, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
+import { batchFunding, serverBlocks, singleServerPort, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, respacePorts, runHostPool, usesOnlyPublicRpc } from '../../src/renderer/src/lib/batch-pool';
 import { nodePortCount } from '../../src/shared/port-block';
 
 // ─── Batch deploy: several servers at once, never two deploys on one server ───
@@ -254,5 +254,25 @@ describe('nodes already on the server (D1)', () => {
     const existing = [{ host: 's1', port: 41000, size: 5 }];
     const moved = respacePorts([row('a', 's1', 41000), row('b', 's1', 41005)], 5, () => true, existing);
     expect([...moved]).toEqual([['a', 41010]]);
+  });
+});
+
+// Phase 4b-D sweep, D2: the one-server SSH deploy screen always offered 41000, so on a server already running a node the
+// deploy was refused ("Ports overlap") and the screen never said so beforehand.
+describe('single-server deploy: the first port counts the nodes already on that server', () => {
+  const nodes = [
+    { target: 'remote' as const, host: 'S1', port: 41000 },
+    { target: 'remote' as const, host: 's1', port: 41005, portCount: 11 },
+    { target: 'remote' as const, host: 's2', port: 41000, removalStage: 'close' },
+  ];
+  it('suggests the first free block on that server, 41000 on a fresh one', () => {
+    expect(singleServerPort(nodes, ' s1 ', 5).suggested).toBe(41020);
+    expect(singleServerPort(nodes, 's2', 5).suggested).toBe(41000);
+    expect(singleServerPort(nodes, '', 11).suggested).toBe(41000);
+  });
+  it('names the node block a typed port overlaps, before the deploy is tried', () => {
+    expect(singleServerPort(nodes, 's1', 5, 41010).clash).toEqual({ port: 41005, size: 11 });
+    expect(singleServerPort(nodes, 's1', 5, 41016).clash).toBeUndefined();
+    expect(singleServerPort(nodes, 's3', 5, 41000).clash).toBeUndefined();
   });
 });

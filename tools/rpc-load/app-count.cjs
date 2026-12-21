@@ -176,6 +176,104 @@ if (OUT) {
     };
   }
 
+  // ─── Connections, DNS, TLS and bytes per host (every socket the background process opens) ───
+  // A new connection per call costs a TCP + TLS handshake each time: opened vs calls per host shows the reuse.
+  counted.connsByHost = {}; counted.tlsByHost = {}; counted.dnsByHost = {}; counted.bytesByHost = {};
+  // Bytes of closed sockets, plus the live ones read at each write (kept-alive connections may never close).
+  const closedBytes = {};
+  const liveSockets = new Map();
+  const bytesNow = () => {
+    const out = {};
+    const add = (key, up, down) => {
+      if (!(key in out) && Object.keys(out).length >= MAX_LABELS) key = '(more hosts)';
+      const b = (out[key] ??= { up: 0, down: 0, open: 0 });
+      b.up += up; b.down += down;
+      return b;
+    };
+    for (const [key, b] of Object.entries(closedBytes)) add(key, b.up, b.down);
+    for (const [sock, key] of liveSockets) add(key, sock.bytesWritten ?? 0, sock.bytesRead ?? 0).open += 1;
+    return out;
+  };
+  try {
+    const net = require('net');
+    const connect = net.Socket.prototype.connect;
+    net.Socket.prototype.connect = function (...a) {
+      const o = a[0] && typeof a[0] === 'object' && !Array.isArray(a[0]) ? (a[0][0] ?? a[0]) : { port: a[0], host: a[1] };
+      const key = o.path ? `socket:${String(o.path).split(/[\\/]/).pop()}` : `${o.servername ?? o.host ?? 'localhost'}:${o.port ?? '?'}`;
+      bump(counted.connsByHost, key);
+      liveSockets.set(this, key);
+      this.once('close', () => {
+        liveSockets.delete(this);
+        const b = (closedBytes[key] ??= { up: 0, down: 0 });
+        b.up += this.bytesWritten ?? 0; b.down += this.bytesRead ?? 0;
+      });
+      return connect.apply(this, a);
+    };
+    const tls = require('tls');
+    const tlsConnect = tls.connect;
+    tls.connect = function (...a) {
+      const s = tlsConnect.apply(this, a);
+      const o = a.find((x) => x && typeof x === 'object') ?? {};
+      s.once('secureConnect', () => bump(counted.tlsByHost, `${o.servername ?? o.host ?? '?'}${s.isSessionReused?.() ? ' (resumed)' : ''}`));
+      return s;
+    };
+    const dns = require('dns');
+    const lookup = dns.lookup;
+    dns.lookup = function (host, ...rest) {
+      bump(counted.dnsByHost, String(host));
+      return lookup.call(this, host, ...rest);
+    };
+  } catch (err) {
+    console.error('[app-count] connections not counted:', err.message);
+  }
+
+  // ─── Programs the app starts (docker CLI, network tools, image builds), by program and caller ───
+  counted.procsByCaller = {};
+  try {
+    const cp = require('child_process');
+    for (const fn of ['spawn', 'execFile', 'exec', 'fork', 'spawnSync', 'execFileSync', 'execSync']) {
+      const orig = cp[fn];
+      if (typeof orig !== 'function') continue;
+      const wrapped = function (cmd, ...rest) {
+        const prog = String(cmd).trim().split(/\s+/)[0].split(/[\\/]/).pop();
+        bump(counted.procsByCaller, `${fn} ${prog} <- ${here(2)}`);
+        return orig.call(this, cmd, ...rest);
+      };
+      // util.promisify(execFile) uses its custom form (stdout + stderr): keep it, counted the same way.
+      for (const sym of Object.getOwnPropertySymbols(orig)) {
+        const custom = orig[sym];
+        wrapped[sym] = typeof custom === 'function' ? function (cmd, ...rest) {
+          bump(counted.procsByCaller, `${fn} ${String(cmd).trim().split(/\s+/)[0].split(/[\\/]/).pop()} <- ${here(2)}`);
+          return custom.call(this, cmd, ...rest);
+        } : custom;
+      }
+      cp[fn] = wrapped;
+    }
+  } catch (err) {
+    console.error('[app-count] programs not counted:', err.message);
+  }
+
+  // ─── SSH (ssh2): sessions opened and commands run, by caller ───
+  counted.sshByCaller = {};
+  try {
+    const { Client } = require(require.resolve('ssh2', { paths: [process.cwd()] }));
+    const sshConnect = Client.prototype.connect;
+    Client.prototype.connect = function (cfg, ...rest) {
+      bump(counted.sshByCaller, `connect ${cfg?.host ?? '?'} <- ${here(2)}`);
+      return sshConnect.call(this, cfg, ...rest);
+    };
+    for (const m of ['exec', 'sftp', 'shell', 'forwardOut']) {
+      const orig = Client.prototype[m];
+      if (typeof orig !== 'function') continue;
+      Client.prototype[m] = function (...a) {
+        bump(counted.sshByCaller, `${m}${m === 'exec' ? ' ' + String(a[0]).trim().split(/\s+/)[0].split(/[\\/]/).pop().slice(0, 30) : ''} <- ${here(2)}`);
+        return orig.apply(this, a);
+      };
+    }
+  } catch (err) {
+    console.error('[app-count] SSH not counted:', err.message);
+  }
+
   // ─── IPC and store.json (need the app object) ───
   const { app, ipcMain, powerMonitor } = require('electron');
   // The system idle time main paces by (index.ts idleSec): proves the "away" phase was seen as away.
@@ -301,6 +399,42 @@ if (OUT) {
       files.unreadable = err.message;
     }
     counted.files = files;
+    // Every file under userData by kind (logs, backups, crash dumps, node folders), so growth per hour shows.
+    try {
+      const sizes = {};
+      const walk = (dir, kind, depth) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          const p = path.join(dir, e.name);
+          const k = kind ?? (e.isDirectory() ? e.name : 'top');
+          if (e.isDirectory()) { if (depth < 6) walk(p, k, depth + 1); }
+          else { try { sizes[k] = (sizes[k] ?? 0) + fs.statSync(p).size; } catch (err) { sizes.unreadable = err.code; } }
+        }
+      };
+      walk(app.getPath('userData'), null, 0);
+      counted.userDataBytes = sizes;
+    } catch (err) {
+      counted.userDataBytes = { unreadable: err.message };
+    }
+    // Open handles (sockets, timers, files, pipes): growth over a quiet phase = a leak.
+    try {
+      const hs = process._getActiveHandles?.() ?? [];
+      const byKind = {};
+      for (const h of hs) byKind[h?.constructor?.name ?? '?'] = (byKind[h?.constructor?.name ?? '?'] ?? 0) + 1;
+      counted.handles = byKind;
+    } catch (err) {
+      counted.handles = { unreadable: err.message };
+    }
+  };
+  // 30 s samples for growth per hour (memory, CPU, handles, disk), at most 12 h of them.
+  counted.series = [];
+  let lastSample = 0;
+  const sample = () => {
+    if (Date.now() - lastSample < 30_000) return;
+    lastSample = Date.now();
+    const handles = counted.handles && typeof counted.handles === 'object' ? Object.values(counted.handles).reduce((a, n) => a + (Number(n) || 0), 0) : null;
+    const disk = counted.userDataBytes && typeof counted.userDataBytes === 'object' ? Object.values(counted.userDataBytes).reduce((a, n) => a + (Number(n) || 0), 0) : null;
+    counted.series.push({ t: lastSample, rssMb: counted.mainRssMb, appMemMb: counted.appMemMb, cpuMainMs: counted.cpuMainMs, cpu: counted.cpuSecByType, handles, diskBytes: disk });
+    if (counted.series.length > 1440) counted.series.shift();
   };
   if (CMD) setInterval(windowCmd, 2000).unref();
 
@@ -309,6 +443,8 @@ if (OUT) {
     if (app.isReady()) {
       idle();
       machine();
+      counted.bytesByHost = bytesNow();
+      sample();
     }
     const body = JSON.stringify({ ...counted, at: Date.now() });
     try {

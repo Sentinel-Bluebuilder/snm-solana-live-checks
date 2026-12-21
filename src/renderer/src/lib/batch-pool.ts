@@ -131,6 +131,23 @@ export function nextPortForHost(taken: readonly number[], blockSize: number, exi
   return FIRST_NODE_PORT;
 }
 
+/**
+ * The one-server SSH deploy (phase 4b-D, D2): before, it always offered 41000, so on a server already running a node
+ * the deploy was refused ("Ports overlap") with nothing said beforehand. `suggested` is the first free block there;
+ * `clash` the node block a typed `port` overlaps, if any.
+ */
+export function singleServerPort(
+  nodes: Parameters<typeof serverBlocks>[0],
+  host: string,
+  blockSize: number,
+  port?: number,
+): { suggested: number; clash?: PortBlock } {
+  const key = hostKey(host);
+  const onServer: PortBlock[] = key ? serverBlocks(nodes).filter((b) => b.host === key).map(({ port: p, size }) => ({ port: p, size })) : [];
+  const clash = port === undefined ? undefined : onServer.find((b) => overlaps(port, blockSize, b.port, b.size));
+  return { suggested: nextPortForHost([], blockSize, onServer), ...(clash ? { clash } : {}) };
+}
+
 /** Highest first port a block fits under: 65535 is the last port, so a bigger block starts lower. */
 export function maxFirstPort(blockSize: number): number {
   return 65535 - blockSize + 1;
