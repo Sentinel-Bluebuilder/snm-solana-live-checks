@@ -24,16 +24,31 @@ const forwards = () => router('list').split('\n')
   .map((l) => l.match(/^\s*\d+\s+(TCP|UDP)\s+(\d+)->[\d.]+:\d+\s+'([^']*)'/))
   .filter((m) => m && +m[2] >= RANGE.first && +m[2] <= RANGE.last)
   .map((m) => `${m[2]}/${m[1]} '${m[3]}'`).sort();
-const toasts = (t) => t.page.js(`[...document.querySelectorAll('.toast-title')].map((e) => e.textContent.trim() + ' | ' + (e.nextElementSibling?.textContent.trim() ?? ''))`);
+// Every toast shown since the page loaded, not only the ones still up: a success toast leaves after 5 s, and the
+// click's settle (up to 8 s, the port test runs right after the open) can outlast it.
+const RECORD = `(() => {
+  if (window.__j17Toasts) return;
+  window.__j17Toasts = [];
+  const seen = new WeakSet();
+  const scan = () => document.querySelectorAll('.toast-title').forEach((e) => {
+    if (seen.has(e)) return;
+    seen.add(e);
+    window.__j17Toasts.push(e.textContent.trim() + ' | ' + (e.nextElementSibling?.textContent.trim() ?? ''));
+  });
+  scan();
+  new MutationObserver(scan).observe(document.body, { childList: true, subtree: true, characterData: true });
+})()`;
+const toasts = (t) => t.page.js(`(window.__j17Toasts ?? []).slice()`);
 const opened = (ctx) => {
   const file = path.join(ctx.profile, 'router-ports.json');
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
 };
 
 async function toast(t, title, what, ms = 90000) {
-  await t.until(`[...document.querySelectorAll('.toast-title')].some((e) => e.textContent.trim() === ${JSON.stringify(title)})`, what, ms)
-    .catch(async (err) => { throw new Error(`${err.message}; toasts: ${JSON.stringify(await toasts(t))}`); });
-  return (await toasts(t)).find((s) => s.startsWith(title + ' |'));
+  const prefix = JSON.stringify(title + ' |');
+  await t.until(`(window.__j17Toasts ?? []).some((s) => s.startsWith(${prefix}))`, what, ms)
+    .catch(async (err) => { throw new Error(`${err.message}; toasts seen: ${JSON.stringify(await toasts(t))}`); });
+  return (await toasts(t)).findLast((s) => s.startsWith(title + ' |'));
 }
 
 export async function run(t, ctx) {
@@ -47,6 +62,7 @@ export async function run(t, ctx) {
   await t.page.js(`window.api.network.closePorts(${JSON.stringify(RANGE)})`, 60000);
 
   await t.click('Network', { sel: '.nav-item' });
+  await t.page.js(RECORD);
   await t.until(`!!document.querySelector('.nw-page .nw-verdict h2') && !document.querySelector('.nw-page .nw-verdict[role=status]')`, 'the network read', 120000);
   const verdict = await t.page.js(`document.querySelector('.nw-page .nw-verdict h2').textContent.trim()`);
   if (verdict !== 'This network can host a node once its ports are open') {
@@ -83,9 +99,10 @@ export async function run(t, ctx) {
 
   // Again, over our own entries: must not be refused as another computer's.
   await t.until(`!document.querySelector('.nw-verdict .btn-primary')?.disabled`, 'the Open button free again', 120000);
+  const before = (await toasts(t)).length;
   await t.click('Open ports on the router', { within: '.nw-verdict' });
   await t.until(`[...document.querySelectorAll('.nw-verdict .btn-primary')].some((b) => b.textContent.trim() === 'Open ports on the router' && !b.disabled)`, 'the second open answered', 120000);
-  const refusal = (await toasts(t)).find((s) => s.startsWith('The router did not open the ports'));
+  const refusal = (await toasts(t)).slice(before).find((s) => s.startsWith('The router did not open the ports'));
   if (refusal) throw new Error(`opening our own ports a second time was refused: ${refusal}`);
   if (JSON.stringify(forwards()) !== JSON.stringify(want)) throw new Error(`after the second open the router holds ${JSON.stringify(forwards())}`);
 
