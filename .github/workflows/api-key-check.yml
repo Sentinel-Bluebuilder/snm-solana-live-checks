@@ -27,3 +27,10 @@ jobs:
             -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
             -d '{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"Say ok."}]}')
           echo "messages claude-opus-5-5 -> HTTP $code $(jq -c '{type: .error.type, message: .error.message, stop: .stop_reason, usage: .usage}' /tmp/m.json 2>/dev/null | cut -c1-300)"
+          # Claude Code asks for large answers: does a large max_tokens hit a credit or spend limit?
+          for mt in 4096 32000 64000; do
+            code=$(curl -s -o /tmp/b.json -w '%{http_code}' https://api.anthropic.com/v1/messages -H "x-api-key: $K" \
+              -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+              -d "{\"model\":\"claude-opus-5-5\",\"max_tokens\":$mt,\"messages\":[{\"role\":\"user\",\"content\":\"Say ok.\"}]}")
+            echo "max_tokens $mt -> HTTP $code $(jq -c '{type: .error.type, message: .error.message, stop: .stop_reason}' /tmp/b.json 2>/dev/null | cut -c1-250)"
+          done
