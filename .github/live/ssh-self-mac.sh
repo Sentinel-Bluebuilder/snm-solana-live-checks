@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # macOS twin of ssh-self.sh: lets a macos-15-intel runner log in to itself over SSH with a key made for this job, with
-# Docker reachable over that login (`sudo -n docker`, as the app runs it on a server). Docker runs in a colima (vz)
-# Linux VM; $HOME is shared into the VM (virtiofs), so the app's node folders under ~/ bind-mount as on Linux.
+# Docker reachable over that login (`sudo -n docker`, as the app runs it on a server). The login lands in a colima
+# (vz) Ubuntu VM, the Linux server the app deploys to; 127.0.0.1:22 is forwarded there.
 # Apple silicon runners cannot run a VM: Intel only. Exports SNM_LIVE_SSH_USER / SNM_LIVE_SSH_KEY.
 # Proven on 2026-12-21 (mac agent): bind mount, root-owned writes, /dev/net/tun and a wireguard link over SSH.
 set -euo pipefail
@@ -49,33 +49,38 @@ fi
 # root's docker (sudo -n docker) finds the VM through the default socket too, not only through HOME's context.
 sudo ln -sf "$COLIMA_HOME/default/docker.sock" /var/run/docker.sock
 
-# Remote Login. systemsetup needs Full Disk Access for its caller; launchctl does not.
-sudo systemsetup -setremotelogin on >/dev/null 2>&1 \
-  || sudo launchctl enable system/com.openssh.sshd
-sudo launchctl bootstrap system /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || true # already loaded: fine
+# The SSH target is the colima VM (Ubuntu), not macOS: the app deploys only to Linux servers (de2c7c5: uname -s
+# probe; macOS has no /proc, and run 50786722926 failed the upload check there). macOS's own sshd gives up port 22
+# and a root ssh forward puts the VM's sshd on 127.0.0.1:22, where lanes.yml and the drivers look.
 ssh-keygen -q -t ed25519 -N '' -C snm-live -f "$KEY"
-mkdir -p ~/.ssh
-# The runner image ships ~/.ssh as 777: sshd (StrictModes) then ignores authorized_keys.
-chmod 700 ~/.ssh
-cat "$KEY.pub" >> ~/.ssh/authorized_keys
-chmod 600 ~/.ssh/authorized_keys
-chmod go-w ~
+env -u XDG_CONFIG_HOME colima ssh -- sh -c 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && cat >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys' < "$KEY.pub"
+CFG=$(env -u XDG_CONFIG_HOME colima ssh-config)
+VM_PORT=$(printf '%s\n' "$CFG" | awk '$1 == "Port" { print $2; exit }')
+VM_ID=$(printf '%s\n' "$CFG" | awk '$1 == "IdentityFile" { gsub(/"/, "", $2); print $2; exit }')
+VM_USER=$(printf '%s\n' "$CFG" | awk '$1 == "User" { print $2; exit }')
+[ -n "$VM_PORT" ] && [ -f "$VM_ID" ] && [ -n "$VM_USER" ] || { echo "::error::colima ssh-config gave no port/key/user"; echo "$CFG"; exit 1; }
+U=$VM_USER # lima names it after the Mac login; the VM's is the one that counts
+sudo launchctl bootout system /System/Library/LaunchDaemons/ssh.plist 2>/dev/null || true # not loaded: fine
+for i in 1 2 3 4 5 6 7 8 9 10; do nc -z -w1 127.0.0.1 22 || break; [ "$i" = 10 ] && { echo "::error::macOS sshd still holds port 22"; exit 1; }; sleep 1; done
+sudo ssh -f -N -o ExitOnForwardFailure=yes -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+  -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -i "$VM_ID" -p "$VM_PORT" \
+  -L 127.0.0.1:22:127.0.0.1:22 "$VM_USER@127.0.0.1"
 
-U=$(whoami)
 for i in 1 2 3 4 5; do
   ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -i "$KEY" "$U@127.0.0.1" 'sudo -n true' && break
-  [ "$i" = 5 ] && { echo "::error::SSH to this runner failed"; exit 1; }
+  [ "$i" = 5 ] && { echo "::error::SSH to the colima VM through 127.0.0.1:22 failed"; exit 1; }
   sleep 3
 done
-# What a node needs from its host, asked over the same login the app uses.
+# What a node needs from its host, asked over the same login the app uses (now inside the VM).
 ssh -o BatchMode=yes -i "$KEY" "$U@127.0.0.1" 'set -e
+  [ "$(uname -s)" = Linux ] && test -r /proc/self/status && command -v sha256sum >/dev/null
   d="$HOME/.snm-ssh-self-probe"; mkdir -p "$d"; echo in > "$d/in"
   sudo -n docker run --rm --cap-add NET_ADMIN --device /dev/net/tun -v "$d:/data" alpine:3 \
     sh -c "test \"\$(cat /data/in)\" = in && echo out > /data/out && test -c /dev/net/tun && ip link add wg0 type wireguard"
   test "$(cat "$d/out")" = out
   sudo -n rm -rf "$d"
-  echo "docker $(sudo -n docker version --format "{{.Server.Version}}") over SSH: bind mount, tun, wireguard OK"'
-echo "SSH to $U@127.0.0.1 with passwordless sudo and Docker works"
+  echo "$(uname -sr), docker $(sudo -n docker version --format "{{.Server.Version}}") over SSH: bind mount, tun, wireguard OK"'
+echo "SSH to $U@127.0.0.1 (colima Linux VM) with passwordless sudo and Docker works"
 {
   echo "SNM_LIVE_SSH_USER=$U"
   echo "SNM_LIVE_SSH_KEY=$KEY"
