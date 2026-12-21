@@ -100,6 +100,17 @@ async function snapshot(cli) {
   };
 }
 
+/** The version of the app answering the CLI. `updater.status` has no version field; `verify.status` reports
+ *  app.getVersion() as `app.version` with no network read. Releases older than the GitHub check lack the command. */
+async function runningVersion(cli) {
+  try {
+    return (await cli.call('verify.status'))?.app?.version ?? null;
+  } catch (err) {
+    console.log(`verify.status not answered (older app?): ${err.message}`);
+    return null;
+  }
+}
+
 function stopApp(child) {
   if (child.exitCode !== null) return;
   // The app may hide to the tray on close; the test is over with it, so end the process tree.
@@ -131,13 +142,13 @@ try {
       }
       check(saved, 'old app saved its encryption key (Local State)');
     }
-    await fsp.writeFile(stateFile, JSON.stringify({ version: (await cli.call('updater.status'))?.currentVersion ?? null, ...snap }, null, 2));
+    await fsp.writeFile(stateFile, JSON.stringify({ version: await runningVersion(cli), ...snap }, null, 2));
     console.log(`seeded: ${JSON.stringify(snap)}`);
   } else {
     const before = JSON.parse(await fsp.readFile(stateFile, 'utf8'));
     const after = await snapshot(cli);
     if (expectVersion) {
-      const now = (await cli.call('updater.status'))?.currentVersion ?? null;
+      const now = await runningVersion(cli);
       check(now === expectVersion, 'the new version is the one running', `${before.version} -> ${now}`);
     }
     check(after.address === before.address, 'wallet address kept', `${before.address} -> ${after.address}`);
