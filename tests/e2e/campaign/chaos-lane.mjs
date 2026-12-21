@@ -192,9 +192,16 @@ const ACTIONS = {
     } catch (err) {
       throw new Error(`docker kill failed: ${String(err.stderr ?? err.message).trim().slice(0, 300)} (state ${state()})`);
     }
-    await sleep(15_000);
+    await sleep(20_000);
     const n = await call(`nodes.get ${id}`);
-    if (n.status !== 'online') await call(`nodes.restart ${id}`, 180_000);
+    // Docker counts `docker kill` as a manual stop: unless-stopped does not bring the container back, so the node stays
+    // down until Restart. What must hold: the app does not call a dead node Online, and Restart brings it back.
+    const after = state();
+    const st = await call(`nodes.status ${id}`, 180_000).catch((err) => ({ error: err.message }));
+    if (!after.startsWith('running')) {
+      assert(st.health?.state !== 'online', `the app shows Online for a node whose container is ${after}`);
+    }
+    if (!after.startsWith('running') || st.answers !== true) await call(`nodes.restart ${id}`, 180_000);
     await waitStatus(id, 'online');
     // Back means the daemon answers again, not only the record.
     let answers = false;
@@ -203,7 +210,7 @@ const ACTIONS = {
       if (!answers) await sleep(10_000);
     }
     assert(answers, `node did not answer within 4 min after the kill (container ${state()})`);
-    return `container killed (was ${before}); app saw ${n.status}; daemon answers again (${state()})`;
+    return `container killed (was ${before}, then ${after}); app said ${st.health?.state ?? n.status}; daemon answers again (${state()})`;
   },
   async appKill() {
     if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
