@@ -16,6 +16,10 @@ on:
       note:
         description: Extra instruction for this session (optional)
         default: ''
+  schedule:
+    # Resume without a person (owner 12-22: "if key runs out you can resume with no issues"): every 30 min, any agent
+    # whose last NEXT says continue/run, or waits on a run that has already finished, wakes; only while credit answers.
+    - cron: '7,37 * * * *'
   workflow_run:
     # Every workflow an agent may wait on (12-21: Windows waited 50 min on a finished Journeys run that woke nobody).
     workflows: [CI, Campaign lanes, Journeys, Mac check, Data load, CLI on each OS, Mac SSH target, Live checks]
@@ -40,17 +44,41 @@ jobs:
           WR_CONC: ${{ github.event.workflow_run.conclusion }}
           WR_ID: ${{ github.event.workflow_run.id }}
           BOT: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # No token, or agents off: decided here, before an OS runner is taken. A wake-up then ends green with a notice.
           none() { echo "::notice::$1"; echo "agents=[]" >> "$GITHUB_OUTPUT"; exit 0; }
           [ -n "$BOT" ] || none "CAMPAIGN_BOT_TOKEN is not set: agents cannot reach the private repo, no session"
           repo=Sentinel-Bluebuilder/sentinel-node-manager-solana
           file() { GH_TOKEN="$BOT" gh api "repos/$repo/contents/$1" --jq .content | base64 -d; }
-          if [ "$EV" = workflow_run ]; then
+          # Credit gate (12-22: every session since 19:13Z died on its first turn with "Credit balance is too low" and each
+          # started the next). One 1-token call decides it here, on a small runner; the agents' state files are untouched,
+          # so the next wake after credit is back carries on exactly where each one stopped.
+          [ -n "$ANTHROPIC_API_KEY" ] || none "ANTHROPIC_API_KEY is not set: no session"
+          code=$(curl -s -o /tmp/c.json -w '%{http_code}' https://api.anthropic.com/v1/messages -H "x-api-key: $ANTHROPIC_API_KEY" \
+            -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+            -d '{"model":"claude-haiku-5-5","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}')
+          if [ "$code" != 200 ]; then
+            why=$(jq -r '.error.message // empty' /tmp/c.json 2>/dev/null | cut -c1-160)
+            none "API key not usable (HTTP $code: $why): no session. Agents resume at the next wake (schedule, every 30 min) once it answers"
+          fi
+          if [ "$EV" = workflow_run ] || [ "$EV" = schedule ]; then
             [ "$(file memory/CAMPAIGN.md | grep -c '^agents: on' || true)" = 1 ] || none "agents are switched off in memory/CAMPAIGN.md: no session"
           fi
           oses=""
           if [ "$EV" = workflow_dispatch ]; then oses="$IN_OS"
+          elif [ "$EV" = schedule ]; then
+            busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow campaign-agent.yml --json databaseId,status --jq '.[]|select(.status!="completed")|.databaseId' \
+              | while read -r id; do [ "$id" = "$GITHUB_RUN_ID" ] || gh run view "$id" --repo "$GITHUB_REPOSITORY" --json jobs --jq '.jobs[].name'; done)
+            for o in linux windows mac; do
+              echo "$busy" | grep -qx "agent $o" && { echo "$o: a session is already running or queued"; continue; }
+              last=$(file "memory/campaign/state-$o.md" | grep -E '^NEXT:' | tail -1)
+              if echo "$last" | grep -qE '^NEXT: (continue|run)'; then oses="$oses $o"; continue; fi
+              # A wait on a run that finished without waking this agent (missed wake, or credit was out then).
+              rid=$(echo "$last" | grep -oE '[0-9]{10,}' | tail -1)
+              if [ -n "$rid" ] && [ "$(gh run view "$rid" --repo "$GITHUB_REPOSITORY" --json status --jq .status 2>/dev/null)" = completed ]; then oses="$oses $o"; fi
+            done
           else
             # Linux judges every finished CI and lanes run (green too: it waits on green to cut the rc).
             if [ "$WR_CONC" != cancelled ] && { [ "$WR_NAME" = CI ] || [ "$WR_NAME" = "Campaign lanes" ]; }; then oses=linux; fi
@@ -171,6 +199,25 @@ jobs:
             const r = (Array.isArray(j) ? j : [j]).filter((m) => m.type === 'result').pop() ?? {};
             console.log(JSON.stringify({ subtype: r.subtype, turns: r.num_turns, error: String(r.result ?? r.error ?? '').slice(0, 400), errors: r.errors }));
           " || echo "no execution file"
+      - name: Save what an ended session left
+        # A session cut short (credit, turns, timeout) loses nothing it committed: unpushed commits are pushed here.
+        # Uncommitted edits are not saved (they may be half done); their file names go into the state file instead.
+        if: always() && steps.budget.outputs.go == 'true'
+        run: |
+          s="memory/campaign/state-$AGENT_OS.md"
+          if grep -qi 'credit balance' "$RUNNER_TEMP/claude-execution-output.json" "$RUNNER_TEMP/claude.err" 2>/dev/null; then
+            echo "credit=out" >> "$GITHUB_ENV"; why="API credit ran out"
+          else why="session ended (${{ steps.claude.outcome }})"; fi
+          left=$(git status --porcelain | grep -v " $s$" | awk '{print $2}' | tr '\n' ' ')
+          if [ "${{ steps.claude.outcome }}" != success ] && [ -n "$left" ]; then
+            for f in $left; do git checkout -- "$f" 2>/dev/null || rm -f -- "$f"; done
+            echo "NOTE (workflow $GITHUB_RUN_ID, $(date -u +%FT%TZ)): $why; uncommitted edits NOT saved, redo them: $left" >> "$s"
+            git add "$s" && git commit -q -m "campaign: $AGENT_OS session ended early ($why), unsaved files listed"
+          fi
+          if [ -n "$(git log origin/main..HEAD --oneline 2>/dev/null)" ]; then
+            for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done
+            echo "pushed the session's commits"
+          fi
       - name: Record spend
         if: always() && steps.budget.outputs.go == 'true'
         env:
@@ -197,7 +244,9 @@ jobs:
           s="memory/campaign/state-$AGENT_OS.md"
           # Only the LAST NEXT line counts: state files are appended to, and a stale "NEXT: continue" left above a newer
           # "NEXT: wait" made every linux session start another (12-21 14:05-14:45Z: ~15 sessions saying "still running").
-          if [ -f "$s" ] && grep -E '^NEXT:' "$s" | tail -1 | grep -qE '^NEXT: (continue|run)'; then
+          if [ "${credit:-}" = out ]; then
+            echo "API credit ran out: no next session now; the schedule resumes this agent once credit answers"
+          elif [ -f "$s" ] && grep -E '^NEXT:' "$s" | tail -1 | grep -qE '^NEXT: (continue|run)'; then
             gh workflow run campaign-agent.yml --repo "$GITHUB_REPOSITORY" -f os="$AGENT_OS"
             echo "next $AGENT_OS session started"
           else

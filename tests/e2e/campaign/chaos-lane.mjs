@@ -44,7 +44,7 @@ if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
   process.exit(2);
 }
 const TX_GAP_MS = 7_000;
-const VOID_RE = /kill point missed|\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
+const VOID_RE = /\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
 // The app rightly refuses a deploy once the lane's money sits in bonds that unlock an hour after removal, which the
 // campaign does not wait for (owner rule 12-21): that round is VOID with the reason, not a product FAIL (rc1 lane 9).
 const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to start a node/;
@@ -289,10 +289,11 @@ const ACTIONS = {
   async killOpen() {
     return killDeployAt('ko', (st) => st.phase === 'starting' || st.phase === 'verifying' || (st.phase === 'configure' && st.percent >= 74), 'opened on chain');
   },
-  // killOpened: exactly between "Node opened on chain" (74 %) and "Starting node daemon" (80 %), where A2 was found
-  // (run 50877583346). The window is short: a deploy that passes it is kept as a live node and the round is VOID.
+  // killOpened: while open_node is in flight ("Opening the node on chain", 64 %), after 0-2.5 s: the transaction may be
+  // on chain before the record says registeredOnChain. Between 74 % and 80 % nothing is written (deploy.ts), so a kill
+  // there equals killOpen's 80 % kill; run 50887465923 showed 74 % cannot be caught by reads anyway.
   async killOpened() {
-    return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 74, 'opened on chain, daemon not started', { strict: true });
+    return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
   },
 };
 // Weighted: sessions and app kills are the slow ones.
@@ -331,7 +332,7 @@ async function startSpareDeploy(tag) {
 // Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
 // judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
 // money must come back through Remove; present means the node must come back through Start.
-async function killDeployAt(tag, at, want, { strict = false } = {}) {
+async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
   if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
   const before = await money();
@@ -344,16 +345,9 @@ async function killDeployAt(tag, at, want, { strict = false } = {}) {
   );
   deploys += 1;
   let st;
-  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(strict ? 100 : 500)) {
+  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(jitterMs ? 100 : 500)) {
     st = await call(`deploy.status ${started.jobId}`).catch(() => st);
     if (!st || at(st)) break;
-    if (strict && ['starting', 'verifying', 'done'].includes(st.phase)) {
-      // Passed the window: let the deploy finish, keep its node, and say so (VOID, not PASS).
-      for (const end = Date.now() + 20 * 60_000; st?.phase !== 'done' && Date.now() < end; await sleep(5_000)) st = await call(`deploy.status ${started.jobId}`).catch(() => st);
-      await waitStatus(started.nodeId, 'online', 300_000);
-      live.push(started.nodeId);
-      throw new Error(`kill point missed (${want}): the deploy went from configure to ${st?.phase} between two reads; node kept live`);
-    }
     if (['done', 'error', 'cancelled'].includes(st.phase)) {
       throw new Error(`deploy reached "${st.phase}" before the kill point (${want}); last: ${(st.log ?? '').slice(-200)}`);
     }

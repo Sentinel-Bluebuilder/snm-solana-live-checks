@@ -1,0 +1,228 @@
+# Efficiency coverage: everything the app does, every state, what is measured
+
+The complete list for the data-efficiency check (plan 2026-12-22). It is built from the code: every timer, job and
+kind of outside access in `src/`, not from memory. Rebuild it when code adds a timer, a job or a new outside service:
+
+```bash
+grep -rn "setInterval(" src/main --include=*.ts            # main timers
+grep -rn "registerJob(" src/main --include=*.ts            # scheduler jobs (paces in src/shared/poll.ts)
+grep -rln "every(\|setInterval" src/renderer/src           # renderer timers
+grep -rhoE "https://[a-zA-Z0-9.-]+" src/main | sort -u     # outside hosts
+grep -rln "child_process\|execFile\|spawn(" src/main       # programs started
+grep -rln "from 'ssh2'" src/main                           # SSH
+```
+
+Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being added to the instruments or lanes,
+**S** = simulated or approximated only (stated in the report), **X** = checked in code, nothing runs here.
+
+## 1. Everything that runs by itself
+
+| # | What | Where | Pace | Runs when | Status |
+|---|------|-------|------|-----------|--------|
+| 1 | Scheduler tick (drives 2-9) | `scheduler.ts` | 1 s, no outside call | always | M (timers) |
+| 2 | Wallet balances | job `wallet` | 60 s, 300 s away/hidden | wallet set | M |
+| 3 | Node status (chain + Docker/SSH) | job `nodes` | 60 s, 300 s away/hidden | nodes exist | M local, A SSH |
+| 4 | Leases | job `leases` (page) | 60 s | its page shown | M |
+| 5 | Payment scan | job `scan` (page) | 600 s | its page shown | M |
+| 6 | Program-wide node list | job `network` (page) | 300 s | Overview globe / Network page | M |
+| 7 | Lease ends | job `settle` (page) | 600 s | its page shown | M |
+| 8 | RPC health | job `rpc` (page) | 60 s | its page shown | M |
+| 9 | Away pace for 2-3 | job `hidden` | 300 s | hidden or idle | M |
+| 10 | Usage save (node session lists) | `background.ts` | 60 s | nodes exist | M (Docker, SQL) |
+| 11 | Test escrow auto sweep | `index.ts` | 5 min, reads store; chain only when due | wallet set | M |
+| 12 | Settings backup | `store.ts` | 5 min, only when changed | always | M (store writes) |
+| 13 | Past withdrawals | `past-withdrawals.ts` | 10 min | wallet set | M |
+| 14 | Outside reachability re-check | `network-check.ts` | 10 min | after a check | A (HTTP by host) |
+| 15 | Transaction confirm | `solana-client.ts` | status 2 s, height 10 s, resend 5 s | only while sending | M |
+| 16 | specs:v1 publish retry | `index.ts` | on start, then on failure | a publish failed | M |
+| 17 | Live system stats | `live-stats.ts` | 1 s | System page shown, live on, window visible | M (fixed a747f53) |
+| 18 | Docker page refresh | `ManageDocker.tsx` | 5 s | that page shown | A (page phase) |
+| 19 | Report data | `report-data.ts` | 60 s | a report screen shown | A (page phase) |
+| 20 | Renderer `every()` users | 21 files (grep above) | per file | their screen shown | M for Overview/Nodes/Network, A rest |
+| 21 | Update check | `updater.ts` | no timer | only when asked | X |
+| 22 | Crash reporting, telemetry | none | none | never | X |
+
+## 2. Every outside thing it talks to
+
+| What | Where | Status |
+|------|-------|--------|
+| Solana RPC (calls, credits, bytes, caller) | `rpc-gateway.ts` | M |
+| Docker API (calls by path, caller) | `docker.ts`, `node-runtime.ts` | M |
+| SSH (sessions, commands, bytes, caller) | `ssh.ts`, `node-runtime.ts`, `node-specs.ts`, `relay.ts`, `server-reach.ts` | A |
+| Programs started (docker CLI, network tools, image build, privileged setup) | `ipc.ts`, `docker.ts`, `image-source.ts`, `local-privileged.ts`, `network-check.ts`, `node-runtime.ts`, `open-simulation.ts` | A |
+| Public IP and country (ipwho.is, checkip) | `geoip.ts`, cached per process | M (HTTP by host) |
+| Speed test (speed.cloudflare.com) | `node-test.ts`, only in a node test | M |
+| Globalping | `outside-check.ts`, only in an outside check | M |
+| GitHub API, sigstore | update check and Verify page, only when opened | A (page phase) |
+| Window's own network requests | renderer | A (CDP per phase) |
+| CLI server answering other programs | `cli-server` | A (polling phase) |
+
+## 3. Every resource
+
+| Resource | Status |
+|----------|--------|
+| RPC calls, credits, response bytes, by method and caller | M |
+| Docker calls by path and caller | M |
+| SSH sessions and commands by caller | A |
+| Other HTTP by host | M |
+| Window network requests | A |
+| Programs started, by caller | A |
+| Timer firings by caller | M |
+| Database commits by writer; settings-file writes by writer | M |
+| Screen calls (IPC) and their bytes; pushed updates and their bytes | M |
+| CPU: background process, window, GPU; idle wake-ups | M |
+| Memory of each app process | M |
+| Node container CPU and memory | A |
+| Disk growth: database + WAL | M; logs and backups A |
+
+## 4. Every state
+
+| # | State | Status | Lane / phase |
+|---|-------|--------|--------------|
+| 1 | First start, empty profile | M | measure `setup` |
+| 2 | Cold start on an existing profile | M | `cold-start` |
+| 3 | Wallet import | M | `setup` |
+| 4 | Deploy local | M | `deploy` |
+| 5 | Deploy over SSH | M | history lanes |
+| 6 | Batch deploy over SSH | S | unit + CLI tests only |
+| 7 | Each screen open 10 min: Overview, Network | M | `network-page` |
+| 8 | Each screen open: Nodes, Node details, Earnings, Usage, Activity, System, Docker, Settings, Help, Verify | A | `screens` phase, 3 min each |
+| 9 | Paid sessions (client paying, node serving) | M | `paid` |
+| 10 | Withdraw | M | history, upgrade |
+| 11 | Remove a node | M | `removal` |
+| 12 | Away, window open | M | `away` |
+| 13 | Window in the tray / minimised | M | `tray` |
+| 14 | Sleep and wake | A | `suspend` (powerMonitor events) |
+| 15 | Computer offline, then back | A | `offline` |
+| 16 | RPC 429, 503, hang, recovery | M | fault phases |
+| 17 | Second RPC server takes over | A | `failover` |
+| 18 | Docker stopped, then back | A | `docker-down` |
+| 19 | SSH host unreachable, then back | A | `ssh-down` |
+| 20 | Remote (SSH) nodes in normal running | A | lane variant `ssh` |
+| 21 | Upgrade and downgrade | M | upgrade lane |
+| 22 | New computer reads the past | M | history lanes |
+| 23 | Long run (4 h) | M | soak lanes |
+| 24 | Long run | at the absolute end | one soak pair: 0 known bugs, then the owner's ok |
+| 25 | 4 nodes live | A | variant `many` |
+| 26 | 100 nodes | S | `data-load.yml` |
+| 27 | A profile with months of data | A | `many` lane, seeded profile |
+| 28 | Programs polling the CLI | A | `many` lane, `cli-poll` phase |
+| 29 | Real provider rate-limit headers (Helius) | S | unit tests; devnet sends none |
+| 30 | Linux | M | lanes 0-7 |
+| 31 | Mac | A | lanes 8-9 (re-run 50885717713) |
+| 32 | Windows | A | lane with proxy on 127.0.0.1 |
+| 33 | Real users across the internet | S | test clients on the same runner |
+
+## 5. Scale and performance (this session; correctness hunts belong to the bug-hunt session)
+
+| # | Check | How | Status |
+|---|-------|-----|--------|
+| 1 | 1,100 nodes on the program (Network page, globe, node list) | `tools/report-simulation/seed.ts` + `network-e2e.mjs`: calls, bytes, screen time, memory | S, re-run with the new counters |
+| 2 | 50 of the operator's servers down at once | simulated SSH hosts refusing: retry pace, SSH sessions/min, no storm | A |
+| 3 | Screen timings (each screen: first paint, data shown) | CDP per screen in the `screens` phase, 1024x640 and 1280x720 | A |
+| 4 | Memory and CPU over time per process | 30 s samples through every phase of the normal lanes (about 1 h each); growth per hour = leak check | M (per phase), A (time series) |
+| 5 | Idle RPC budget | a fixed number of calls per hour per node while away, failing the lane when exceeded | A |
+| 6 | Starting node reads the chain each round (A2 fix 344bc56) | counted as its own caller in eff5 | A |
+
+## 6. How connections are used (A)
+
+| Check | Why |
+|-------|-----|
+| Connections opened per host, and how often one is reused (keep-alive) | a new connection per RPC call costs a TLS handshake each time |
+| DNS lookups per host | a lookup per call adds a round trip |
+| TLS handshakes per host | same |
+| Bytes up and down per host, all hosts | the total network cost, not only RPC |
+| Open sockets, file handles and threads over time | growth = a leak |
+| GPU memory | the window's cost on a laptop |
+
+## 7. Data kept on disk (A)
+
+| Check | How |
+|-------|-----|
+| Rows added per hour per node, per table (`metrics.sqlite`, wallet database) | live, sizes per phase |
+| Each growing table has a prune rule (`earnings.ts`, `metrics.ts`, `payments.ts`, `subscriptions.ts`, `traffic-revenue.ts`, `node-manager.ts`) | code read + unit test |
+| Size after a seeded 6 months | `tools/report-simulation` seed, unit test |
+| Every query on a timer uses an index (`EXPLAIN QUERY PLAN`, no full scan of a growing table) | unit test |
+| WAL stays small (checkpoints) | live |
+| `store.json` size and writes per hour; number of backups kept | live |
+| `userData` by file: database, WAL, store, backups, logs (capped at 5 files), crash dumps (local only) | live |
+| Node container: log size (capped 20 MB x 3), disk, image download on an update | live |
+
+## 8. Cache correctness and freshness (A; efficiency must never cost correctness)
+
+| Check | How |
+|-------|-----|
+| Oldest age each screen shows for each cached value (account cache, node snapshot, balances, leases, history cursor), against its pace | live `fresh` phase |
+| After a send, deploy, withdraw or removal the screen shows the new value within N s, through one refresh, not a storm | live `fresh` phase: the driver changes the chain, times the screen, counts the calls |
+| Money decisions read with `maxAgeMs: 0` | unit test tapping the gateway |
+| History check: 0 moves missed | M (0 of 746, run 50865094959) |
+
+## 9. The screen (A)
+
+| Check | How |
+|-------|-----|
+| Each screen: first paint and time until its data shows, at 1024x640 and 1280x720 | CDP, `screens` phase |
+| React commits per data update; DOM node count | CDP profiler |
+| Navigation leak: every screen 30 times, then the window's memory and IPC listener count | `screens` phase |
+| Large lists (Network, Nodes, Activity) with 1,100 nodes and 10,000 sessions: scroll, memory, only visible rows rendered | sim mode |
+| A pushed update that changes nothing causes no render | pushes vs renders |
+
+## 10. Startup and install (A)
+
+| Check | How |
+|-------|-----|
+| Time to window, usable, first data; cold and warm | `cold-start` phase |
+| Main-process module load time; renderer bundle size | build + CDP |
+| Startup call burst | M (`cold-start`) |
+| Installer and app size per OS; update download size | release builds |
+| A second launch costs nothing (single-instance lock) | `cold-start` phase |
+
+## 11. More app states (A)
+
+Locked by the app password · no wallet · switching wallets (old reads stop, new start once) · poll intervals at min
+and max (obeyed and clamped) · custom RPC · paid RPC with credit headers (S: devnet sends none) · quit with nodes
+running · start at login, hidden · node restart · node image update · price change · HNS on (hnsd 210 MB first sync,
+then 1 MB/h, measured in the container) · CLI only with the window closed · window reload (listeners registered
+once) · language switch · clock jump.
+
+## 12. Network conditions (A; `tc` on the Linux runner, outside the proxy)
+
+500 ms latency (no early timeouts, no retry storm) · 5% packet loss · DNS failure for the RPC host · a server
+answering in 20 s (under the deadline) · IPv6 only (S if the runner cannot). Proxy fault modes (429, drops after
+send) belong to the bug-hunt session.
+
+## 13. Node software and client (upstream)
+
+Per paid session: the client's and the node's calls, bytes and credits (`docs/UPSTREAM-DVPND-RPC.md`, M; again in
+eff5). Add: an idle node container over time. Upstream code: report, and change only by a PR to the bot's fork.
+
+## 14. Platforms, noise and standards
+
+Linux, Mac and Windows, each a full pair, rc1 against main · eff5 repeats eff4 full once for noise · each finding
+checked against the public guidance from pass 1 (Solana RPC practice, Electron performance), cited in the report.
+Scale extra: one operator with 20 local nodes in sim mode (live stays at 4).
+
+## 15. Guards so it stays fixed (A; CI on every push, simulated)
+
+Idle call budget per job · the list in section 1 (a new timer or job not in it fails) · startup burst · IPC payload
+limits · no `new Connection` outside `solana-client.ts` · no `setInterval` outside the allowed files.
+
+## Who owns what (agreed 2026-12-22)
+
+- **This session:** calls, timers, samplers, measuring, scale and performance.
+- **Bug-hunt session:** correctness (kill/restart mid-action, failure messages, Docker-off reads, ports, money and
+  chain limits, two actors at once, damaged data) and fault modes added to `proxy.mjs` without changing its counting.
+- **UI session:** every visible change, including wording and translations. An efficiency fix that needs text or
+  layout goes to it as a finding.
+
+## Soaks (owner 2026-12-22: only at the absolute end)
+
+No soak lanes while work is in progress: no time spent on them. One soak pair (base vs final candidate) runs once,
+only when every fix is in, every other row above is measured, CI is green on 3 OS, the known-bug list is empty (this
+session's and the bug-hunt session's), and the owner says ok. Until then growth per hour comes from the 30 s samples
+in the normal lanes. The soaks dispatched before this rule (eff3 50851131819, eff4 50877733722) were cancelled.
+
+## Done when
+
+Every **A** above is **M**, every **S** is stated in `docs/RPC-REPORT.md` with why, and in each state every
+caller of every resource has a pace from `src/shared/poll.ts` or a written reason.
