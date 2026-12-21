@@ -387,3 +387,30 @@ describeMaybe('a server that does not answer, while the window is hidden', () =>
     }
   });
 });
+
+// ─── Container logs only for the node page that shows them (data efficiency pass 3) ───
+
+describeMaybe('the log tail of a background round', () => {
+  it('is read only for the node whose page is open; a page or command that asks reads it as before', async () => {
+    const { manager } = await load();
+    const reads: string[] = [];
+    for (const id of [A, B]) serve(id, [{ id: `${id[0]}1`, status: 'active' }], { logs: async () => { reads.push(id); return ['line 1', 'line 2']; } });
+    const logTails = () => Object.fromEntries(pushes().map((p) => [p.payload.nodeId, p.payload.status.logTail.length]));
+    // Nobody on a node page: every round read 60 lines of each node's container log, over Docker or SSH, and sent them
+    // to the window with each status (Mac eff5: ~27 KB a status, 50-65 KB a minute with 2 nodes, hidden or not).
+    await manager.pollNodesNow();
+    expect(reads).toEqual([]);
+    expect(logTails()).toEqual({ [A]: 0, [B]: 0 });
+    // A's page is open: A's log is read each round, B's is not.
+    manager.setViewedNode(A);
+    fake.pushed.length = 0;
+    await manager.pollNodesNow();
+    expect(reads).toEqual([A]);
+    expect(logTails()).toEqual({ [A]: 2, [B]: 0 });
+    // Closed again; a page asking for B reads B's log as before.
+    manager.setViewedNode(null);
+    reads.length = 0;
+    expect((await manager.liveStatus(B)).logTail).toEqual(['line 1', 'line 2']);
+    expect(reads).toEqual([B]);
+  });
+});

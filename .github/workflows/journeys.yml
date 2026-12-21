@@ -60,6 +60,8 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libnss3 libgbm1 libgtk-3-0 libasound2t64
+      - name: Fuses and archive integrity (L3)
+        run: xvfb-run -a node tests/e2e/fuses-check.mjs "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana"
       - name: SSH from this runner to itself (journey 18b chain-call server)
         run: bash .github/live/ssh-self.sh
       - name: SSH logins on port 2222, passwords, sudo / no-sudo users, passphrase key (journey 03)
@@ -130,6 +132,9 @@ jobs:
           npm run build
           npx --no-install electron-builder --win dir --publish never
           ls "release/win-unpacked/Sentinel Node Manager Solana.exe"
+      - name: Fuses and archive integrity (L3)
+        shell: bash
+        run: node tests/e2e/fuses-check.mjs "$GITHUB_WORKSPACE/release/win-unpacked/Sentinel Node Manager Solana.exe"
       - name: Run the journeys
         env:
           JOURNEYS: ${{ inputs.journeys }}
@@ -171,6 +176,8 @@ jobs:
           npm run build
           npx --no-install electron-builder --mac dir --x64 --publish never
           ls "release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana"
+      - name: Fuses and archive integrity (L3)
+        run: node tests/e2e/fuses-check.mjs "$GITHUB_WORKSPACE/release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana"
       - name: Run the journeys
         env:
           JOURNEYS: ${{ inputs.journeys }}

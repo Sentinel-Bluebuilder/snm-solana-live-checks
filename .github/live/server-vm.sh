@@ -102,10 +102,10 @@ cloud-localds "$DIR/seed.iso" "$DIR/user-data" "$DIR/meta-data"
 FWD="hostfwd=tcp:127.0.0.1:2222-:22"
 for p in $(seq 47000 47009); do FWD="$FWD,hostfwd=tcp::$p-:$p,hostfwd=udp::$p-:$p"; done
 # B8: VM_MEM / VM_CPUS / VM_DISK_BPS make a small, slow server (default 4 GB, 2 CPUs, no disk limit).
-DISK="file=$DIR/disk.qcow2,if=virtio"
+DISK="file=$DIR/disk.qcow2,if=virtio,format=qcow2"
 [ -n "${VM_DISK_BPS:-}" ] && DISK="$DISK,throttling.bps-total=$VM_DISK_BPS"
-qemu-system-x86_64 -enable-kvm -cpu host -smp "${VM_CPUS:-2}" -m "${VM_MEM:-4096}" -nographic \
-  -drive "$DISK" -drive "file=$DIR/seed.iso,if=virtio,media=cdrom" \
+qemu-system-x86_64 -enable-kvm -cpu host -smp "${VM_CPUS:-2}" -m "${VM_MEM:-4096}" -display none \
+  -drive "$DISK" -drive "file=$DIR/seed.iso,if=virtio,format=raw,readonly=on" \
   -netdev "user,id=n0,$FWD" -device virtio-net-pci,netdev=n0 \
   -serial "file:$DIR/console.log" -monitor none -daemonize -pidfile "$DIR/qemu.pid"
 

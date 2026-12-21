@@ -2230,7 +2230,19 @@ function statusTarget(node: DeployedNode | null): string | undefined {
     node.runtimeId, node.imageTag, node.startedAt, node.removalStage, node.status === 'offline']);
 }
 
-export async function liveStatus(id: string, opts: { fresh?: boolean; chainAgeMs?: number } = {}): Promise<NodeLiveStatus> {
+/** The node whose page is open in the window (NODES_VIEWING); null when none is. */
+let viewedNode: string | null = null;
+
+/**
+ * The window says which node page it shows. A background round reads the container log tail only for that node:
+ * it read 60 lines of every node's log each round, over Docker or SSH, and sent them with each status (Mac eff5:
+ * ~27 KB a status, 50-65 KB a minute with 2 nodes, also while hidden). A page or command that asks reads it as before.
+ */
+export function setViewedNode(id: string | null): void {
+  viewedNode = typeof id === 'string' && id ? id : null;
+}
+
+export async function liveStatus(id: string, opts: { fresh?: boolean; chainAgeMs?: number; background?: boolean } = {}): Promise<NodeLiveStatus> {
   // A refresh uses a fresh chain read when it starts the scan and joins any scan already in flight.
   return statusShare(id, async () => {
     const node = await getNode(id);
@@ -2240,7 +2252,7 @@ export async function liveStatus(id: string, opts: { fresh?: boolean; chainAgeMs
         const current = await mustGet(id);
         const target = statusTarget(current);
         const login = getSSH(id);
-        const status = await liveStatusRaw({ ...current }, opts.fresh ? FRESH_MS : opts.chainAgeMs ?? viewAgeMs('nodes'));
+        const status = await liveStatusRaw({ ...current }, opts.fresh ? FRESH_MS : opts.chainAgeMs ?? viewAgeMs('nodes'), !opts.background || viewedNode === id);
         // An in-deploy placeholder is useful on screen only. It never updates readings or a verdict.
         if (status.deploying) return keepDeployVerification(status, verifiedDeployments.get(id));
         if (isDeploying(id) || statusTarget(await getNode(id)) !== target || login !== getSSH(id)) {
@@ -2437,7 +2449,7 @@ async function chainFacts(node: DeployedNode, status: NodeLiveStatus, maxAgeMs: 
   }
 }
 
-async function liveStatusRaw(node: DeployedNode, maxAgeMs: number): Promise<NodeLiveStatus> {
+async function liveStatusRaw(node: DeployedNode, maxAgeMs: number, withLogs = true): Promise<NodeLiveStatus> {
   const id = node.id;
   const leases = openLeaseCount(id);
   const status: NodeLiveStatus = {
@@ -2547,9 +2559,11 @@ async function liveStatusRaw(node: DeployedNode, maxAgeMs: number): Promise<Node
         } else {
           delete status.sessionsUnread;
         }
-        const logs = await rt.logs(60);
-        signal.throwIfAborted();
-        status.logTail = logs;
+        if (withLogs) {
+          const logs = await rt.logs(60);
+          signal.throwIfAborted();
+          status.logTail = logs;
+        }
       }, signal), node.host ?? 'the node server');
     } catch (err) {
       const message = (err as Error).message;
@@ -2769,7 +2783,7 @@ export async function pollNodesNow(): Promise<void> {
       if (!node.registeredOnChain) return await settleCutDeploy(node);
       const silent = silentRounds.get(node.id);
       if (silent && silent.n >= SILENT_ROUNDS_BEFORE_SLOWING && isHidden() && Date.now() - silent.at < paceMs('hidden')) return;
-      const status = await liveStatus(node.id, { chainAgeMs: pollChainAgeMs(node.status, chainAgeMs()) });
+      const status = await liveStatus(node.id, { chainAgeMs: pollChainAgeMs(node.status, chainAgeMs()), background: true });
       if (status.superseded || status.deploying) return;
       if (node.target === 'remote' && status.answers === undefined && status.error) silentRounds.set(node.id, { n: (silent?.n ?? 0) + 1, at: Date.now() });
       else silentRounds.delete(node.id);

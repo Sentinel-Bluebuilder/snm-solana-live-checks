@@ -2,6 +2,7 @@ import os from 'node:os';
 import { BrowserWindow } from 'electron';
 import { freeMemoryBytes } from './free-memory';
 import { IPC, type LiveSystemStats } from '../../shared/types';
+import { isHidden } from './scheduler';
 
 const SAMPLE_INTERVAL_MS = 1000;
 /** First reading of a fresh start: a real 250 ms window, so the System page does not show "—" for a whole second. */
@@ -37,6 +38,17 @@ function broadcast(channel: string, payload: unknown): void {
 }
 
 function sampleAndBroadcast(): void {
+  // Nobody there (window hidden, or no input for 5 minutes): no reading and nothing sent. The page stops the sampler
+  // when hidden; away with the window left open it read and sent one a second (Mac eff5: 1,497 in 25 minutes). The
+  // CPU baseline starts again, so the first reading back covers one second, not the whole time away.
+  if (isHidden()) {
+    prevCpuTimes = null;
+    return;
+  }
+  if (!prevCpuTimes) {
+    prevCpuTimes = readCpuTimes(); // back: one second to measure, never a made-up 0%
+    return;
+  }
   const now = readCpuTimes();
   const totalMb = Math.round(os.totalmem() / (1024 * 1024));
   const freeMb = Math.round(freeMemoryBytes() / (1024 * 1024));

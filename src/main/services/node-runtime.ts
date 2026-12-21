@@ -294,14 +294,36 @@ class LocalRuntime implements NodeRuntime {
     return withDockerTimeout(() => removeContainer(this.ref), 45_000, 'removeContainer');
   }
 
-  isRunning(requireEvidence = false): Promise<boolean> {
-    return withDockerTimeout(() => isRunning(this.ref, requireEvidence), 10_000, 'isRunning');
+  /**
+   * The container state read by isRunning(true), kept for this runtime only (one status check): startedAtMs uses it
+   * instead of a second inspect of the same container (Mac eff5: 2 inspects a node a round, 100 in 25 min with 2 nodes).
+   */
+  private lastState: { Running?: boolean; StartedAt?: string } | undefined;
+
+  async isRunning(requireEvidence = false): Promise<boolean> {
+    if (!requireEvidence) return withDockerTimeout(() => isRunning(this.ref, requireEvidence), 10_000, 'isRunning');
+    const c = await getClient();
+    let info: { State?: { Running?: boolean; StartedAt?: string } };
+    try {
+      info = await withDockerTimeout(() => c.getContainer(this.ref).inspect(), 10_000, 'inspect');
+    } catch (err) {
+      if ((err as { statusCode?: number }).statusCode === 404 || /\bno such container\b/i.test((err as Error).message)) return false;
+      throw err;
+    }
+    if (typeof info.State?.Running !== 'boolean') throw new Error('Docker did not report the container state.');
+    this.lastState = info.State;
+    return info.State.Running;
   }
 
   async startedAtMs(): Promise<number | undefined> {
-    const c = await getClient();
-    const info = await withDockerTimeout(() => c.getContainer(this.ref).inspect(), 10_000, 'inspect');
-    const ms = info.State?.Running ? Date.parse(info.State.StartedAt) : NaN;
+    let state = this.lastState;
+    this.lastState = undefined;
+    if (!state) {
+      const c = await getClient();
+      state = (await withDockerTimeout(() => c.getContainer(this.ref).inspect(), 10_000, 'inspect')).State;
+    }
+    const info = { State: state };
+    const ms = info.State?.Running ? Date.parse(info.State.StartedAt ?? '') : NaN;
     return Number.isFinite(ms) && ms > 0 ? ms : undefined;
   }
 

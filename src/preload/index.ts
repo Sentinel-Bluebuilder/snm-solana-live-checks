@@ -283,6 +283,8 @@ const api = {
     remove: (id: string): Promise<void> => invoke(IPC.NODES_REMOVE, id),
     reapStuck: (): Promise<number> => invoke(IPC.NODES_REAP_STUCK),
     logs: (id: string): Promise<string[]> => invoke(IPC.NODES_LOGS, id),
+    /** This node's page is shown (null: none is): its log tail comes with the background rounds. */
+    viewing: (id: string | null): Promise<void> => invoke(IPC.NODES_VIEWING, id),
     exportLogs: (req: NodeLogExportRequest): Promise<NodeLogExportResult> =>
       invoke(IPC.NODES_EXPORT_LOGS, req),
     status: (id: string, fresh = false): Promise<NodeLiveStatus> => invoke(IPC.NODES_STATUS, id, fresh),

@@ -1308,6 +1308,8 @@ export const IPC = {
   NODES_START: 'nodes:start',
   NODES_REMOVE: 'nodes:remove',
   NODES_LOGS: 'nodes:logs',
+  /** The node page shown in the window (or null): background rounds read only that node's log tail. */
+  NODES_VIEWING: 'nodes:viewing',
   NODES_EXPORT_LOGS: 'nodes:export-logs',
   NODES_STATUS: 'nodes:status',
   NODES_HISTORY: 'nodes:history',

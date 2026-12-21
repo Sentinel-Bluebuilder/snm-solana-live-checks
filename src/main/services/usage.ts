@@ -1073,7 +1073,8 @@ export function usageUsers(q: Pick<UsageQuery, 'range' | 'filter'>, page: UsageU
   // A bounded range reads only its own sessions, through the time index. Grouping by wallet made SQLite walk the wallet
   // index instead, which reads every session on record: 240-290 ms for a 24 h page at 182,000 sessions
   // (db-growth.test.ts), on the main process. All of history reads every session either way; it keeps that plan.
-  const by = q.range === 'all' ? '' : ' INDEXED BY idx_use_sessions_to';
+  // A wallet's view has use_sessions as a temp view, which takes no INDEXED BY ("no such index"): SQLite plans through it.
+  const by = q.range === 'all' || isWalletView(handle) ? '' : ' INDEXED BY idx_use_sessions_to';
   // Only calculate the sort metric for every wallet. The other aggregates are
   // calculated for the wallets on this page, via the user index.
   const result = sql(handle, `WITH page AS MATERIALIZED (

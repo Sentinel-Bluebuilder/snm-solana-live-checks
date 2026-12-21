@@ -98,6 +98,22 @@ describe('the start time Docker reports', () => {
     expect(await (await runtime('remote')).startedAtMs()).toBe(Date.parse(AT));
   });
 
+  it('this computer: the check reads the container once for whether it runs and since when (data efficiency pass 3)', async () => {
+    let inspects = 0;
+    fake.inspect = async () => {
+      inspects += 1;
+      return { State: { Running: true, StartedAt: AT } };
+    };
+    const rt = await runtime('local');
+    expect(await rt.isRunning(true)).toBe(true);
+    expect(await rt.startedAtMs()).toBe(Date.parse(AT));
+    // Two inspects of the same container a round per node (Mac eff5: 100 in 25 min with 2 nodes).
+    expect(inspects).toBe(1);
+    // A runtime used later reads again: the answer is kept for one check only.
+    expect(await (await runtime('local')).startedAtMs()).toBe(Date.parse(AT));
+    expect(inspects).toBe(2);
+  });
+
   it('requires explicit Docker evidence before calling a remote container stopped', async () => {
     const rt = await runtime('remote');
     try {

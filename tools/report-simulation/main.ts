@@ -295,6 +295,7 @@ async function start() {
     const node = findNode(id);
     return node ? sampleNodeHistory(db, node, window, clock) : [];
   });
+  handle(IPC.NODES_VIEWING, () => undefined);
   handle(IPC.NODES_LOGS, id => (overrides.get(id)?.status ?? statuses.get(id))?.logTail ?? []);
   handle(IPC.NODES_EXPORT_LOGS, async request => {
     const node = findNode(request.nodeId);

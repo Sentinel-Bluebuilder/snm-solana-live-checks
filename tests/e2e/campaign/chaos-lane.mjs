@@ -494,6 +494,134 @@ const ACTIONS = {
     assert(!problem, `${what}: ${problem}`);
     return `${what}: the app started, ${before.length} node(s) kept, wallet reads; profile put back`;
   },
+  // C7 (memory/TEST-LIST.md): this computer's disk is full under the app's profile (Linux: the profile on a tmpfs
+  // with no room left). The app starts or stops with a message, a settings save is answered (saved or refused, never
+  // a hang), the node list and wallet survive, every JSON file still parses, and once there is room again the app
+  // starts and the change can be saved. The real profile is put back afterwards.
+  async diskFull() {
+    if (process.platform !== 'linux' || !STOP_APP || !START_APP) return 'skipped: Linux with --stop-app/--start-app only (checked)';
+    const dir = profileDir();
+    const before = (await call('nodes.list')).map((n) => n.id).sort();
+    const walletBefore = (await call('wallet.get'))?.address;
+    cli.close();
+    execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+    const keep = path.join(path.dirname(dir), `${path.basename(dir)}.before-full`);
+    rmSync(keep, { recursive: true, force: true });
+    cpSync(dir, keep, { recursive: true });
+    const used = Number(execFileSync('du', ['-sk', dir]).toString().split(/\s/)[0]);
+    const sh = (cmd) => execFileSync('bash', ['-c', cmd], { stdio: 'inherit' });
+    let problem = '';
+    let note = '';
+    try {
+      sh(`sudo mount -t tmpfs -o size=${used + 2048}k,uid=$(id -u),gid=$(id -g),mode=0700 snm-full '${dir}'`);
+      sh(`cp -a '${keep}/.' '${dir}/' && (dd if=/dev/zero of='${dir}/.filler' bs=64k 2>/dev/null || true) && df -k '${dir}' | tail -1`);
+      let up = true;
+      try {
+        execFileSync('bash', [START_APP], { stdio: 'inherit' });
+        await connectCli();
+      } catch (err) {
+        up = false;
+        note = `disk full: the app did not start (${String(err.message).slice(0, 80)})`;
+      }
+      if (up) {
+        const r = await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 7 })}'`, 60_000)
+          .then(() => 'saved', (err) => (/timed? ?out/i.test(err.message) ? 'hang' : `refused: ${String(err.message).slice(0, 120)}`));
+        if (r === 'hang') problem = 'disk full: a settings save got no answer in 60 s';
+        note = `disk full: app up, settings save ${r}`;
+        const ids = (await call('nodes.list')).map((n) => n.id).sort();
+        if (!problem && before.some((x) => !ids.includes(x))) problem = 'disk full: nodes missing from the list';
+        cli.close();
+        execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+      }
+      for (const f of readdirSync(dir).filter((x) => x.endsWith('.json'))) {
+        const body = readFileSync(path.join(dir, f), 'utf8');
+        try {
+          if (body.trim()) JSON.parse(body);
+        } catch (err) {
+          if (!problem) problem = `disk full: ${f} left unreadable (${err.message})`;
+        }
+      }
+      // Room again: the same profile, filler gone.
+      rmSync(path.join(dir, '.filler'), { force: true });
+      execFileSync('bash', [START_APP], { stdio: 'inherit' });
+      await connectCli();
+      const ids = (await call('nodes.list')).map((n) => n.id).sort();
+      if (!problem && before.some((x) => !ids.includes(x))) problem = 'room again: nodes missing from the list';
+      const w = await call('wallet.get').catch((err) => ({ error: err.message }));
+      if (!problem && w?.address !== walletBefore) problem = `room again: wallet reads ${w?.address ?? w?.error}`;
+      await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 0 })}'`).catch((err) => {
+        if (!problem) problem = `room again: settings save refused: ${err.message}`;
+      });
+    } catch (err) {
+      problem = problem || `disk full round: ${err.message}`;
+    } finally {
+      cli?.close();
+      try {
+        execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+      } catch (err) {
+        console.log(`stop before restore: ${err.message}`);
+      }
+      sh(`sudo umount '${dir}' || sudo umount -l '${dir}' || true`);
+      rmSync(dir, { recursive: true, force: true });
+      cpSync(keep, dir, { recursive: true });
+      rmSync(keep, { recursive: true, force: true });
+      execFileSync('bash', [START_APP], { stdio: 'inherit' });
+      await connectCli();
+    }
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    assert(!problem, problem);
+    return `${note}; JSON files whole, ${before.length} node(s) and the wallet kept, saves work once there is room; profile put back`;
+  },
+  // C5 (memory/TEST-LIST.md): the app starts with no way to the chain (its only RPC is the fault proxy, hanging every
+  // call), then the network comes back. The CLI comes up, reads answer within 2 min (an answer or a plain error, never
+  // a hang), every node is still listed, and once the network is back the balance reads right without a restart.
+  async offlineStart() {
+    if (!PROXY || !STOP_APP || !START_APP) return 'skipped: needs --proxy, --stop-app and --start-app (checked)';
+    const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
+    const before = (await call('nodes.list')).map((n) => n.id).sort();
+    const m0 = await money();
+    await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY] })}'`);
+    await mode('fail=hang&scope=all');
+    let problem = '';
+    let note = '';
+    try {
+      cli.close();
+      execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+      const t0 = Date.now();
+      execFileSync('bash', [START_APP], { stdio: 'inherit' });
+      await connectCli();
+      note = `CLI up in ${Math.round((Date.now() - t0) / 1000)} s offline`;
+      const after = (await call('nodes.list')).map((n) => n.id).sort();
+      const missing = before.filter((x) => !after.includes(x));
+      if (missing.length) problem = `offline start lost ${missing.length} of ${before.length} node(s) from the list`;
+      for (const c of ['wallet.refreshBalance', 'earnings.summary']) {
+        if (problem) break;
+        const t = Date.now();
+        const r = await call(c, 150_000).then(() => 'answer', (err) => (/timed? ?out/i.test(err.message) ? 'hang' : 'error'));
+        const sec = Math.round((Date.now() - t) / 1000);
+        if (r === 'hang' || sec > 120) problem = `${c} offline: no answer for ${sec} s`;
+        else note += `; ${c} offline: ${r} in ${sec} s`;
+      }
+      await mode('fail=none');
+      if (!problem) {
+        let back = null;
+        for (const until = Date.now() + 120_000; Date.now() < until && !back; await sleep(10_000)) {
+          const m = await money().catch(() => null);
+          if (m && Math.abs(m.sol - m0.sol) < 0.001 && Math.abs(m.dvpn - m0.dvpn) < 1e-6) back = m;
+        }
+        if (!back) problem = `network back: the balance did not read ${m0.sol} SOL ${m0.dvpn} tDVPN within 2 min without a restart`;
+      }
+    } catch (err) {
+      problem = `offline start: ${err.message}`;
+    } finally {
+      await mode('fail=none').catch((err) => console.log(`proxy reset failed: ${err.message}`));
+      await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY, process.env.DEVNET_RPC_URL, 'https://api.devnet.solana.com'].filter(Boolean) })}'`)
+        .catch((err) => console.log(`RPC list not restored: ${err.message}`));
+    }
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    assert(!problem, problem);
+    return `${note}; ${before.length} node(s) listed; balance right once the network was back, no restart`;
+  },
   // D1 (memory/TEST-LIST.md): the first RPC (the fault proxy) answers every call with 429, 503, or never (hang), drawn.
   // The app must carry on through its next RPC: reads answer, a 0.01 tDVPN send to a node key of this lane lands once,
   // and once the fault clears, everything answers through the first RPC again.
@@ -612,6 +740,91 @@ const ACTIONS = {
     }
     assert(!hits.length, `a crash dump holds a secret key in clear (${hits.join(', ')}; ${secrets.length} keys looked for)`);
     return `${verdict}; ${dumps.length} crash dump(s) hold none of ${secrets.length} secret keys`;
+  },
+  // E3 (memory/TEST-LIST.md): withdraw part of a node's earnings to another address (another node key of this lane,
+  // swept back on its removal). Exactly that amount arrives there; the rest stays earned; the wallet does not move.
+  async withdrawPartial(id) {
+    if (!(Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0) > 0)) await ACTIONS.session(id);
+    const list = await call('nodes.list');
+    const me = list.find((x) => x.id === id);
+    const other = list.find((x) => x.id !== id && x.operatorAddress && live.includes(x.id));
+    if (!other) return 'only one live node: no other address of this lane to send to (checked)';
+    const rev0 = Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
+    assert(rev0 > 0, 'no revenue to withdraw after a paid session');
+    // Half, cut to whole base units (6 decimals) so the arithmetic is exact.
+    const amount = Math.floor((rev0 / 2) * 1e6) / 1e6;
+    if (!(amount > 0)) return `revenue ${rev0} too small to split (checked)`;
+    const [w0, d0, k0] = [(await money()).dvpn, await tokenBalance(other.operatorAddress), await tokenBalance(me.operatorAddress)];
+    await call(`nodes.withdraw --nodeId ${id} --amount ${amount} --to ${other.operatorAddress}`, 300_000);
+    await sleep(15_000);
+    const [w1, d1, k1] = [(await money()).dvpn, await tokenBalance(other.operatorAddress), await tokenBalance(me.operatorAddress)];
+    const rev1 = Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
+    const got = Math.round((d1 - d0) * 1e6) / 1e6;
+    assert(got === amount, `withdrew ${amount} to another address; it received ${got}`);
+    assert(Math.abs(w1 - w0) < 1e-6, `a withdraw to another address moved the wallet: ${w0} → ${w1}`);
+    assert(Math.abs(rev1 + (k1 - k0) - (rev0 - amount)) < 1e-6, `revenue ${rev0} − ${amount} should leave ${rev0 - amount} earned (now ${rev1}, node key ${k0} → ${k1})`);
+    return `withdrew ${amount} of ${rev0} to another address: it arrived exactly, ${rev1} still earned, wallet unchanged`;
+  },
+  // E2 (memory/TEST-LIST.md): after a paid session, the node's recorded receipts match the chain's, one for one
+  // (earnings.verifyReceipts: matched only; nothing only on the chain, only in the record, or different).
+  async receipts(id) {
+    await ACTIONS.session(id);
+    let r;
+    let n;
+    for (let i = 0; i < 6; i++) {
+      await sleep(15_000);
+      r = await call(`earnings.verifyReceipts --range 24h --nodeId ${id}`, 300_000);
+      n = (r?.nodes ?? []).find((x) => x.nodeId === id);
+      if (n && n.history === 'checked' && n.matched > 0 && !n.chainOnly && !n.recordOnly && !n.different && !n.unreadable) break;
+    }
+    assert(n, `verifyReceipts has no row for node ${id}`);
+    assert(n.history === 'checked', `receipts not checked: history ${n.history}`);
+    assert(n.matched > 0, 'no receipt matched after a paid session');
+    assert(!n.chainOnly && !n.recordOnly && !n.different && !n.unreadable,
+      `receipts differ from the chain: ${n.chainOnly} only on the chain, ${n.recordOnly} only in the record, ${n.different} different, ${n.unreadable} unreadable`);
+    return `${n.matched} receipt(s) match the chain one for one`;
+  },
+  // D6 (memory/TEST-LIST.md): sends at the edges, to this lane's own node key (swept back on its removal).
+  // The smallest unit with a 512-byte emoji memo and with an empty memo land exactly; a 513-byte memo, an amount
+  // below the smallest unit and 0 are refused by name and move nothing.
+  async sendEdges(id) {
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    if (!to) return 'node has no key address yet (checked)';
+    const send = async (args) => {
+      try {
+        return await call(`wallet.send --to ${to} ${args}`, 180_000);
+      } catch (err) {
+        return { ok: false, error: String(err.message) };
+      }
+    };
+    const memo512 = '🚀'.repeat(127) + 'abcd';
+    const memo513 = memo512 + 'e';
+    assert(Buffer.byteLength(memo512) === 512 && Buffer.byteLength(memo513) === 513, 'memo sizes built wrong');
+    const out = [];
+    for (const [what, args, want] of [
+      ['513-byte memo', `--amount 0.000001 --memo "${memo513}"`, /512 bytes/],
+      ['below the smallest unit', '--amount 0.0000001', /smallest unit/],
+      ['zero', '--amount 0', /greater than 0/],
+    ]) {
+      const w0 = await money();
+      const r = await send(args);
+      assert(r?.ok === false, `${what}: sent (${JSON.stringify(r).slice(0, 120)})`);
+      assert(want.test(String(r.error ?? '')), `${what}: refused without naming why: ${String(r.error).slice(0, 160)}`);
+      await sameMoney(w0, `a refused send (${what})`);
+      out.push(`${what} refused`);
+      await sleep(7_000);
+    }
+    for (const [what, args] of [['512-byte emoji memo', `--amount 0.000001 --memo "${memo512}"`], ['empty memo', '--amount 0.000001 --memo ""']]) {
+      const d0 = await tokenBalance(to);
+      const r = await send(args);
+      assert(r?.ok !== false, `${what}: refused: ${String(r?.error).slice(0, 160)}`);
+      await sleep(10_000);
+      const got = Math.round(((await tokenBalance(to)) - d0) * 1e6);
+      assert(got === 1, `${what}: sent 0.000001, the node key received ${got / 1e6}`);
+      out.push(`${what} landed exactly`);
+      await sleep(7_000);
+    }
+    return out.join('; ');
   },
   async killOpened() {
     return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
@@ -739,7 +952,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

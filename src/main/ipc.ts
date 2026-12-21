@@ -97,6 +97,7 @@ import {
   startNode,
   stopNode,
   recentLogs,
+  setViewedNode,
   nodeStatus,
   nodeHistory,
   withdrawFromNode,
@@ -616,6 +617,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC.NODES_REMOVE, async (_e, id: string) => removeNode(await walletNodeId(id)));
   ipcMain.handle(IPC.NODES_REAP_STUCK, () => reapStuckNow());
   ipcMain.handle(IPC.NODES_LOGS, (_e, id: string) => readWalletNode(id, recentLogs));
+  ipcMain.handle(IPC.NODES_VIEWING, (_e, id: unknown) => setViewedNode(typeof id === 'string' ? id : null));
   ipcMain.handle(
     IPC.NODES_EXPORT_LOGS,
     async (_e, req: NodeLogExportRequest): Promise<NodeLogExportResult> =>

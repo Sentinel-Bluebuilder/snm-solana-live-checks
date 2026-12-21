@@ -130,7 +130,29 @@ grows only with gaps, which are rare, and resets on restart.
 
 Money decisions (payment size, top-up, token account, withdrawal, removal) read fresh: `cache-freshness.test.ts`.
 
+## IPC payloads (measured: Mac lanes 8/9, run 50885717713, 2 local nodes, `app-count.cjs`)
+Limit: 50 KB a call, 1 MB a minute a channel. Calls the window makes (after the cold start, per call):
+
+| Channel | KB a call | Calls | Why this size, and verdict |
+|---|---|---|---|
+| `cli:commands` | 46.5 | 1 a start | The whole command list with help, read once by the warm-up. Kept. |
+| `verify:status` | 28.4 | 1 a start | The last GitHub check with its file list, read once by the warm-up. Kept. |
+| `nodes:status` | 26.1 | when a node page opens | One status with 60 log lines for the page that shows them. Kept. |
+| `network:nodes` | 19.9 (2 nodes) | when the Network page opens | Every listed node in full. **Step 4:** ~165 KB at 1,100 nodes, the page uses 4 fields. |
+| `events:list` | 12.7 | 1 a start + the Activity page | Up to 5,000 events. Kept. |
+| `nodes:list` | 2.8 | 13 a run | Kept. |
+| everything else | < 6 | | Kept. |
+
+Pushes from the main process (whole run of lane 8, 2 h):
+
+| Channel | Pushes | KB each | Verdict |
+|---|---|---|---|
+| `nodes:live-status` | 257 | 24.3 | **Fixed (ab77e30):** each carried 60 log lines of its node, in every round, hidden or not; now only for the node page that is open (6.2 MB a run before; after: eff6). |
+| `system:live-stats` | 7,116 | 0.18 | **Fixed (c362bb2):** one a second also while nobody was there (1,497 in 25 min away). The System page with Live on is its only reader. |
+| `cli:stream` | 171 | 1.35 | CLI output while a command runs. Kept. |
+| `deploy:progress`, `wallet:changed`, `nodes:changed`, `events:changed` | < 100 each | < 0.4 | Kept. |
+
+CLI commands answer the same services as these channels; their sizes are those of the matching call.
+
 ## Still to fill
-- **IPC channels and CLI commands:** payload size per call (live: `ipcBytes`, `broadcastBytes`), each against the
-  50 KB / 1 MB/min limit.
 - **Caches, live:** the oldest age each screen shows, from the `fresh` phase of eff5.

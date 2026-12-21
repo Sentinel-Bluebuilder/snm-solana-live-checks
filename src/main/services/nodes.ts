@@ -15,6 +15,8 @@ export const startNode = (id: string) => manager.startNode(id);
 /** Starts the resumable removal (redeem → stop → delist → close → unbond → withdraw bond → sweep). */
 export const removeNode = (id: string) => manager.beginRemoval(id);
 export const recentLogs = (id: string) => manager.recentLogs(id);
+/** The node page shown in the window (null: none): background rounds read only that node's log tail. */
+export const setViewedNode = (id: string | null) => manager.setViewedNode(id);
 /** `fresh`: someone asked for the values of this moment, not of the last round. */
 export const nodeStatus = (id: string, fresh = false) => manager.liveStatus(id, { fresh });
 export const nodeHistory = (id: string, window: MetricsWindow): MetricsSample[] => manager.historyFor(id, window);

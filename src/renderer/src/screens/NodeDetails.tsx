@@ -259,6 +259,15 @@ function NodeDetailView({ id, section = 'Overview', setting: requestedSetting, k
     setWithdrawOpen(false);
   }, [wallet?.address]);
 
+  // The background rounds read this node's log tail only while its page is shown.
+  useEffect(() => {
+    if (!hasNode) return;
+    window.api.nodes.viewing(id).catch((err: unknown) => console.warn('node page: viewing not sent', id, err));
+    return () => {
+      window.api.nodes.viewing(null).catch((err: unknown) => console.warn('node page: viewing not cleared', id, err));
+    };
+  }, [id, hasNode]);
+
   useEffect(() => {
     if (!hasNode) return;
     // After this the background rounds push the status (Settings → Background refresh).

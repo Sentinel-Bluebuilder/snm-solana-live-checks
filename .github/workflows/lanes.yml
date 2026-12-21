@@ -321,7 +321,7 @@ jobs:
               'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
           fi
           CHAOS_PROXY=""
-          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault'; then
+          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault|offlineStart'; then
             # D2 (memory/TEST-LIST.md): the app's own RPC through the fault proxy of this commit (mode drop-send); deployed
             # nodes keep the public server (the app never hands a node a private address). Only the upstream's host is printed.
             HOST=127.0.0.1 PORT=18899 UPSTREAM="$DEVNET_RPC_URL" node tools/rpc-load/proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &
@@ -383,16 +383,18 @@ jobs:
             # distro[:variant]: lanes 11 and 12 are B6, a root login and a sudo that asks a password (server-vm.sh); lane 13
             # is B7, the server rebuilt at the same address with new host keys after a first deploy; lane 14 is B8, a small
             # slow server (1 GB, 1 CPU, disk at 10 MB/s); lanes 15 and 16 are B9, the package lock held for 15 min by another
-            # update, and Docker installed but stopped and disabled.
+            # update, and Docker installed but stopped and disabled; lane 17 is B12, the server cannot reach the node image's
+            # release host (github.com and its download host point nowhere in /etc/hosts).
             DISTROS=(ubuntu-24.04 ubuntu-22.04 ubuntu-20.04 debian-12 debian-11 fedora alma-9 rocky-9 opensuse-leap arch alpine
               ubuntu-24.04:root ubuntu-24.04:sudopw ubuntu-24.04:rekey ubuntu-24.04:slow ubuntu-24.04:aptlock
-              ubuntu-24.04:dockerstopped)
+              ubuntu-24.04:dockerstopped ubuntu-24.04:noimage)
             ENTRY="${DISTROS[${{ matrix.lane }}]:-}"
             [ -n "$ENTRY" ] || { echo "::error::no distribution for lane ${{ matrix.lane }} (lanes 0-$(( ${#DISTROS[@]} - 1 )))"; exit 1; }
             DISTRO="${ENTRY%%:*}"; LOGIN=snm; [ "$ENTRY" = "$DISTRO" ] || LOGIN="${ENTRY#*:}"
             REKEY=""; [ "$LOGIN" = rekey ] && { LOGIN=snm; REKEY="bash .github/live/server-vm.sh $DISTRO snm"; }
             [ "$LOGIN" = slow ] && { LOGIN=snm; export VM_MEM=1024 VM_CPUS=1 VM_DISK_BPS=10485760; }
             [ "$LOGIN" = aptlock ] && { LOGIN=snm; export VM_SETUP='sudo -n systemd-run --unit=hold-apt-lock flock /var/lib/dpkg/lock-frontend sleep 900'; }
+            [ "$LOGIN" = noimage ] && { LOGIN=snm; export VM_SETUP='printf "0.0.0.0 github.com\n0.0.0.0 objects.githubusercontent.com\n0.0.0.0 release-assets.githubusercontent.com\n" | sudo -n tee -a /etc/hosts >/dev/null'; }
             [ "$LOGIN" = dockerstopped ] && { LOGIN=snm; export VM_SETUP='curl -fsSL https://get.docker.com | sudo -n sh >/dev/null 2>&1 && sudo -n systemctl disable --now docker.service docker.socket'; }
             VM_USER=snm; [ "$LOGIN" = root ] && VM_USER=root
             bash .github/live/server-vm.sh "$DISTRO" "$LOGIN" || exit 1
@@ -443,6 +445,26 @@ jobs:
       # must hold no wallet phrase, key, RPC key or password. Left out: the node runtimes' own key files (0600, the
       # daemon signs with them, by design) and its TLS keys, browser caches. A node's config.toml and ctl/config.toml
       # hold the RPC URL by design (patchTopConfig, ctlConfigToml); a test client's copy must be gone (node-test.ts). The lane key (lane.json) and lane-keep are not scanned.
+      # H6 (memory/TEST-LIST.md): after a lane, the app's logs keep within their cap (logger.ts: 10 MB a file, 5 files),
+      # and every data file's size is printed so growth across rcs can be compared.
+      - name: Log and data sizes (H6)
+        if: always()
+        run: |
+          prof=$(dirname "$(ls -d "$XDG_CONFIG_HOME"/*/cli-endpoint.json 2>/dev/null | head -1)" 2>/dev/null)
+          [ -n "$prof" ] && [ -d "$prof" ] || { echo "no app profile under $XDG_CONFIG_HOME (the app never started): nothing to measure"; exit 0; }
+          find "$prof" -maxdepth 2 -type f \( -name '*.json' -o -name '*.sqlite' -o -name '*.db' -o -name '*.log*' \) \
+            -not -path '*/nodes/*' -printf '%10s  %P\n' | sort -rn | head -25
+          bad=0
+          if [ -d "$prof/logs" ]; then
+            n=$(find "$prof/logs" -type f | wc -l)
+            total=$(du -sb "$prof/logs" | cut -f1)
+            big=$(find "$prof/logs" -type f -size +10500k -printf '%P ')
+            echo "logs: $n file(s), $total bytes"
+            [ -z "$big" ] || { echo "::error::H6: log file over its 10 MB cap: $big"; bad=1; }
+            [ "$n" -le 6 ] || { echo "::error::H6: $n log files, the cap keeps 5"; bad=1; }
+            [ "$total" -le $((55 * 1024 * 1024)) ] || { echo "::error::H6: logs take $total bytes, over the 50 MB cap"; bad=1; }
+          fi
+          exit $bad
       - name: Secrets scan (app profile, app log, lane summary)
         if: always()
         env:
