@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "العقدة {moniker} متعطلة",
   "The node is not running; start it first.": "العقدة لا تعمل؛ شغّلها أولًا.",
   "The wallet was changed during reconnect.": "تغيّرت المحفظة أثناء إعادة الاتصال.",
-  "Node {ref} not found.": "لم يُعثر على العقدة {ref}.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "معرّف عقدة غير صالح: المتوقع معرّف عقدة في هذا التطبيق (UUID) أو عنوان عقدة على السلسلة (base58)",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "لا يمكن استخدام المجلد المحفوظ لهذه العقدة على ‏{label} (‏{storedHome}): ‏{problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "لم يُنهِ {label} أمرًا خلال {timeoutMs} ث: الخادم أو Docker الخاص به عالق، أو الاتصال بطيء جدًا. حاول مرة أخرى.",

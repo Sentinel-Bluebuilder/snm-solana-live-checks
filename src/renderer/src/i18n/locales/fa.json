@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "نود {moniker} از کار افتاده است",
   "The node is not running; start it first.": "نود اجرا نمی‌شود؛ ابتدا آن را شروع کنید.",
   "The wallet was changed during reconnect.": "کیف پول هنگام اتصال دوباره عوض شد.",
-  "Node {ref} not found.": "نود {ref} پیدا نشد.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "شناسه نود نامعتبر: شناسه نود این برنامه (UUID) یا نشانی نود روی زنجیره (base58) انتظار می‌رود",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "پوشه ذخیره‌شده این نود روی ‏{label} (‏{storedHome}) قابل استفاده نیست: ‏{problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} دستوری را در {timeoutMs} ثانیه تمام نکرد: سرور یا Docker آن گیر کرده یا اتصال بیش از حد کند است. دوباره امتحان کنید.",

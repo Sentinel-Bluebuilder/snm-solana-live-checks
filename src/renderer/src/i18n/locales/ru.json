@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "Нода {moniker} не работает",
   "The node is not running; start it first.": "Нода не запущена; сначала запустите её.",
   "The wallet was changed during reconnect.": "Кошелёк сменился во время переподключения.",
-  "Node {ref} not found.": "Нода {ref} не найдена.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "Неверный ID ноды: нужен ID из этого приложения (UUID) или адрес ноды в сети (base58)",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "Сохранённую папку этой ноды на {label} ({storedHome}) нельзя использовать: {problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} не завершил команду за {timeoutMs} с: сервер или его Docker завис, или соединение слишком медленное. Повторите попытку.",

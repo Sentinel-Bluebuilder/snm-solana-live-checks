@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "Node {moniker} ist ausgefallen",
   "The node is not running; start it first.": "Der Node läuft nicht; starten Sie ihn zuerst.",
   "The wallet was changed during reconnect.": "Die Wallet wurde während des Wiederverbindens gewechselt.",
-  "Node {ref} not found.": "Node {ref} nicht gefunden.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "Ungültige Node-ID: Erwartet wird die ID dieser App (UUID) oder eine Node-Adresse auf der Chain (base58)",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "Der gespeicherte Ordner dieses Nodes auf {label} ({storedHome}) kann nicht verwendet werden: {problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} hat einen Befehl nicht innerhalb von {timeoutMs} s beendet: Der Server oder sein Docker hängt, oder die Verbindung ist zu langsam. Versuchen Sie es erneut.",

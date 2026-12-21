@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "노드 {moniker} 다운",
   "The node is not running; start it first.": "노드가 실행되고 있지 않습니다. 먼저 시작하세요.",
   "The wallet was changed during reconnect.": "다시 연결하는 동안 지갑이 변경되었습니다.",
-  "Node {ref} not found.": "노드 {ref}을(를) 찾을 수 없습니다.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "잘못된 노드 ID입니다. 이 앱의 노드 ID(UUID)나 온체인 노드 주소(base58)가 필요합니다",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "{label}에 저장된 이 노드의 폴더({storedHome})를 쓸 수 없습니다: {problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label}이(가) {timeoutMs}초 안에 명령을 끝내지 못했습니다: 서버나 그 Docker가 멈췄거나 연결이 너무 느립니다. 다시 시도하세요.",

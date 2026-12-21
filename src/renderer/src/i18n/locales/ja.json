@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "ノード{moniker}がダウンしています",
   "The node is not running; start it first.": "ノードが動いていません。先に起動してください。",
   "The wallet was changed during reconnect.": "再接続中にウォレットが変更されました。",
-  "Node {ref} not found.": "ノード{ref}が見つかりません。",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "無効なノードIDです。このアプリのノードID (UUID) か、オンチェーンのノードアドレス (base58) が必要です",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "{label} 上のこのノードの保存フォルダー ({storedHome}) は使えません: {problem}。",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} は {timeoutMs} 秒以内にコマンドを完了しませんでした。サーバーまたはその Docker が停止しているか、接続が遅すぎます。再試行してください。",

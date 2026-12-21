@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "节点 {moniker} 已宕机",
   "The node is not running; start it first.": "节点未运行，请先启动。",
   "The wallet was changed during reconnect.": "重新连接过程中钱包已更换。",
-  "Node {ref} not found.": "未找到节点 {ref}。",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "节点 ID 无效：应为此应用的节点 ID (UUID) 或链上节点地址 (base58)",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "此节点在 {label} 上保存的文件夹（{storedHome}）无法使用：{problem}。",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} 未在 {timeoutMs} 秒内完成命令：服务器或其 Docker 卡住了，或连接太慢。请重试。",

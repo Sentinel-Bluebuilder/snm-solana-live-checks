@@ -266,7 +266,8 @@ describe('wallet identity and vault updates', () => {
     });
     await wallet.importKeyFile(encode(keyA), null);
     during('wallet.send');
-    const sent = await runCommand(`wallet.send --to ${addrB} --sol 0.1`);
+    // --amount is required (0 with --sol): checkArgs names a line without it before the command runs.
+    const sent = await runCommand(`wallet.send --to ${addrB} --amount 0 --sol 0.1`);
     expect(sent).toMatchObject({ ok: true });
     expect(sent.text).toContain('sig');
     await wallet.importKeyFile(encode(keyA), null);

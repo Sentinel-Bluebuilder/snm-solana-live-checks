@@ -3212,7 +3212,6 @@
   "Node {moniker} is down": "Le nœud {moniker} est hors service",
   "The node is not running; start it first.": "Le nœud n’est pas actif ; démarrez-le d’abord.",
   "The wallet was changed during reconnect.": "Le portefeuille a changé pendant la reconnexion.",
-  "Node {ref} not found.": "Nœud {ref} introuvable.",
   "Invalid node id: expected this app's node id (UUID) or an on-chain node address (base58)": "Identifiant de nœud non valide : l’identifiant de cette app (UUID) ou une adresse de nœud on-chain (base58) est attendu",
   "The saved folder of this node on {label} ({storedHome}) cannot be used: {problem}.": "Le dossier enregistré de ce nœud sur {label} ({storedHome}) est inutilisable : {problem}.",
   "{label} did not finish a command within {timeoutMs} s: the server or its Docker is stuck, or the connection is too slow. Try again.": "{label} n’a pas terminé une commande en {timeoutMs} s : le serveur ou son Docker est bloqué, ou la connexion est trop lente. Réessayez.",
