@@ -30,9 +30,9 @@ on:
         type: boolean
         default: false
       driver:
-        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live, P0-P12, campaign 5b part 2)
+        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live; cli-rest = the commands cli-e2e does not reach)
         type: choice
-        options: [chaos, cli-e2e]
+        options: [chaos, cli-e2e, cli-rest]
         default: chaos
 
 permissions:
@@ -151,12 +151,26 @@ jobs:
           sleep 3
           bash "$RUNNER_TEMP/app-start.sh"
           EOF
+          cat > "$RUNNER_TEMP/app-stop.sh" <<'EOF'
+          # a clean stop: TERM, up to 30 s for the app to save and quit, then kill -9
+          pid=$(cat "$RUNNER_TEMP/app.pid")
+          pkill -TERM -f 'electron \. --no-sandbox' 2>/dev/null; kill "$pid" 2>/dev/null
+          for i in $(seq 1 30); do pgrep -f 'electron \. --no-sandbox' >/dev/null || exit 0; sleep 1; done
+          pkill -9 -f 'electron \. --no-sandbox' 2>/dev/null; pkill -9 -P "$pid" 2>/dev/null; kill -9 "$pid" 2>/dev/null; exit 0
+          EOF
           cat > "$RUNNER_TEMP/lane.sh" <<'EOF'
           set -eu
           eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           bash "$RUNNER_TEMP/app-start.sh"
           set +e
-          if [ "${{ inputs.driver }}" = cli-e2e ]; then
+          if [ "${{ inputs.driver }}" = cli-rest ]; then
+            node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+            sudo ufw allow 22/tcp >/dev/null && sudo ufw --force enable && sudo ufw status | head -3
+            bash tests/e2e/campaign/cli-rest-run.sh "$RUNNER_TEMP/lane.json" "$SNM_LIVE_SSH_USER" "$SNM_LIVE_SSH_KEY" "$PUBLIC_IP" \
+              > "$RUNNER_TEMP/cli-rest.log" 2>&1
+            RC=$?
+            node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-rest.log"
+          elif [ "${{ inputs.driver }}" = cli-e2e ]; then
             # Every CLI phase live against the lane wallet, nodes on this runner over SSH; unlocks are not waited for
             # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
