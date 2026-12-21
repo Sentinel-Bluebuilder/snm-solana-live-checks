@@ -42,6 +42,7 @@ const ONLY_WINDOW: Record<string, string> = {
   CLI_STATUS: 'a reply is the answer',
   CLI_OPEN_POWERSHELL: 'opens a terminal window',
   DOCKER_OPEN_SETTINGS: 'brings the Docker Desktop window to the front',
+  NODES_VIEWING: 'tells which node page is open in the window; nodes.status and nodes.logs read the log tail when asked',
   SYSTEM_LIVE_STATS_START: 'a stream for the System page; system.report has the same figures',
   SYSTEM_LIVE_STATS_STOP: 'ends that stream',
   SYSTEM_LOW_GRAPHICS: 'whether the window draws without effects',
