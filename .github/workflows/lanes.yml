@@ -347,8 +347,8 @@ jobs:
         env:
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
         run: |
-          # A lane on an older app commit (refs) may carry a scan tool without --exclude: say so, do not fail on it.
-          grep -q -- "'--exclude'" tools/secrets-scan.mjs 2>/dev/null || { echo "::warning::scan tool of this commit is older; skipped"; exit 0; }
+          # A lane on an older app commit (refs) may carry a scan tool without --rpc-key-ok: say so, do not fail on it.
+          grep -q -- "'--rpc-key-ok'" tools/secrets-scan.mjs 2>/dev/null || { echo "::warning::scan tool of this commit is older; skipped"; exit 0; }
           mkdir -p "$RUNNER_TEMP/scan-in"
           for f in app.log "chaos-lane-${{ matrix.lane }}.json" "measure-lane-${{ matrix.lane }}.json"; do
             [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/scan-in/"
@@ -361,7 +361,8 @@ jobs:
           done
           set +e
           node tools/secrets-scan.mjs "${dirs[@]}" --json "$RUNNER_TEMP/secrets-scan.json" \
-            --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/'
+            --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/' \
+            --rpc-key-ok '(^|/)settings\.json(\.bak)?$'
           code=$?
           set -e
           rm -rf "$RUNNER_TEMP/scan-in"

@@ -4,6 +4,8 @@
 // A hit names the file and the kind, never the secret. Exit 1 on a hit, 2 when something could not be read.
 //   node tools/secrets-scan.mjs <dir>... [--ocr] [--json out.json] [--exclude <regex>]...
 // --exclude: files whose path relative to <dir> matches are not read (counted as excluded), e.g. a node's own key files.
+// --rpc-key-ok: files whose relative path matches may hold the RPC key (the user's own settings.json keeps the URL
+//   they typed); every other check still runs on them.
 // Env: DEVNET_RPC_URL / DEVNET_RPC_URL_2 (their key part is searched), SECRETS_SCAN_PASSWORDS (one per line).
 // Kinds: key-file (64 numbers that form an ed25519 secret key: the last 32 bytes are the first 32's public key),
 // secret-key-base58 / secret-key-hex (the same check, so signatures and addresses never match), phrase (12+ BIP-39
@@ -160,7 +162,8 @@ function scanBuffer(name, buf, opts, r, tmpDir) {
 }
 
 /** Scans every file under dir. Returns { files, images, ocred, encrypted, unread, hits, excluded }; names are relative.
- *  opts.exclude: RegExps tested on the relative name ('a/b.json'); a match is listed in `excluded`, never read. */
+ *  opts.exclude: RegExps tested on the relative name ('a/b.json'); a match is listed in `excluded`, never read.
+ *  opts.rpcKeyOk: RegExps on the relative name; a match is read with every check except the RPC key. */
 export function scanDir(dir, opts = {}) {
   const r = { files: 0, images: 0, ocred: 0, encrypted: [], unread: [], hits: [], excluded: [] };
   const exclude = opts.exclude || [];
@@ -172,7 +175,10 @@ export function scanDir(dir, opts = {}) {
       else if (ent.isFile()) {
         const rel = path.relative(dir, p).split(path.sep).join('/');
         if (exclude.some((x) => x.test(rel))) r.excluded.push(rel);
-        else scanBuffer(rel, fs.readFileSync(p), opts, r, tmpDir);
+        else {
+          const own = (opts.rpcKeyOk || []).some((x) => x.test(rel));
+          scanBuffer(rel, fs.readFileSync(p), own ? { ...opts, rpcKeys: [] } : opts, r, tmpDir);
+        }
       }
     }
   };
@@ -189,13 +195,15 @@ function main(argv) {
   let ocr = false;
   let json = null;
   const exclude = [];
+  const rpcKeyOk = [];
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--ocr') ocr = true;
     else if (argv[i] === '--json') json = argv[++i];
     else if (argv[i] === '--exclude') exclude.push(new RegExp(argv[++i]));
+    else if (argv[i] === '--rpc-key-ok') rpcKeyOk.push(new RegExp(argv[++i]));
     else dirs.push(argv[i]);
   }
-  if (!dirs.length) { console.error('usage: secrets-scan.mjs <dir>... [--ocr] [--json out.json] [--exclude <regex on the relative path>]...'); return 2; }
+  if (!dirs.length) { console.error('usage: secrets-scan.mjs <dir>... [--ocr] [--json out.json] [--exclude <regex on the relative path>]... [--rpc-key-ok <regex on the relative path>]...'); return 2; }
   if (ocr) {
     try {
       execFileSync('tesseract', ['--version'], { stdio: 'ignore' });
@@ -207,6 +215,7 @@ function main(argv) {
   const opts = {
     ocr,
     exclude,
+    rpcKeyOk,
     rpcKeys: [process.env.DEVNET_RPC_URL, process.env.DEVNET_RPC_URL_2].map((u) => (u ? rpcKey(u) : '')).filter(Boolean),
     passwords: (process.env.SECRETS_SCAN_PASSWORDS || '').split('\n').map((s) => s.trim()).filter((s) => s.length >= 6),
   };

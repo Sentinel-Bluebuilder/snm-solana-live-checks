@@ -100,4 +100,17 @@ describe('secrets scan', () => {
     expect([...r.excluded].sort()).toEqual(['nodes/n1/ctl/keys/owner.json', 'nodes/n1/keys/node.json']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
+
+  it('--rpc-key-ok lets only the named files hold the RPC key (the user\'s own settings.json), every other check still runs there', () => {
+    // settings.json keeps the RPC URL the user typed (the app needs it to work; KEY-SECURITY: keys stay out of logs,
+    // exports and the window). The key anywhere else is a leak; a phrase or key in settings.json still is one too.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secrets-scan-'));
+    const k = opts.rpcKeys[0];
+    fs.writeFileSync(path.join(dir, 'settings.json'), `{"rpcUrls":["https://devnet.helius-rpc.com/?api-key=${k}"]}`);
+    fs.writeFileSync(path.join(dir, 'settings.json.bak'), `{"rpcUrls":["https://devnet.helius-rpc.com/?api-key=${k}"],"x":"${phrase}"}`);
+    fs.writeFileSync(path.join(dir, 'app.log'), `rpc https://devnet.helius-rpc.com/?api-key=${k}\n`);
+    const r = scanDir(dir, { ...opts, rpcKeyOk: [/^settings\.json(\.bak)?$/] });
+    expect(r.hits.map((h: { file: string; kind: string }) => `${h.file} ${h.kind}`).sort()).toEqual(['app.log rpc-key', 'settings.json.bak phrase']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 });
