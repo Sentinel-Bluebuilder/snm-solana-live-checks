@@ -1716,6 +1716,8 @@ select.name-select {
 :where(.list-scroll, .docker-inventory-scroll, .nd-inventory-scroll, .er-inventory-scroll, .ac-scroll,
   .node-record-list, .settings-inventory, .report-top-scroll, .hz-country-dialog, .data-page-fit > .data-panel > .data-viewport) {
   isolation: isolate;
+  /* A row scrolled to (focus, scrollIntoView) lands below the sticky header, not under it. */
+  scroll-padding-block-start: 40px;
 }
 
 /* Paint the whole header above the scrolling rows, including the space between cells. */

@@ -50,8 +50,9 @@ const dialogOpen = (t) => t.page.js(`!!document.querySelector('.confirm[role=ale
 
 async function openNode(t, node) {
   await t.click('My Nodes', { sel: '.nav-item' });
-  await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.trim() === 'Refresh' && !b.disabled)`, 'My Nodes Refresh', 30000);
-  await t.click('Refresh', { within: 'main', exact: true });
+  // The button's text is its icon ligature then the label ("refreshRefresh"): match the end, click the shortest.
+  await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.trim().endsWith('Refresh') && !b.disabled)`, 'My Nodes Refresh', 30000);
+  await t.click('Refresh', { within: 'main' });
   await t.until(`[...document.querySelectorAll(${q(NAME)})].some((b) => b.textContent.trim() === ${q(node.moniker)})`, `${node.moniker} on My Nodes`, 30000);
   await t.click(node.moniker, { sel: NAME, exact: true });
   await t.until(`!!document.querySelector('.workspace-head')`, `the node page of ${node.moniker}`, 20000);
