@@ -506,6 +506,43 @@ export function failedDeployVerdict(account: 'exists' | 'missing' | 'unknown'): 
   return 'keep';
 }
 
+export interface FundedRecoverySteps {
+  /** Sends what the node key holds back to the wallet; throws when the transfer fails. */
+  sweep(): Promise<void>;
+  keyEmpty(): Promise<boolean>;
+  /** The node is on chain after all: starts the normal removal (which returns the bond) and says true. */
+  removeIfOpened(): Promise<boolean>;
+  nodeState(): Promise<'exists' | 'missing' | 'unknown'>;
+  /** Removes the node's container and folder. */
+  removeHome(): Promise<void>;
+}
+
+/**
+ * Recovery of a deploy that stopped after its node key was funded and before open_node was confirmed. The key is
+ * swept FIRST: an empty key cannot open a node any more, so only then is "not on chain" final. Deleting the folder
+ * first lost the config of a node whose open_node landed during the recovery (cancel in the live CLI lane,
+ * 2026-12-21): its bond sat in a node that crash-looped and could not be removed. 'forget' means the caller may drop
+ * the record; 'removal' means the normal removal took over; a throw keeps the record, key and folder.
+ */
+export async function recoverFundedDeploy(s: FundedRecoverySteps): Promise<'forget' | 'removal'> {
+  try {
+    await s.sweep();
+  } catch (err) {
+    if (await s.removeIfOpened()) return 'removal';
+    throw err;
+  }
+  if (!(await s.keyEmpty())) {
+    if (await s.removeIfOpened()) return 'removal';
+    throw new Error('the node key still holds funds after the sweep; the record, key and folder are kept');
+  }
+  if (await s.removeIfOpened()) return 'removal';
+  if ((await s.nodeState()) !== 'missing') {
+    throw new Error('could not read the chain to make sure the node was not opened; the record, key and folder are kept, remove the node later');
+  }
+  await s.removeHome();
+  return 'forget';
+}
+
 /**
  * Which local image runs a node's own dvpnctl. Chain calls always run on LOCAL Docker,
  * but a remote node's image was built on its VPS, so its tag is usually absent here.

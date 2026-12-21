@@ -1,7 +1,7 @@
 import { classifySshFailure } from '../../src/main/services/ssh-failure';
 import { serverKeyChanged } from '../../src/renderer/src/components/TrustServerKey';
 import { describe, expect, it } from 'vitest';
-import { SSH_CONNECT_ATTEMPTS, ctlImageChoice, failedDeployVerdict, firstRemovalStage, sshConnectError, sshConnectRetryable } from '../../src/main/services/validate';
+import { SSH_CONNECT_ATTEMPTS, ctlImageChoice, failedDeployVerdict, firstRemovalStage, recoverFundedDeploy, sshConnectError, sshConnectRetryable } from '../../src/main/services/validate';
 
 /**
  * A remote deploy whose open_node failed in SIMULATION (no transaction) must sweep the
@@ -21,6 +21,67 @@ describe('failedDeployVerdict', () => {
   it('keeps the record when the chain could not be read — never guesses "opened"', () => {
     expect(failedDeployVerdict('unknown')).toBe('keep');
     expect(failedDeployVerdict('unknown')).not.toBe('opened');
+  });
+});
+
+/**
+ * A deploy cancelled while open_node was on its way (live CLI lane, 2026-12-21): the chain still said "not opened",
+ * recovery deleted the node's folder, open_node landed, the sweep failed on chain, and the bond sat in a node with
+ * no config that crash-looped and could not be removed. The key is swept first (an empty key cannot open a node),
+ * and the folder goes only once the key is empty and the node is not on chain.
+ */
+describe('recoverFundedDeploy', () => {
+  const steps = (o: { sweepFails?: boolean; empty?: boolean; openedAfter?: boolean; state?: 'exists' | 'missing' | 'unknown' }) => {
+    const done: string[] = [];
+    let opened = false;
+    return {
+      done,
+      s: {
+        sweep: async () => {
+          done.push('sweep');
+          if (o.openedAfter) opened = true; // open_node lands while the sweep runs
+          if (o.sweepFails) throw new Error('Transaction failed on chain: Custom 1');
+        },
+        keyEmpty: async () => o.empty ?? true,
+        removeIfOpened: async () => {
+          done.push('removeIfOpened');
+          if (opened) done.push('removal');
+          return opened;
+        },
+        nodeState: async () => o.state ?? (opened ? 'exists' : 'missing'),
+        removeHome: async () => void done.push('removeHome'),
+      },
+    };
+  };
+  it('sweeps before it deletes the node folder', async () => {
+    const { s, done } = steps({});
+    await expect(recoverFundedDeploy(s)).resolves.toBe('forget');
+    expect(done.indexOf('sweep')).toBeLessThan(done.indexOf('removeHome'));
+  });
+  it('open_node landed and the sweep failed: normal removal, the folder is kept', async () => {
+    const { s, done } = steps({ sweepFails: true, openedAfter: true });
+    await expect(recoverFundedDeploy(s)).resolves.toBe('removal');
+    expect(done).not.toContain('removeHome');
+  });
+  it('open_node landed during a sweep that went through: removal, the folder is kept', async () => {
+    const { s, done } = steps({ openedAfter: true, empty: false });
+    await expect(recoverFundedDeploy(s)).resolves.toBe('removal');
+    expect(done).not.toContain('removeHome');
+  });
+  it('a failed sweep with nothing on chain keeps the record and the folder', async () => {
+    const { s, done } = steps({ sweepFails: true });
+    await expect(recoverFundedDeploy(s)).rejects.toThrow(/Custom 1/);
+    expect(done).not.toContain('removeHome');
+  });
+  it('a key still holding funds keeps the record and the folder', async () => {
+    const { s, done } = steps({ empty: false });
+    await expect(recoverFundedDeploy(s)).rejects.toThrow(/still holds/);
+    expect(done).not.toContain('removeHome');
+  });
+  it('a chain that cannot be read keeps the record and the folder', async () => {
+    const { s, done } = steps({ state: 'unknown' });
+    await expect(recoverFundedDeploy(s)).rejects.toThrow(/could not read the chain/);
+    expect(done).not.toContain('removeHome');
   });
 });
 

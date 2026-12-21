@@ -34,7 +34,7 @@ import { openRuntime, isRemoteRuntime, type NodeRuntime } from './node-runtime';
 import { FITTED, allocateServicePorts, blockPorts, fitTunnel, patchNodeConfig, patchTopConfig, pinServicePorts, rpcId } from './node-config';
 import { cliLayoutOf, ctlConfigToml, ctlPriorityFee, isRateLimited, nodePda, openNode, programParams, showNode, type ChainNode } from './dvpnctl';
 import { binariesFor, homePathsFor, translateArgs } from './cli-layout';
-import { failedDeployVerdict, isPublicIPv4, nodeUri, publicHostProblem } from './validate';
+import { failedDeployVerdict, isPublicIPv4, nodeUri, publicHostProblem, recoverFundedDeploy } from './validate';
 import { captureLocalSpecs, publishNodeSpecs } from './node-specs';
 import { resolveCountry, resolveOwnCountry, resolveOwnPublicIp } from './geoip';
 import { log } from './logger';
@@ -489,34 +489,44 @@ async function recoverFailedDeploy(nodeId: string, stage: 'pre-fund' | 'funded' 
     await beginRemoval(nodeId); // resumable: delist → close → unbond → withdraw → sweep
     return;
   }
-  await removeContainerAndHome(node, creds).catch(async (err: unknown) => {
-    log.warn('failed-deploy container cleanup failed', { nodeId, err: (err as Error).message });
-    // The record may be dropped below; the event is the user's only trace of a leftover (fix F).
-    await addEvent({
-      kind: 'deploy-failed',
-      title: `Cleanup after the failed deploy of ${node.moniker} did not finish`,
-      subtitle: `${node.target === 'remote' ? `On ${node.host}: ` : ''}${(err as Error).message}`.slice(0, 180),
-      relatedNodeId: nodeId,
+  const cleanup = (): Promise<void> =>
+    removeContainerAndHome(node, creds).catch(async (err: unknown) => {
+      log.warn('failed-deploy container cleanup failed', { nodeId, err: (err as Error).message });
+      // The record may be dropped below; the event is the user's only trace of a leftover (fix F).
+      await addEvent({
+        kind: 'deploy-failed',
+        title: `Cleanup after the failed deploy of ${node.moniker} did not finish`,
+        subtitle: `${node.target === 'remote' ? `On ${node.host}: ` : ''}${(err as Error).message}`.slice(0, 180),
+        relatedNodeId: nodeId,
+      });
     });
-  });
   if (stage === 'funded') {
-    // 'funded' is set just before the payment, so the key may be empty (payment refused): nothing
-    // to sweep then, and no "swept" entry. A balance that cannot be read throws, which keeps the record.
-    const before = await fetchBalances(node.operatorAddress);
-    if (before.dvpnBase > 0n || before.hasTokenAccount || before.lamports > 0) await mgr.sweepNodeKey(nodeId);
-    const bal = await fetchBalances(node.operatorAddress);
-    if (bal.dvpnBase > 0n || bal.hasTokenAccount || bal.lamports > 10_000) {
-      // Keep the record (and its key backup) so the funds stay reachable; the user
-      // can remove the node later, which sweeps again.
-      await updateNode(nodeId, { status: 'error' });
-      throw new Error(`node key still holds ${bal.lamports} lamports / ${bal.dvpn} tDVPN after the sweep; record kept`);
-    }
-    // open_node may have landed between the check above and the sweep; with the key empty it cannot any more.
-    if (await mgr.removeIfOpened(node)) return;
-    if (node.nodePda && (await mgr.nodeAccountState(node.nodePda)) === 'unknown') {
-      await updateNode(nodeId, { status: 'error' });
-      throw new Error('could not read the chain to make sure the node was not opened; the record and node key are kept, remove the node later');
-    }
+    // The key is swept before the folder goes: open_node may still land until the key is empty (validate.ts).
+    const keep = async <T>(p: Promise<T>): Promise<T> => {
+      try {
+        return await p;
+      } catch (err) {
+        await updateNode(nodeId, { status: 'error' }); // the record and its key backup keep the funds reachable
+        throw err;
+      }
+    };
+    const outcome = await keep(recoverFundedDeploy({
+      sweep: async () => {
+        // 'funded' is set just before the payment, so the key may be empty (payment refused): nothing to sweep then.
+        const before = await fetchBalances(node.operatorAddress);
+        if (before.dvpnBase > 0n || before.hasTokenAccount || before.lamports > 0) await mgr.sweepNodeKey(nodeId);
+      },
+      keyEmpty: async () => {
+        const bal = await fetchBalances(node.operatorAddress);
+        return !(bal.dvpnBase > 0n || bal.hasTokenAccount || bal.lamports > 10_000);
+      },
+      removeIfOpened: () => mgr.removeIfOpened(node),
+      nodeState: async () => (node.nodePda ? mgr.nodeAccountState(node.nodePda) : 'missing'),
+      removeHome: cleanup,
+    }));
+    if (outcome === 'removal') return;
+  } else {
+    await cleanup();
   }
   await removeNode(nodeId, { forget: true });
 }
