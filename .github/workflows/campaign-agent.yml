@@ -208,7 +208,9 @@ jobs:
           if grep -qi 'credit balance' "$RUNNER_TEMP/claude-execution-output.json" "$RUNNER_TEMP/claude.err" 2>/dev/null; then
             echo "credit=out" >> "$GITHUB_ENV"; why="API credit ran out"
           else why="session ended (${{ steps.claude.outcome }})"; fi
-          left=$(git status --porcelain | grep -v " $s$" | awk '{print $2}' | tr '\n' ' ')
+          # A clean tree gives grep nothing to print (exit 1): under the runner's -e -o pipefail that failed this step
+          # after every successful session (12-22, run 50899895859).
+          left=$(git status --porcelain | { grep -v " $s$" || true; } | awk '{print $2}' | tr '\n' ' ')
           if [ "${{ steps.claude.outcome }}" != success ] && [ -n "$left" ]; then
             for f in $left; do git checkout -- "$f" 2>/dev/null || rm -f -- "$f"; done
             echo "NOTE (workflow $GITHUB_RUN_ID, $(date -u +%FT%TZ)): $why; uncommitted edits NOT saved, redo them: $left" >> "$s"

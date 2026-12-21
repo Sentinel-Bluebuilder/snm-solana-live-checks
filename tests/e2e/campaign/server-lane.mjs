@@ -1,0 +1,164 @@
+#!/usr/bin/env node
+// B1 (memory/TEST-LIST.md): one real deploy to a fresh server of one Linux distribution (a KVM VM booted by
+// .github/live/server-vm.sh), driven through the app's CLI as the deploy screen would, then removed.
+// Pass: the deploy ends "done" and the node runs and is listed on chain, then Remove takes it off chain and returns the
+// key's SOL within fees; or the deploy ends in an error whose message is one plain sentence (cause, next step), no money
+// is lost, and Remove clears the record. Never: a deploy that sits in a phase, a raw command output, money gone.
+//   node server-lane.mjs --keyfile <lane.json> --distro <name> --ssh-port 2222 --ssh-user snm --ssh-key <file>
+//                        --public-ip <ip> --lane <n> --out <report.json> [--service wireguard]
+import { writeFileSync } from 'node:fs';
+import { AppCli, accountInfo, sleep, waitEndpoint } from '../ci-lib.mjs';
+
+// ─── Args ───
+const argv = process.argv.slice(2);
+const opt = (name, dflt) => {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? argv[i + 1] : dflt;
+};
+const KEYFILE = opt('keyfile');
+const DISTRO = opt('distro');
+const SSH_PORT = opt('ssh-port', '2222');
+const SSH_USER = opt('ssh-user', 'snm');
+const SSH_KEY = opt('ssh-key');
+const PUBLIC_IP = opt('public-ip');
+const LANE = Number(opt('lane', '0'));
+const OUT = opt('out', 'server-lane.json');
+const SERVICE = opt('service', 'wireguard');
+// The whole deploy, Docker install and image build inside a 2-CPU VM included.
+const DEPLOY_MS = 40 * 60_000;
+
+let cli;
+const call = (line, ms = 120_000) => cli.call(line, ms);
+const assert = (ok, msg) => {
+  if (!ok) throw new Error(msg);
+};
+async function money() {
+  const w = await call('wallet.refreshBalance');
+  return { sol: Number(w?.balanceSOL ?? NaN), dvpn: Number(w?.balanceDVPN ?? NaN) };
+}
+/** One plain sentence for a person: no command output, no stack, no multi-line dump (ui standard). */
+function plainMessage(msg) {
+  const m = String(msg ?? '');
+  const bad = [
+    [/\n/, 'more than one line'],
+    [/^\s*at\s|\(\/|node_modules|\.ts:\d+/m, 'a stack trace'],
+    [/exit (code|status) \d+|stderr|Traceback|E: Unable|dpkg|\$ /i, 'command output'],
+    [/…/, 'an ellipsis'],
+  ].filter(([re]) => re.test(m)).map(([, why]) => why);
+  if (m.length > 320) bad.push(`${m.length} characters`);
+  if (!m.trim()) bad.push('empty');
+  return bad;
+}
+
+const report = { lane: LANE, distro: DISTRO, service: SERVICE, started: new Date().toISOString(), phases: [] };
+const save = () => writeFileSync(OUT, JSON.stringify(report, null, 2));
+
+async function run() {
+  cli = new AppCli(await waitEndpoint());
+  await cli.connect();
+  await call(`settings.set --json '${JSON.stringify({ rpcUrls: [process.env.DEVNET_RPC_URL, 'https://api.devnet.solana.com'].filter(Boolean) })}'`);
+  const wallet = await call(`wallet.importKey --file "${KEYFILE}"`);
+  console.log(`lane ${LANE} ${DISTRO}: wallet ${wallet?.address}`);
+  const before = await money();
+  assert(before.sol >= 0.07 && before.dvpn >= 1.05, `lane wallet too low for one deploy: ${before.sol} SOL ${before.dvpn} tDVPN`);
+
+  const moniker = `sv${LANE}-${DISTRO.replace(/[^a-z0-9]/g, '')}`.slice(0, 24);
+  const started = await call(
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service ${SERVICE} --port 47000 ` +
+      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port ${SSH_PORT} ` +
+      `--ssh-key-file "${SSH_KEY}"`,
+    300_000,
+  );
+  const t0 = Date.now();
+  let st;
+  let last = '';
+  for (const until = t0 + DEPLOY_MS; Date.now() < until; await sleep(5_000)) {
+    st = await call(`deploy.status ${started.jobId}`).catch((err) => {
+      console.log(`        · status read failed: ${err.message}`);
+      return st;
+    });
+    const key = `${st?.phase} ${st?.message}`;
+    if (st && key !== last) {
+      last = key;
+      report.phases.push({ s: Math.round((Date.now() - t0) / 1000), phase: st.phase, percent: st.percent, message: st.message });
+      console.log(`  ${String(Math.round((Date.now() - t0) / 1000)).padStart(5)} s  ${st.phase} ${st.percent}%  ${st.message}`);
+      save();
+    }
+    if (['done', 'error', 'cancelled'].includes(st?.phase)) break;
+  }
+  const took = Math.round((Date.now() - t0) / 1000);
+  report.deploySeconds = took;
+  assert(['done', 'error'].includes(st?.phase), `deploy still in "${st?.phase} ${st?.percent}% ${st?.message}" after ${took} s`);
+
+  const node = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+  // B6: sudo that asks a password must be refused in the server checks, before any money moves (ssh.ts noSudoError).
+  const mustRefuse = DISTRO.endsWith(':sudopw');
+  assert(!(mustRefuse && st.phase === 'done'), 'a sudo that asks a password was accepted: the deploy ran');
+  if (st.phase === 'done') {
+    assert(node, 'deploy done, but the node is not in the list');
+    let n;
+    for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(10_000)) {
+      n = await call(`nodes.get ${started.nodeId}`);
+      if (n?.status === 'online') break;
+    }
+    assert(n?.status === 'online', `deploy done, node reads "${n?.status}" 5 min later`);
+    assert(n.nodePda && (await accountInfo(n.nodePda)), 'deploy done, no node account on chain');
+    await sleep(7_000);
+    await call(`nodes.remove ${started.nodeId}`, 600_000);
+    let r;
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(10_000)) {
+      r = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+      if (!r || ['unbonding', 'withdraw-bond', 'sweep', 'done'].includes(r.removalStage)) break;
+    }
+    assert(!r || ['unbonding', 'withdraw-bond', 'sweep', 'done'].includes(r.removalStage), `Remove stuck at "${r?.removalStage}" after 10 min`);
+    assert(!(await accountInfo(n.nodePda)), 'removed, but the node account is still open on chain');
+    const after = await money();
+    // The bond (1 tDVPN) unlocks after the unbonding time, not waited for (owner rule); SOL comes back within fees.
+    assert(before.sol - after.sol < 0.02, `SOL not returned: ${before.sol} → ${after.sol}`);
+    return `deployed in ${took} s, online and listed; removed, node account closed, SOL back within fees`;
+  }
+
+  // An error: it must say what is wrong in one plain sentence, and leave no money behind.
+  report.error = st.message;
+  const bad = plainMessage(st.message);
+  if (node) {
+    await sleep(7_000);
+    await call(`nodes.remove ${started.nodeId}`, 600_000).catch((err) => {
+      throw new Error(`deploy failed ("${st.message}"), then Remove failed: ${err.message}`);
+    });
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(10_000)) {
+      const r = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+      if (!r || ['unbonding', 'withdraw-bond', 'sweep', 'done'].includes(r.removalStage)) break;
+    }
+  }
+  const after = await money();
+  const lostSol = before.sol - after.sol;
+  const lostDvpn = before.dvpn - after.dvpn;
+  // A bond already sent stays locked (not waited for); anything else beyond fees is lost money.
+  assert(lostSol < 0.02 && (lostDvpn < 0.01 || Math.abs(lostDvpn - 1) < 0.01),
+    `deploy failed ("${st.message}"); money not back: ${before.sol} SOL ${before.dvpn} tDVPN → ${after.sol} SOL ${after.dvpn} tDVPN`);
+  if (mustRefuse) {
+    assert(lostSol < 0.001 && lostDvpn < 0.01, `sudo with a password refused only after money moved: ${lostSol} SOL ${lostDvpn} tDVPN`);
+    assert(/sudo/i.test(st.message), `sudo with a password refused, but the message does not say sudo: "${st.message}"`);
+  }
+  assert(!bad.length, `deploy failed with a message that is not plain (${bad.join(', ')}): "${st.message.slice(0, 300)}"`);
+  // A refusal with a plain message is the app working; the distro itself is then a support question for the owner.
+  return `REFUSED in ${took} s with a plain message: "${st.message}"; money back`;
+}
+
+let verdict = 'PASS';
+let detail;
+try {
+  detail = await run();
+  if (detail.startsWith('REFUSED')) verdict = 'REFUSED';
+} catch (err) {
+  verdict = 'FAIL';
+  detail = err.message;
+}
+report.verdict = verdict;
+report.detail = detail;
+report.finished = new Date().toISOString();
+save();
+cli?.close();
+console.log(`${verdict} lane ${LANE} ${DISTRO} (${SERVICE}): ${detail}`);
+process.exit(verdict === 'FAIL' ? 1 : 0);

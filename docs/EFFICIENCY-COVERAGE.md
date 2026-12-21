@@ -140,9 +140,9 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | Check | How |
 |-------|-----|
 | Rows added per hour per node, per table (`metrics.sqlite`, wallet database) | live, sizes per phase |
-| Each growing table has a prune rule (`earnings.ts`, `metrics.ts`, `payments.ts`, `subscriptions.ts`, `traffic-revenue.ts`, `node-manager.ts`) | code read + unit test |
-| Size after a seeded 6 months | `tools/report-simulation` seed, unit test |
-| Every query on a timer uses an index (`EXPLAIN QUERY PLAN`, no full scan of a growing table) | unit test |
+| Each growing table has a prune rule (`earnings.ts`, `metrics.ts`, `payments.ts`, `subscriptions.ts`, `traffic-revenue.ts`, `node-manager.ts`) | **X**: `docs/DATA-INVENTORY.md` + `data-inventory.test.ts`; fixed: `node_samples` 32 days (36c35d7), `use_pending` 90 days after close (10909bf) |
+| Size after a seeded 6 months | **S**: `db-growth.test.ts`, 20 busy nodes = 244 MB (327 before the duplicate `node_samples` index was dropped, 10909bf); open 27 ms |
+| Every query on a timer uses an index (`EXPLAIN QUERY PLAN`, no full scan of a growing table) | **S**: `db-growth.test.ts`; fixed: the daily sample trim (10909bf) |
 | WAL stays small (checkpoints) | live |
 | `store.json` size and writes per hour; number of backups kept | live |
 | `userData` by file: database, WAL, store, backups, logs (capped at 5 files), crash dumps (local only) | live |
@@ -154,7 +154,7 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 |-------|-----|
 | Oldest age each screen shows for each cached value (account cache, node snapshot, balances, leases, history cursor), against its pace | live `fresh` phase |
 | After a send, deploy, withdraw or removal the screen shows the new value within N s, through one refresh, not a storm | live `fresh` phase: the driver changes the chain, times the screen, counts the calls |
-| Money decisions read with `maxAgeMs: 0` | unit test tapping the gateway |
+| Money decisions read with `maxAgeMs: 0` | **X**: `cache-freshness.test.ts`, the 10 aged reads listed with reasons, money paths fresh |
 | History check: 0 moves missed | M (0 of 746, run 50865094959) |
 
 ## 9. The screen (A)
@@ -206,6 +206,11 @@ Scale extra: one operator with 20 local nodes in sim mode (live stays at 4).
 
 Idle call budget per job · the list in section 1 (a new timer or job not in it fails) · startup burst · IPC payload
 limits · no `new Connection` outside `solana-client.ts` · no `setInterval` outside the allowed files.
+
+In CI now: `scheduler.test.ts` (call budgets, away paces), `renderer-timers.test.ts` (setInterval),
+`efficiency-budget.test.ts` (Connection and RPC fetch only in the gateway, the 5 outside hosts, no self-re-arming
+setTimeout), `cache-freshness.test.ts`, `db-growth.test.ts`, `data-inventory.test.ts`, `app-count-hook.test.ts`
+(measuring never changes the app). Still to add: startup burst and IPC payload limits, from eff5's numbers.
 
 ## Who owns what (agreed 2026-12-22)
 

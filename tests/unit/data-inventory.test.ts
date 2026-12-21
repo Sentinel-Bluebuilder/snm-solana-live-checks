@@ -42,6 +42,6 @@ describe('data inventory', () => {
 
   it('node samples are trimmed (the one table that grew without anyone reading it)', () => {
     const src = fs.readFileSync('src/main/services/metrics.ts', 'utf8');
-    expect(src).toMatch(/DELETE FROM node_samples WHERE ts </);
+    expect(src).toMatch(/DELETE FROM node_samples WHERE node_id = \? AND ts < \?/);
   });
 });

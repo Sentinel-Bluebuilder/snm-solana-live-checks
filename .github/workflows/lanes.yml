@@ -30,9 +30,9 @@ on:
         type: boolean
         default: false
       driver:
-        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live; cli-rest = the commands cli-e2e does not reach; cli-combos = deploy forms + commands sent twice; measure = RPC/database counts of one real node with paying users, per phase)
+        description: What each lane runs (chaos = random rounds; cli-e2e = every CLI phase live; cli-rest = the commands cli-e2e does not reach; cli-combos = deploy forms + commands sent twice; servers = one deploy per lane to a fresh VM of a Linux distribution, lane n = n-th of the servers.yml list (B1); measure = RPC/database counts of one real node with paying users, per phase)
         type: choice
-        options: [chaos, cli-e2e, cli-rest, cli-combos, measure]
+        options: [chaos, cli-e2e, cli-rest, cli-combos, measure, servers]
         default: chaos
       refs:
         description: 'JSON lane -> FULL 40-character commit sha of the app that lane builds (checkout reads a short one as a branch name), e.g. {"0":"<base sha>","1":"<candidate sha>"} (measure: before/after side by side). A lane not named builds this commit; the measuring tools always come from this commit.'
@@ -206,7 +206,7 @@ jobs:
       - name: Host for WireGuard nodes and their test client (Mac / Windows, docker in the VM, checked over SSH above)
         if: ${{ inputs.os == 'mac' || inputs.os == 'windows' }}
         run: |
-          [ "$LANE_OS" != mac ] || sudo -n docker version --format 'docker {{.Server.Version}}'
+          [ "$LANE_OS" != mac ] || docker version --format 'docker {{.Server.Version}}'
           IP=$(curl -fsS --retry 3 https://checkip.amazonaws.com | tr -d '[:space:]')
           echo "PUBLIC_IP=$IP" >> "$GITHUB_ENV"
           if [ "$LANE_OS" = mac ] && [ "${{ inputs.driver }}" = measure ]; then
@@ -316,7 +316,7 @@ jobs:
               'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
           fi
           CHAOS_PROXY=""
-          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -q dropSend; then
+          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault'; then
             # D2 (memory/TEST-LIST.md): the app's own RPC through the fault proxy of this commit (mode drop-send); deployed
             # nodes keep the public server (the app never hands a node a private address). Only the upstream's host is printed.
             HOST=127.0.0.1 PORT=18899 UPSTREAM="$DEVNET_RPC_URL" node tools/rpc-load/proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &
@@ -373,6 +373,23 @@ jobs:
               > "$RUNNER_TEMP/cli-rest.log" 2>&1
             RC=$?
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-rest.log"
+          elif [ "${{ inputs.driver }}" = servers ]; then
+            # B1 (memory/TEST-LIST.md): lane n deploys to a fresh VM of the n-th distribution, over SSH to 127.0.0.1:2222.
+            # distro[:login]: lanes 11 and 12 are B6, a root login and a sudo that asks a password (server-vm.sh).
+            DISTROS=(ubuntu-24.04 ubuntu-22.04 ubuntu-20.04 debian-12 debian-11 fedora alma-9 rocky-9 opensuse-leap arch alpine
+              ubuntu-24.04:root ubuntu-24.04:sudopw)
+            ENTRY="${DISTROS[${{ matrix.lane }}]:-}"
+            [ -n "$ENTRY" ] || { echo "::error::no distribution for lane ${{ matrix.lane }} (lanes 0-$(( ${#DISTROS[@]} - 1 )))"; exit 1; }
+            DISTRO="${ENTRY%%:*}"; LOGIN=snm; [ "$ENTRY" = "$DISTRO" ] || LOGIN="${ENTRY#*:}"
+            VM_USER=snm; [ "$LOGIN" = root ] && VM_USER=root
+            bash .github/live/server-vm.sh "$DISTRO" "$LOGIN" || exit 1
+            node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
+            node tests/e2e/campaign/server-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --distro "$ENTRY" --ssh-port 2222 \
+              --ssh-user "$VM_USER" --ssh-key "$RUNNER_TEMP/id_vm" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" \
+              --out "$RUNNER_TEMP/server-lane-${{ matrix.lane }}.json" > "$RUNNER_TEMP/server-lane.log" 2>&1
+            RC=$?
+            node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/server-lane.log"
+            [ -f "$RUNNER_TEMP/vm/console.log" ] && tail -c 4000 "$RUNNER_TEMP/vm/console.log" > "$RUNNER_TEMP/vm-console-tail.log"
           elif [ "${{ inputs.driver }}" = cli-e2e ]; then
             # Every CLI phase live against the lane wallet, nodes on this runner over SSH; unlocks are not waited for
             # (owner rule), so P13 is left out. HNS (P15) needs outside DNS through the tunnel: kept.
@@ -385,9 +402,14 @@ jobs:
             RC=$?
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-e2e.log"
           else
-            node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
+            # Electron on Windows keeps the profile in %APPDATA% whatever XDG_CONFIG_HOME says (run 50900087251: no CLI
+            # endpoint under .live-profile after 180 s); macOS in ~/Library/Application Support. Driver only.
+            CPROF="$XDG_CONFIG_HOME"; [ "$LANE_OS" != windows ] || CPROF="$(cygpath -w "$APPDATA")"
+            [ "$LANE_OS" != mac ] || CPROF="$HOME/Library/Application Support"
+            XDG_CONFIG_HOME="$CPROF" node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
               --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
+              --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" \
               --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
               --menu "${{ inputs.menu }}" --proxy "$CHAOS_PROXY"
             RC=$?
@@ -414,7 +436,7 @@ jobs:
           # A lane on an older app commit (refs) may carry a scan tool without --rpc-key-ok: say so, do not fail on it.
           grep -q -- "'--rpc-key-ok'" tools/secrets-scan.mjs 2>/dev/null || { echo "::warning::scan tool of this commit is older; skipped"; exit 0; }
           mkdir -p "$RUNNER_TEMP/scan-in"
-          for f in app.log "chaos-lane-${{ matrix.lane }}.json" "measure-lane-${{ matrix.lane }}.json"; do
+          for f in app.log "chaos-lane-${{ matrix.lane }}.json" "measure-lane-${{ matrix.lane }}.json" "server-lane-${{ matrix.lane }}.json" vm-console-tail.log; do
             [ -f "$RUNNER_TEMP/$f" ] && cp "$RUNNER_TEMP/$f" "$RUNNER_TEMP/scan-in/"
           done
           dirs=("$RUNNER_TEMP/scan-in")
@@ -482,11 +504,26 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/lane.json"
           tail -n 200 "$RUNNER_TEMP/app.log" 2>/dev/null | node tests/e2e/campaign/scrub-phrases.mjs || echo "no app log"
+      - name: Local Docker was colima's own socket (TEST-LIST C4 Mac)
+        if: ${{ always() && inputs.os == 'mac' }}
+        run: |
+          got=$(grep -o 'docker connected {"socket":"[^"]*"}' "$RUNNER_TEMP/app.log" 2>/dev/null | sort -u)
+          echo "${got:-the app never connected to local Docker}"
+          [ -z "$got" ] || [ "$got" = "docker connected {\"socket\":\"$HOME/.colima/default/docker.sock\"}" ] \
+            || { echo "::error::the app connected to local Docker through another socket than colima's own"; exit 1; }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: chaos-lane-${{ matrix.lane }}
           path: ${{ runner.temp }}/chaos-lane-${{ matrix.lane }}.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ always() && inputs.driver == 'servers' }}
+        with:
+          name: server-lane-${{ matrix.lane }}
+          path: |
+            ${{ runner.temp }}/server-lane-${{ matrix.lane }}.json
+            ${{ runner.temp }}/vm-console-tail.log
           if-no-files-found: warn
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() && inputs.driver == 'measure' }}

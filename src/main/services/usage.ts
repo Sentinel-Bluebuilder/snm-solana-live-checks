@@ -499,11 +499,34 @@ export function recordUsage(nodeId: string, nowMs: number, sessions: readonly Us
         .run(nodeId, nowMs, read.complete === false ? 1 : 0, read.asOf ?? 0);
     })();
     addFirstSeen(handle, nodeId);
+    trimPending(handle, nowMs);
     return true;
   } catch (err) {
     seenFirst = undefined;
     log.warn('usage reading not saved', { id: nodeId, err: (err as Error).message });
     return false;
+  }
+}
+
+/** A session closed this long ago is not labelled any more: what it filed while waiting for one can go. */
+const PENDING_KEEP_S = 90 * 86_400;
+let pendingTrimmedAt = 0;
+
+/**
+ * Once a day: drops what a session of unknown payment type or protocol filed in use_pending, 90 days after it closed.
+ * Its amounts are on record already (under the unknown label); the pending rows only served to move them to a label,
+ * and a closed session is not filed again. Without this the queue grew with every unlabelled session, for ever.
+ */
+function trimPending(handle: Database.Database, nowMs: number): void {
+  if (nowMs - pendingTrimmedAt < 86_400_000 && nowMs >= pendingTrimmedAt) return;
+  pendingTrimmedAt = nowMs;
+  try {
+    const gone = sql(handle, `DELETE FROM use_pending WHERE EXISTS (SELECT 1 FROM use_sessions s
+        WHERE s.node_id = use_pending.node_id AND s.session_id = use_pending.session_id AND s.closed = 1 AND s.time_to < ?)`)
+      .run(Math.floor(nowMs / 1000) - PENDING_KEEP_S).changes;
+    if (gone) log.info('usage: old unlabelled amounts dropped from the pending queue', { rows: gone });
+  } catch (err) {
+    log.debug('usage pending trim failed', { err: (err as Error).message });
   }
 }
 

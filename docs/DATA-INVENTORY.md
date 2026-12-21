@@ -12,7 +12,7 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 
 | Table | Writer, rate | Reader, how far back | Kept | Why |
 |-------|--------------|----------------------|------|-----|
-| `node_samples` | node check, 1 row/node/min (5 min away) | charts, at most 30 days; `lastRevenue` fallback | **32 days** + each node's last revenue row (36c35d7) | before: never trimmed, ~50-60 MB/node/year nobody read |
+| `node_samples` | node check, 1 row/node/min (5 min away) | charts, at most 30 days; `lastRevenue` fallback | **32 days** + each node's last revenue row (36c35d7), trimmed node by node through the primary key | before: never trimmed, ~50-60 MB/node/year nobody read; a second index on the same columns was dropped (83 of 327 MB at 6 months × 20 nodes) |
 | `earn_slots` | each reading's increase, per node per quarter hour, only when something changed | Earnings, any range (all time) | for ever | the earnings ledger: the chain keeps only the present amount |
 | `earn_days`, `earn_dayhours` | rebuilt from `earn_slots` (first run, time-zone change), then kept in step | long ranges | for ever | totals of the ledger, so long ranges do not read every quarter hour |
 | `earn_state` | per node, each reading (one row per node, replaced) | the next reading | while the node exists in the ledger | one row per node |
@@ -28,14 +28,17 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 | `use_sessions` | one row per user session served | Usage, session list | for ever | the usage record; grows with sessions served (a node with 1,000 sessions a day: ~35 MB/year). Measured in db-growth |
 | `use_slots` | per node, quarter hour, payment type, protocol; all-zero rows deleted | Usage, any range | for ever | the usage record |
 | `use_days`, `use_hours` | totals of `use_slots` | long ranges | for ever | totals, so long ranges do not read every quarter hour |
-| `use_pending` | a session whose payment type is not known yet | its labelling | deleted when labelled | a work queue |
+| `use_pending` | a session whose payment type is not known yet | its labelling | deleted when labelled, or **90 days after the session closed** | a work queue; before, a session never labelled kept its rows for ever |
 | `use_leases` | each lease on a node | Usage, Earnings | for ever | the record of who paid |
 | `use_state`, `use_meta` | one row per node / a few flags | the next reading | small | |
 | `sub_leases` | each lease seen on a node | Subscriptions | for ever (kept after it ends) | the record |
 | `sub_plans`, `sub_plan_nodes`, `sub_providers` | per provider, when asked | Subscriptions | replaced per provider | small |
 
-**Startup cost that grows:** `earnings.ts` `daysInStep` adds up `earn_slots` and `earn_days` in full each time the
-database opens. That is linear in the ledger size; the db-growth test times it at 6 months × 20 nodes.
+**Measured at 6 months × 20 busy nodes** (`tests/unit/db-growth.test.ts`, 50 sessions/node/day):
+- **File:** 244 MB (327 MB before the duplicate index was dropped). The largest parts are `node_samples` + its key
+  (114 MB, 32 days), then `use_slots` (47 MB with index) and `use_sessions` (70 MB with its 5 indexes).
+- **Open:** 27 ms to the first earnings read. `daysInStep` (whole-ledger sums) costs ~10 ms of it.
+- **Each minute's statements** on growing tables find their rows by index (`EXPLAIN QUERY PLAN`, no `SCAN`).
 
 ## In-memory Maps, Sets and arrays (`src/main`, module level)
 

@@ -37,6 +37,8 @@ const fake = vi.hoisted(() => ({
   hosts: new Map<string, unknown>(),
   ports: 'node-up',
   hostOpens: 0,
+  writes: 0,
+  balanceReadAt: undefined as number | undefined,
 }));
 
 vi.mock('electron', () => ({
@@ -57,6 +59,7 @@ vi.mock('../../src/main/services/logger', () => ({ log: { info: vi.fn(), warn: v
 vi.mock('../../src/main/services/store', () => ({
   readStore: async () => fake.store,
   writeStore: async (next: typeof fake.store) => {
+    fake.writes++;
     Object.assign(fake.store, next);
   },
 }));
@@ -73,7 +76,7 @@ vi.mock('../../src/main/services/chain-read', () => ({
     node: { address, status: 1, listedAt: Math.floor(Date.now() / 1000), revenue: 0, feesAccrued: 0, bond: 1_000_000, protocols: 1, prices: { perGb: 1, perHour: 1, leasePerHour: 1 }, uri: '' },
   }),
 }));
-vi.mock('../../src/main/services/wallet', () => ({ fetchBalances: async () => ({ dvpn: 0, sol: 0, dvpnBase: 0n, hasTokenAccount: false }) }));
+vi.mock('../../src/main/services/wallet', () => ({ fetchBalances: async () => ({ dvpn: 0, sol: 0, dvpnBase: 0n, hasTokenAccount: false, dvpnReadAt: fake.balanceReadAt }) }));
 vi.mock('../../src/main/services/cli-probe', () => ({ cliLayoutOf: async () => 'newer' }));
 vi.mock('../../src/main/services/host-liveness', async (real) => ({ ...(await real<object>()), probeStatusPort: async () => fake.ports }));
 vi.mock('../../src/main/services/node-runtime', () => ({
@@ -124,6 +127,8 @@ beforeEach(async () => {
   fake.onPush = undefined;
   fake.ports = 'node-up';
   fake.hostOpens = 0;
+  fake.writes = 0;
+  fake.balanceReadAt = undefined;
   fake.store.nodes = [node(A), node(B)];
   fake.store.nodeWallets = { [A]: fake.store.wallet.address, [B]: fake.store.wallet.address };
   fake.store.events = [];
@@ -317,5 +322,32 @@ describeMaybe('an open session is the same thing in the status, in the list and 
     const open = state.toLowerCase() === 'active' ? 2 : 1;
     expect({ status: s.sessions, rows: s.activeSubscriptions.length, bytes: s.bytesIn + s.bytesOut, list: listed.length, records: now(A).sessions })
       .toEqual({ status: open, rows: open, bytes: open * 100, list: open, records: open });
+  });
+});
+
+// ─── Disk writes of a quiet check (data efficiency pass 3) ───
+
+describeMaybe('a check where nothing changed', () => {
+  it('saves nothing: the read-at times of an unchanged balance and revenue stay in memory', async () => {
+    const { manager } = await load();
+    const old = Date.now() - 20 * 60_000;
+    Object.assign(fake.store.nodes[0] as object, { chainRevenueDVPN: 0, chainRevenueAt: new Date(old).toISOString(), keyBalanceReadAt: old });
+    fake.balanceReadAt = Date.now();
+    await manager.liveStatus(A);
+    // store.json is rewritten whole (all nodes and up to 5,000 events) on each save: every 10 minutes per node for
+    // two times shown in one column was about 4 saves a minute with 20 nodes.
+    expect(fake.writes).toBe(0);
+    expect(fake.pushed.filter((p) => (p as Pushed).channel === IPC.NODES_CHANGED)).toHaveLength(0);
+    const n = fake.store.nodes[0] as { keyBalanceReadAt?: number; chainRevenueAt?: string };
+    expect(n.keyBalanceReadAt).toBe(fake.balanceReadAt);
+    expect(Date.parse(n.chainRevenueAt!)).toBeGreaterThan(old);
+  });
+
+  it('a changed balance is saved at once', async () => {
+    const { manager } = await load();
+    Object.assign(fake.store.nodes[0] as object, { balanceSOL: 1, keyBalanceReadAt: Date.now() - 60_000 });
+    fake.balanceReadAt = Date.now();
+    await manager.liveStatus(A);
+    expect(fake.writes).toBeGreaterThan(0);
   });
 });

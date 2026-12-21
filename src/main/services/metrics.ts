@@ -57,7 +57,9 @@ export function getDB(): Database.Database | null {
         reachable       INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (node_id, ts)
       );
-      CREATE INDEX IF NOT EXISTS idx_samples_node_ts ON node_samples(node_id, ts DESC);
+      -- The primary key indexes (node_id, ts) already, read in either direction. A second index on the same columns
+      -- (idx_samples_node_ts, until 2026-12-22) was 42% of the samples on disk and one more write per sample.
+      DROP INDEX IF EXISTS idx_samples_node_ts;
     `);
     opened.transaction(() => {
       const columns = opened.pragma('table_info(node_samples)') as Array<{ name: string }>;
@@ -99,10 +101,19 @@ function trimSamples(handle: Database.Database, now: number): void {
     const imported = handle.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'earn_meta'").get()
       && handle.prepare("SELECT 1 FROM earn_meta WHERE key = 'samples_imported'").get();
     if (!imported) return;
-    const gone = handle.prepare(
-      `DELETE FROM node_samples WHERE ts < ? AND NOT (earnings_udvpn > 0 AND ts = (
-         SELECT MAX(m.ts) FROM node_samples m WHERE m.node_id = node_samples.node_id AND m.earnings_udvpn > 0))`,
-    ).run(now - KEEP_SAMPLES_MS).changes;
+    // Node by node, through the primary key (node_id, ts): one statement over the whole table read every row of it, a pause of
+    // the main process that grew with the table (db-growth.test.ts). The node ids are walked by index too.
+    const nodes = handle.prepare(
+      `WITH RECURSIVE n(id) AS (SELECT MIN(node_id) FROM node_samples
+         UNION ALL SELECT (SELECT MIN(node_id) FROM node_samples WHERE node_id > n.id) FROM n WHERE n.id IS NOT NULL)
+       SELECT id FROM n WHERE id IS NOT NULL`,
+    ).pluck().all() as string[];
+    const keep = handle.prepare(
+      'SELECT MAX(ts) FROM node_samples WHERE node_id = ? AND earnings_udvpn > 0',
+    ).pluck();
+    const drop = handle.prepare('DELETE FROM node_samples WHERE node_id = ? AND ts < ? AND ts != ?');
+    let gone = 0;
+    for (const id of nodes) gone += drop.run(id, now - KEEP_SAMPLES_MS, (keep.get(id) as number | null) ?? -1).changes;
     if (gone) log.info('metrics: old samples trimmed', { rows: gone, keptDays: KEEP_SAMPLES_MS / 86_400_000 });
   } catch (err) {
     log.debug('metrics trim failed', { err: (err as Error).message });

@@ -46,8 +46,9 @@ if ! docker info >/dev/null 2>&1; then
     --memory "${COLIMA_MEM_GB:-8}" --disk 60
 fi
 [ -S "$COLIMA_HOME/default/docker.sock" ] || { echo "::error::colima socket not under $COLIMA_HOME"; ls -la "$COLIMA_HOME"; exit 1; }
-# root's docker (sudo -n docker) finds the VM through the default socket too, not only through HOME's context.
-sudo ln -sf "$COLIMA_HOME/default/docker.sock" /var/run/docker.sock
+# TEST-LIST C4 (Mac): a colima user has no /var/run/docker.sock; the app must find colima's own socket itself
+# (docker.ts candidateSockets). No link here (until 12-22 there was one, and the app connected through it).
+[ ! -e /var/run/docker.sock ] || { echo "::error::/var/run/docker.sock exists: the app would not use colima's own socket"; ls -la /var/run/docker.sock; exit 1; }
 
 # The SSH target is the colima VM (Ubuntu), not macOS: the app deploys only to Linux servers (de2c7c5: uname -s
 # probe; macOS has no /proc, and run 50786722926 failed the upload check there). macOS's own sshd gives up port 22

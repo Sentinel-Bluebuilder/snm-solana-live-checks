@@ -94,6 +94,17 @@ export async function run(t, ctx) {
     console.log('skip  Clean up question and toasts: no Docker on this runner (JOURNEY_NO_DOCKER=1)');
     return;
   }
+  // A hosted Windows runner's Docker runs Windows containers only (or there is no Docker Desktop at all). Since 928e0c6 the
+  // app refuses such an engine and names why (journeys run 50893173074): accept that page when it names the reason.
+  if (!consoleShown && process.platform === 'win32') {
+    const page = await t.page.js(`document.querySelector('.docker-page')?.textContent ?? ''`);
+    if (!/Docker is running Windows containers|Docker Desktop is needed|Docker Desktop isn.t ready/.test(page)) {
+      throw new Error(`Manage Docker is off on Windows without naming why: ${page.slice(0, 200)}`);
+    }
+    await t.check('docker off page', { keep: true });
+    console.log('skip  Clean up question and toasts: no Linux Docker on this Windows runner (page names why)');
+    return;
+  }
   if (!consoleShown) throw new Error('Manage Docker says Docker is off, but this runner has Docker running');
   await t.until(`[...document.querySelectorAll('.docker-console button')].some((b) => b.textContent.includes('Stop all'))`, 'Stop all button', 20000);
   const stopAll = await t.page.js(`(() => { const b = [...document.querySelectorAll('.docker-console button')].find((e) => e.textContent.includes('Stop all')); return { disabled: b.disabled, title: b.title }; })()`);

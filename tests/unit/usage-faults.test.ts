@@ -567,3 +567,30 @@ describeMaybe('usage faults: writes and files', () => {
     await expect(u.exportUsageCsv('usage', q)).rejects.toThrow();
   });
 });
+
+// ─── Retention of the pending queue (data efficiency pass 3, docs/DATA-INVENTORY.md) ───
+
+describeMaybe('usage: the pending queue does not grow for ever', () => {
+  it('drops what a session of unknown payment type filed, 90 days after it closed; totals stay the same', async () => {
+    const DAY = 86_400;
+    const u = await load();
+    const old = S - 100 * DAY;
+    // Closed long ago, never told how it was paid: its quarter hours wait in use_pending for a label that cannot come.
+    u.recordUsage(A.id, (old + HOUR) * 1000, [session({ id: 'old', paidBy: 'unknown', startedAt: old, updatedAt: old + HOUR, closed: true, rx: 9_000, tx: 1_000, seconds: 3600 })]);
+    const db = await database();
+    const pending = (id: string) => (db.prepare('SELECT COUNT(*) c FROM use_pending WHERE session_id = ?').get(id) as { c: number }).c;
+    expect(pending('old')).toBeGreaterThan(0);
+    const before = all(u);
+    // Closed last week, unknown too: kept, it may still be labelled.
+    const recent = S - 7 * DAY;
+    u.recordUsage(A.id, (recent + HOUR) * 1000, [session({ id: 'recent', paidBy: 'unknown', startedAt: recent, updatedAt: recent + HOUR, closed: true, rx: 5_000, tx: 500, seconds: 3600 })]);
+    expect(pending('recent')).toBeGreaterThan(0);
+    u.recordUsage(A.id, NOW, [session({ id: 'now', rx: 100, tx: 10, seconds: 60 })]);
+    expect(pending('old')).toBe(0);
+    expect(pending('recent')).toBeGreaterThan(0);
+    const after = all(u);
+    // The amounts stay on record: nothing filed is lost, only the queue that waited for a label.
+    expect(after.rx + after.tx).toBe(before.rx + before.tx + 5_500 + 110);
+    expect(before.rx + before.tx).toBe(10_000);
+  });
+});

@@ -429,6 +429,15 @@ const phases = {
       assert(r.images && r.containers && r.volumes && r.buildCache, JSON.stringify(r).slice(0, 200));
       return `${r.images.count ?? '?'} image(s), ${r.containers.count ?? '?'} container(s)`;
     });
+    // cli-e2e proves the prune refusal with no Linux Docker, but its call log counts only commands that worked: the
+    // coverage phase saw docker.prune as "never run" on Windows (lane 15, run 50893179108). Prove the refusal here too.
+    if (NO_LOCAL_DOCKER) {
+      await check('docker.prune with no Linux Docker here: refused clearly, nothing touched', async () => {
+        const why = await refused('docker.prune', 120_000);
+        assert(NO_LINUX_DOCKER.test(why) && !/\b(undefined|TypeError|ENOENT|EPIPE)\b/.test(why), `prune refusal not plain: ${why}`);
+        return why;
+      });
+    }
     await check('inspect.state', async () => {
       const r = await call('inspect.state');
       assert(typeof r.on === 'boolean', JSON.stringify(r));
@@ -1166,7 +1175,7 @@ const phases = {
     // These cannot succeed here: a clear refusal is the correct result.
     // --refusal-ok: commands this host must refuse (a CI runner has no UPnP router and takes no inbound traffic).
     const refusalIsRight = new Set(['updater.install', ...(process.platform === 'linux' || NO_LOCAL_DOCKER || state.noDockerDesktop ? ['docker.start', 'docker.quit', 'docker.forceQuit'] : []),
-      ...(NO_LOCAL_DOCKER ? ['docker.diskSpace', 'docker.stopAllSentinel'] : []),
+      ...(NO_LOCAL_DOCKER ? ['docker.diskSpace', 'docker.stopAllSentinel', 'docker.prune'] : []),
       ...String(opt('refusal-ok', '')).split(',').filter(Boolean)]);
     // Proven on a real server by another script (relay-e2e.mjs needs a second public machine): named, not dropped.
     const notHere = new Set(String(opt('not-here', '')).split(',').filter(Boolean));

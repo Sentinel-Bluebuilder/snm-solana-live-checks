@@ -230,6 +230,16 @@ export async function updateNode(id: string, patch: Partial<DeployedNode>): Prom
   broadcast(IPC.NODES_CHANGED, null);
 }
 
+/**
+ * When a value was last read, with the value itself unchanged: kept in the store in memory, saved with the next real
+ * change. store.json is written whole (every node, up to 5,000 events, fsync) on each save, and the window reloads the
+ * node list after each NODES_CHANGED; for a time shown in one column that was 2 saves per node every 10 minutes.
+ */
+async function noteReadAt(id: string, patch: Pick<Partial<DeployedNode>, 'keyBalanceReadAt' | 'chainRevenueAt'>): Promise<void> {
+  const n = (await readStore()).nodes.find((x) => x.id === id);
+  if (n) Object.assign(n, patch);
+}
+
 export async function transition(id: string, status: NodeStatus): Promise<void> {
   // A poll that read the node before its removal began must not mark it online again (Q0328).
   const node = await getNode(id);
@@ -1661,7 +1671,9 @@ async function refreshNodeBalances(node: DeployedNode, maxAgeMs?: number): Promi
     if (stamp !== undefined && (node.keyBalanceReadAt ?? 0) > stamp) return;
     const changed = b.dvpn !== node.balanceDVPN || b.sol !== node.balanceSOL;
     const refreshStamp = stamp !== undefined && stamp - (node.keyBalanceReadAt ?? 0) >= (node.removalStage ? 1 : 600_000);
-    if (changed || refreshStamp) await updateNode(node.id, { balanceDVPN: b.dvpn, balanceSOL: b.sol, keyBalanceReadAt: stamp });
+    // A removal decides on these: saved at once. Otherwise only a change of the balance is worth a save.
+    if (changed || (refreshStamp && node.removalStage)) await updateNode(node.id, { balanceDVPN: b.dvpn, balanceSOL: b.sol, keyBalanceReadAt: stamp });
+    else if (refreshStamp) await noteReadAt(node.id, { keyBalanceReadAt: stamp });
   } catch (err) {
     log.debug('node balance refresh failed', { id: node.id, err: (err as Error).message });
   }
@@ -2403,8 +2415,10 @@ async function chainFacts(node: DeployedNode, status: NodeLiveStatus, maxAgeMs: 
   }
   await refreshNodeBalances(node, maxAgeMs);
   if (status.revenueDVPN !== undefined) {
-    if (node.chainRevenueDVPN !== status.revenueDVPN || !node.chainRevenueAt || Date.now() - Date.parse(node.chainRevenueAt) > 10 * 60_000) {
+    if (node.chainRevenueDVPN !== status.revenueDVPN || !node.chainRevenueAt) {
       await updateNode(node.id, { chainRevenueDVPN: status.revenueDVPN, chainRevenueAt: new Date().toISOString() });
+    } else if (Date.now() - Date.parse(node.chainRevenueAt) > 10 * 60_000) {
+      await noteReadAt(node.id, { chainRevenueAt: new Date().toISOString() });
     }
   } else if (status.chainStatus === undefined && node.registeredOnChain) {
     const last = node.chainRevenueAt ? { dvpn: node.chainRevenueDVPN ?? 0, at: node.chainRevenueAt } : lastRevenue(node.id);

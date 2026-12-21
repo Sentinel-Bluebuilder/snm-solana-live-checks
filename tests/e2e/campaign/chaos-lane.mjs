@@ -13,8 +13,9 @@
 // which, round by round; the job fails on any FAIL or on VOID above 5 %.
 
 import { execFileSync, execSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { AppCli, MINT, PROGRAM_ID, accountInfo, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
+import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 import { pickRound } from './chaos-menu.mjs';
 
 // ─── Args ───
@@ -37,6 +38,9 @@ const BASE_PORT = Number(opt('base-port', '47000'));
 const PROXY = opt('proxy', '');
 const RESTART_APP = opt('restart-app');
 const APP_PID_FILE = opt('app-pid-file');
+// A clean stop and a start (damageFile: the app must have written its files before one is damaged).
+const STOP_APP = opt('stop-app');
+const START_APP = opt('start-app');
 const OUT = opt('out', 'chaos-report.json');
 // Comma list of round kinds to draw from instead of the full MENU (e.g. killFund,killOpen to prove phase 4b-A).
 const ONLY = (opt('menu', '') || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -115,16 +119,17 @@ let portSlot = 0;
 const live = []; // node ids this lane runs now
 const removed = [];
 
-async function deployOne() {
+async function deployOne({ protocols = '', port = 0 } = {}) {
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
-  const port = BASE_PORT + 10 * portSlot++;
+  port ||= BASE_PORT + 10 * portSlot++;
   const moniker = `cl${LANE}-${deploys}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
-    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ${protocols ? `--protocols ${protocols}` : '--service wireguard'} --port ${port} ` +
       `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
     120_000,
   );
   deploys += 1;
+  if (protocols) sixNode = started.nodeId;
   for (const until = Date.now() + 40 * 60_000; Date.now() < until; await sleep(5_000)) {
     const st = await call(`deploy.status ${started.jobId}`);
     if (st?.phase === 'done') break;
@@ -291,9 +296,6 @@ const ACTIONS = {
   async killOpen() {
     return killDeployAt('ko', (st) => st.phase === 'starting' || st.phase === 'verifying' || (st.phase === 'configure' && st.percent >= 74), 'opened on chain');
   },
-  // killOpened: while open_node is in flight ("Opening the node on chain", 64 %), after 0-2.5 s: the transaction may be
-  // on chain before the record says registeredOnChain. Between 74 % and 80 % nothing is written (deploy.ts), so a kill
-  // there equals killOpen's 80 % kill; run 50887465923 showed 74 % cannot be caught by reads anyway.
   // Phase 6b A5 (memory/TEST-LIST.md): kill -9 at the first removal stage seen. Removal stages are saved and resume after a
   // restart (types.ts RemovalStage): within 8 min the record must be gone or past close (unbonding and later, not waited
   // for), with the node account closed on chain. A kill before any stage was saved is the user's Remove not taken: the
@@ -302,15 +304,18 @@ const ACTIONS = {
     if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
     const node = (await call('nodes.list')).find((x) => x.id === id);
     const pending = call(`nodes.remove ${id}`, 180_000).catch((err) => `remove call cut: ${String(err.message).slice(0, 80)}`);
+    // Kill at a drawn stage (run 50900001887: "first stage seen" was always redeem), or the first one after it.
+    const order = ['redeem', 'stop', 'delist', 'close'];
+    const target = order[Math.floor(rand() * order.length)];
     let stage;
-    for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(300)) {
+    for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(200)) {
       stage = (await call('nodes.list')).find((x) => x.id === id)?.removalStage;
-      if (stage) break;
+      if (stage && (!order.includes(stage) || order.indexOf(stage) >= order.indexOf(target))) break;
     }
     await killAndRestart();
     void pending;
     live.splice(live.indexOf(id), 1);
-    const killedAt = stage ? `removal stage "${stage}"` : 'before any removal stage was saved';
+    const killedAt = stage ? `removal stage "${stage}" (drawn: ${target})` : 'before any removal stage was saved';
     if (!stage) {
       const n = (await call('nodes.list')).find((x) => x.id === id);
       if (n && !n.removalStage) {
@@ -410,8 +415,124 @@ const ACTIONS = {
     }
     return `answer cut: landed ${got ? 'once' : 'not at all'}; the app answered ${answer}`;
   },
+  // killOpened: while open_node is in flight ("Opening the node on chain", 64 %), after 0-2.5 s: the transaction may be
+  // on chain before the record says registeredOnChain. Between 74 % and 80 % nothing is written (deploy.ts), so a kill
+  // there equals killOpen's 80 % kill; run 50887465923 showed 74 % cannot be caught by reads anyway.
+  // F1 (memory/TEST-LIST.md): one node serving all six protocols (its own port block above the lane's, 47900), then a
+  // paid client session through each protocol in turn: bytes through the tunnel and the node's revenue grows each time.
+  // A client the runner cannot run is reported by name (nodes.test "unsupported"), never counted as a pass.
+  async sixProtocols() {
+    const all = ['wireguard', 'amneziawg', 'v2ray', 'xray', 'openvpn', 'hysteria2'];
+    if (!sixNode || !live.includes(sixNode)) await deployOne({ protocols: all.join(','), port: BASE_PORT + 900 });
+    const got = [];
+    const bad = [];
+    for (const svc of all) {
+      const r = await call(`nodes.test ${sixNode} --service ${svc}`, 900_000).catch((err) => ({ ok: false, error: err.message }));
+      if (r?.ok && Number(r.downloadedBytes) > 0 && Number(r.revenueAfter) > Number(r.revenueBefore)) got.push(`${svc} ${r.downloadedBytes} B`);
+      else bad.push(`${svc}: ${String(r?.unsupported ?? r?.error ?? `bytes ${r?.downloadedBytes}, revenue ${r?.revenueBefore} → ${r?.revenueAfter}`).slice(0, 140)}`);
+      await sleep(TX_GAP_MS);
+    }
+    assert(!bad.length, `six-protocol node: ${got.length}/6 sessions worked (${got.join(', ')}); failed: ${bad.join(' | ')}`);
+    return `six-protocol node: a paid session through every protocol (${got.join(', ')})`;
+  },
+  // H1 (memory/TEST-LIST.md): stop the app cleanly, damage one of its own data files (cut in half, random bytes, or
+  // empty: drawn), start it again. It must start (the CLI answers within 3 min), keep every node in the list (store.json
+  // is restored from its rolling backup; any other file must not touch the list), still read the wallet, and keep a
+  // damaged store.json aside. Then the whole profile is put back as it was and the app restarted.
+  async damageFile() {
+    if (!STOP_APP || !START_APP) return 'skipped: no --stop-app/--start-app (checked)';
+    const dir = profileDir();
+    const files = dataFiles(dir);
+    assert(files.length, `no data files found in ${dir}`);
+    const file = files[Math.floor(rand() * files.length)];
+    const how = ['half', 'garbage', 'empty'][Math.floor(rand() * 3)];
+    const before = (await call('nodes.list')).map((n) => n.id).sort();
+    const walletBefore = (await call('wallet.get'))?.address;
+    cli.close();
+    execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+    const keep = path.join(path.dirname(dir), `${path.basename(dir)}.before-damage`);
+    rmSync(keep, { recursive: true, force: true });
+    cpSync(dir, keep, { recursive: true });
+    const full = path.join(dir, file);
+    const bytes = readFileSync(full);
+    const damaged = how === 'half' ? bytes.subarray(0, Math.floor(bytes.length / 2))
+      : how === 'empty' ? Buffer.alloc(0)
+      : Buffer.from(Array.from({ length: Math.max(64, Math.min(bytes.length, 4096)) }, () => Math.floor(rand() * 256)));
+    writeFileSync(full, damaged);
+    const what = `${file} ${how} (${bytes.length} → ${damaged.length} B)`;
+    let problem = '';
+    try {
+      execFileSync('bash', [START_APP], { stdio: 'inherit' });
+      await connectCli();
+      const after = (await call('nodes.list')).map((n) => n.id).sort();
+      const missing = before.filter((x) => !after.includes(x));
+      if (missing.length) problem = `node list lost ${missing.length} of ${before.length} node(s)`;
+      const w = await call('wallet.get').catch((err) => ({ error: err.message }));
+      if (!problem && w?.address !== walletBefore) problem = `wallet reads ${w?.address ?? w?.error}, was ${walletBefore}`;
+      if (!problem && file === 'store.json' && !readdirSync(dir).some((f) => f.startsWith('store.json.damaged-'))) {
+        problem = 'the damaged store.json was not kept aside';
+      }
+    } catch (err) {
+      problem = `the app did not come back: ${err.message}`;
+    }
+    // Put the profile back exactly as it was, whatever happened.
+    cli?.close();
+    execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+    rmSync(dir, { recursive: true, force: true });
+    cpSync(keep, dir, { recursive: true });
+    rmSync(keep, { recursive: true, force: true });
+    execFileSync('bash', [START_APP], { stdio: 'inherit' });
+    await connectCli();
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    assert(!problem, `${what}: ${problem}`);
+    return `${what}: the app started, ${before.length} node(s) kept, wallet reads; profile put back`;
+  },
+  // D1 (memory/TEST-LIST.md): the first RPC (the fault proxy) answers every call with 429, 503, or never (hang), drawn.
+  // The app must carry on through its next RPC: reads answer, a 0.01 tDVPN send to a node key of this lane lands once,
+  // and once the fault clears, everything answers through the first RPC again.
+  async rpcFault(id) {
+    if (!PROXY) return 'skipped: no --proxy (checked)';
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    assert(to, 'node has no key address');
+    const fault = ['429', '503', 'hang'][Math.floor(rand() * 3)];
+    const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
+    const t0 = await tokenBalance(to);
+    const w0 = (await money()).dvpn;
+    await mode(`fail=${fault}&scope=all`);
+    const slow = [];
+    try {
+      for (const c of ['wallet.refreshBalance', `nodes.status ${id}`, 'earnings.summary', `network.node ${id}`]) {
+        const t = Date.now();
+        await call(c, 180_000);
+        const sec = Math.round((Date.now() - t) / 1000);
+        if (sec > 60) slow.push(`${c.split(' ')[0]} ${sec} s`);
+      }
+      await call(`wallet.send --to ${to} --amount 0.01`, 300_000);
+    } finally {
+      await mode('fail=none');
+    }
+    await sleep(20_000);
+    const got = Math.round(((await tokenBalance(to)) - t0) * 1e6) / 1e6;
+    const w1 = (await money()).dvpn;
+    assert(got === 0.01, `RPC ${fault}: the send reported ok, the key received ${got}`);
+    assert(Math.abs(w0 - w1 - 0.01) < 1e-6, `RPC ${fault}: wallet ${w0} → ${w1} for one send of 0.01`);
+    assert(!slow.length, `RPC ${fault}: the app fell back, but slowly (${slow.join(', ')})`);
+    return `first RPC ${fault}: reads and a send went through the next RPC, landed once`;
+  },
   async killOpened() {
     return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
+  },
+  // A4 (memory/TEST-LIST.md): kill -9 before any money moves, at a drawn early point: Docker check, the server preflight
+  // (SSH, firewall, ports) or the image download/build. The record must settle (never "Starting"), Remove must work and
+  // the wallet must be unchanged within fees. Keygen is killFund's point, verifying killOpen's.
+  async killEarly() {
+    const points = [
+      ['docker check', (st) => st.phase === 'docker-check'],
+      ['server preflight', (st) => st.phase === 'preflight'],
+      ['image build', (st) => st.phase === 'image-build'],
+    ];
+    const [name, at] = points[Math.floor(rand() * points.length)];
+    return killDeployAt('ke', at, name, { fast: true });
   },
   // A11 (memory/TEST-LIST.md): the server's Docker engine restarted (systemctl restart docker, over the lane's SSH login,
   // so the Linux runner and the Windows WSL2 server run the same round) at a drawn point of a PAID deploy: in preflight,
@@ -524,7 +645,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -558,7 +679,7 @@ async function startSpareDeploy(tag) {
 // Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
 // judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
 // money must come back through Remove; present means the node must come back through Start.
-async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
+async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false } = {}) {
   if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
   const before = await money();
@@ -571,7 +692,7 @@ async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
   );
   deploys += 1;
   let st;
-  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(jitterMs ? 100 : 500)) {
+  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(jitterMs || fast ? 100 : 500)) {
     st = await call(`deploy.status ${started.jobId}`).catch(() => st);
     if (!st || at(st)) break;
     if (['done', 'error', 'cancelled'].includes(st.phase)) {
@@ -579,7 +700,10 @@ async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
     }
   }
   assert(st && at(st), `deploy never reached the kill point (${want}) in 30 min; last phase ${st?.phase}`);
-  const killedAt = `${st.phase} ${st.percent}% "${st.message}"`;
+  // jitterMs: the kill lands 0..jitterMs after the point was seen (432e9c8 only polled faster and never waited).
+  const lateMs = jitterMs ? Math.round(rand() * jitterMs) : 0;
+  if (lateMs) await sleep(lateMs);
+  const killedAt = `${st.phase} ${st.percent}% "${st.message}"${lateMs ? ` +${lateMs} ms` : ''}`;
   cli.close();
   execFileSync('bash', [RESTART_APP], { stdio: 'inherit' });
   await connectCli();
@@ -638,6 +762,25 @@ function restartEngine() {
     }
   }
   throw new Error("the server's Docker engine did not come back within 60 s of a restart");
+}
+let sixNode = null;
+/** The app's profile folder: the one under the config root that holds cli-endpoint.json. */
+function profileDir() {
+  const root = configRoot();
+  const d = readdirSync(root).find((x) => existsSync(path.join(root, x, 'cli-endpoint.json')));
+  assert(d, `no app profile under ${root}`);
+  return path.join(root, d);
+}
+/** The app's own data files (top level and metrics/): JSON and SQLite, not Chromium's or the CLI endpoint. */
+function dataFiles(dir) {
+  const skip = new Set(['cli-endpoint.json', 'Local State', 'Preferences']);
+  const pick = (sub) => {
+    const at = path.join(dir, sub);
+    if (!existsSync(at)) return [];
+    return readdirSync(at).filter((f) => /\.(json|sqlite|db)$/.test(f) && !skip.has(f) && !f.includes('.damaged-')
+      && statSync(path.join(at, f)).isFile() && statSync(path.join(at, f)).size > 0).map((f) => path.join(sub, f));
+  };
+  return [...pick(''), ...pick('metrics')];
 }
 async function killAndRestart() {
   cli.close();
