@@ -81,4 +81,21 @@ export async function run(t, ctx) {
       && [...document.querySelectorAll('main h1, main h2')].some((h) => h.getClientRects().length)`, `${label} page open with its heading`, 20000);
     await t.check(`page ${label}`, { keep: label === 'Help' });
   }
+
+  // CLI page (still open): Start server, run a read through it (the answer comes back on the stream), Stop server.
+  await t.click('Start server', { within: 'main', sel: 'button' });
+  await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.includes('Stop server') && b.getClientRects().length)
+    && document.querySelector('main')?.textContent.includes('Active in app')`, 'CLI server on (Stop server shown, Active in app)', 20000);
+  await t.check('cli server started');
+  const linesBefore = await t.page.js(`document.querySelectorAll('.cli-terminal-line[data-kind="ok"]').length`);
+  await t.type('.cli-console-prompt input', 'settings.get');
+  await t.click('Run', { within: '.cli-console-prompt', sel: 'button' });
+  await t.until(`document.querySelectorAll('.cli-terminal-line[data-kind="ok"]').length > ${linesBefore}
+    && [...document.querySelectorAll('.cli-terminal-line[data-kind="ok"]')].pop().textContent.includes('rpcUrls')`,
+  'settings.get answer streamed back through the CLI server', 30000);
+  await t.check('cli command run via server');
+  await t.click('Stop server', { within: 'main', sel: 'button' });
+  await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.includes('Start server') && b.getClientRects().length)
+    && document.querySelector('main')?.textContent.includes('Server off')`, 'CLI server off (Start server shown, Server off)', 20000);
+  await t.check('cli server stopped');
 }
