@@ -1,7 +1,7 @@
 // Journey 10 (FINAL-TEST-PLAN phase 4): log out, log into another wallet, and no data of the first one shows on any
 // page. Wallet A (journey 0's throwaway key file) leaves marks: its address, a node name typed on Deploy locally and a
-// host typed on Deploy via SSH. Sidebar → Log out (LOGOUT typed; a near miss holds the button back) → signed-out
-// wallet setup → wallet B by a second key file. Then every sidebar page: neither A's address (whole or the first 8
+// host typed on Deploy via SSH. Sidebar → Log out (LOGOUT typed; a near miss holds the button back) → same page
+// signed out → Create / Restore wallet → wallet B by a second key file. Then every sidebar page: neither A's address (whole or the first 8
 // characters, which every shortened form starts with) nor a mark may be in the text, an input's value, a title or an
 // aria-label. Activity must hold B's own "wallet restored" and none of A's. No money: both wallets are never funded.
 // Not here: nodes, earnings and usage of a funded wallet A (the chaos and cli-rest lanes check wallet scoping with money).
@@ -46,11 +46,18 @@ export async function run(t, ctx) {
   if (!held) throw new Error('"Log out" must stay disabled until LOGOUT is typed in full');
   await t.type('.confirm [aria-labelledby=confirm-type-label]', 'LOGOUT');
   await t.click('Log out', { within: '.confirm-actions', sel: 'button', exact: true });
-  await t.until(`document.body.innerText.includes('Use a key file')`, 'signed-out wallet setup', 30000);
+  // The app stays on the page it was on, signed out (run 50783799496: Deploy via SSH with the host field emptied);
+  // the sidebar offers "Create / Restore wallet" in place of Log out.
+  await t.until(`document.body.innerText.includes('Create / Restore wallet')`, 'signed-out sidebar', 30000);
   if (await address(t)) throw new Error('after Log out the app still has a wallet: ' + (await address(t)));
-  const out = await seen(t);
-  for (const m of [a.slice(0, 8), markName, markHost]) if (out.includes(m)) throw new Error(`signed-out screen still shows wallet A's "${m}"`);
+  let out = await seen(t);
+  for (const m of [a.slice(0, 8), markName, markHost]) if (out.includes(m)) throw new Error(`signed-out page still shows wallet A's "${m}"`);
   await t.check('signed out', { keep: true });
+  await t.click('Create / Restore wallet');
+  await t.until(`document.body.innerText.includes('Use a key file')`, 'wallet setup', 30000);
+  out = await seen(t);
+  for (const m of [a.slice(0, 8), markName, markHost]) if (out.includes(m)) throw new Error(`wallet setup still shows wallet A's "${m}"`);
+  await t.check('wallet setup after logout');
 
   // Wallet B by a second key file.
   await t.click('Use a key file');
