@@ -6,12 +6,16 @@
 // Exits 1 when anything is unexplained or incomplete: a money bug, stop-ship.
 //
 // node scripts/campaign/money-check.mjs --since 2026-12-21T00:00:00Z --known addr,addr <wallet> [<wallet> ...]
-// node scripts/campaign/money-check.mjs --since ... --campaign <key> --rc rc1 --lanes 0-11 [--known ...]
+// node scripts/campaign/money-check.mjs --since ... --campaign <key> --rc rc1 --lanes 0-11 [--known ...] [--saved <dir>]
+//  3. (campaign runs) every node key that still holds value was saved by its lane: --saved holds the run's
+//     saved-nodes-<lane>.json files (lanes.yml). A node key with value and no saved copy is stranded money: BAD.
 
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 import { PublicKey } from '@solana/web3.js';
 import {
   FUNDER, MINT, PROGRAM, balances, baseToDvpn, deriveLane, devnetConnection, fail, lamportsToSol, loadKey,
-  parseArgs, sleep,
+  ownedProgramAccounts, parseArgs, sleep,
 } from './lib.mjs';
 
 const SYSTEM = '11111111111111111111111111111111';
@@ -165,6 +169,36 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
   return report;
 }
 
+/**
+ * Node keys that still hold value (SOL, tDVPN, or an open node/unbonding account) and that no lane saved (plan B3).
+ * A lane leaves its removals at "unbonding" (owner rule: never wait); without the app's copy of the key the bond and
+ * the node's rent can never come back (rc1 lost ~1 SOL that way while this check said MONEY OK).
+ */
+export async function unsavedNodeKeys(nodeKeys, saved, holdsValue) {
+  const out = [];
+  for (const k of nodeKeys) if (!saved.has(k) && (await holdsValue(k))) out.push(k);
+  return out;
+}
+
+/** The node keys every lane of a run saved: `saved-nodes-<lane>.json` files ({ lane, operators: [...] }) in `dir`. */
+export function savedKeysFrom(dir) {
+  const out = new Set();
+  if (!dir || !existsSync(dir)) return out;
+  for (const f of readdirSync(dir)) {
+    if (!/^saved-nodes-\d+\.json$/.test(f)) continue;
+    for (const k of JSON.parse(readFileSync(path.join(dir, f), 'utf8')).operators ?? []) out.add(k);
+  }
+  return out;
+}
+
+async function nodeKeyHoldsValue(conn, key) {
+  const pk = new PublicKey(key);
+  const b = await balances(conn, pk);
+  if (b.lamports > 0 || b.base > 0n) return true;
+  const acc = await ownedProgramAccounts(conn, pk);
+  return acc.nodes + acc.unbondings > 0;
+}
+
 /** Lanes any campaign run may use (lanes.yml takes lane numbers 0..12 today; room to grow). */
 const LANE_SLOTS = 32;
 
@@ -207,10 +241,13 @@ async function main() {
     }
   }
   for (const w of wallets) known.add(w.toBase58());
+  const saved = savedKeysFrom(a.saved);
   let bad = 0;
   for (const w of wallets) {
     const r = await checkWallet(conn, w, sinceSec, known, a.campaign ? loadKey(a.campaign) : null);
-    const ok = r.complete && !r.unexplained.length;
+    // Campaign runs: a node key still holding value must have been saved by its lane (plan B3), or it is lost money.
+    if (a.campaign) r.unsavedNodeKeys = await unsavedNodeKeys(r.nodeKeys.keys, saved, (k) => nodeKeyHoldsValue(conn, k));
+    const ok = r.complete && !r.unexplained.length && !r.unsavedNodeKeys?.length;
     if (!ok) bad += 1;
     console.log(`MONEY ${ok ? 'OK ' : 'BAD'} ${JSON.stringify(r)}`);
   }

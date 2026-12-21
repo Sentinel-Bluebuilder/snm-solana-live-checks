@@ -262,10 +262,45 @@ jobs:
               --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json"
             RC=$?
           fi
-          kill "$(cat "$RUNNER_TEMP/app.pid")" 2>/dev/null
+          # Plan B3: removals are left at "unbonding" (never waited for); keep every node key the app still holds,
+          # or the bonds and rents leave with this runner. Then a clean stop, so the profile saved below is complete.
+          node tests/e2e/campaign/save-lane-nodes.mjs --lane "${{ matrix.lane }}" \
+            --list "$RUNNER_TEMP/lane-save/saved-nodes-${{ matrix.lane }}.json" --keys "$RUNNER_TEMP/lane-keep/keys" \
+            || { echo "::error::lane ${{ matrix.lane }}: not every node key was saved (money check names them)"; RC=1; }
+          bash "$RUNNER_TEMP/app-stop.sh"
           exit $RC
           EOF
+          mkdir -p "$RUNNER_TEMP/lane-save" && (umask 077; mkdir -p "$RUNNER_TEMP/lane-keep")
           if [ "$LANE_OS" = mac ]; then bash "$RUNNER_TEMP/lane.sh"; else dbus-run-session -- bash "$RUNNER_TEMP/lane.sh"; fi
+      - name: Keep node keys + app profile, encrypted (collect-nodes.yml finishes the removals later)
+        if: always()
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+        run: |
+          # The pass is derived from the campaign key secret, in memory: never printed, never a file outside RUNNER_TEMP.
+          # The archive holds the node key files, the app profile and (Linux) the keyring that unlocks the profile.
+          umask 077
+          node -e "process.stdout.write(require('crypto').createHash('sha256').update('snm-lane-keep:' + process.env.CAMPAIGN_KEYFILE).digest('hex'))" > "$RUNNER_TEMP/keep.pass"
+          parts=()
+          [ -d "$RUNNER_TEMP/lane-keep/keys" ] && parts+=(-C "$RUNNER_TEMP/lane-keep" keys)
+          [ -d "$XDG_CONFIG_HOME" ] && parts+=(-C "$(dirname "$XDG_CONFIG_HOME")" "$(basename "$XDG_CONFIG_HOME")")
+          [ -d "$HOME/.local/share/keyrings" ] && parts+=(-C "$HOME/.local/share" keyrings)
+          if [ ${#parts[@]} -gt 0 ]; then
+            tar -czf - --exclude='*Cache*' --exclude='*.log' "${parts[@]}" \
+              | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/keep.pass" \
+              -out "$RUNNER_TEMP/lane-save/lane-keep-${{ matrix.lane }}.tar.gz.enc"
+            ls -l "$RUNNER_TEMP/lane-save"
+          else
+            echo "nothing to keep"
+          fi
+          rm -rf "$RUNNER_TEMP/keep.pass" "$RUNNER_TEMP/lane-keep"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: lane-save-${{ matrix.lane }}
+          path: ${{ runner.temp }}/lane-save
+          retention-days: 30
+          if-no-files-found: warn
       - name: Remove the lane key; app log tail
         if: always()
         run: |
@@ -312,6 +347,13 @@ jobs:
             node scripts/campaign/sweep.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lanes "$lane" \
               --to "$CAMPAIGN_ADDRESS" --step "collect lane-$lane" || echo "::error::sweep of lane $lane failed"
           done
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ !inputs.skip_chaos }}
+        continue-on-error: true # none saved: the money check below then names every node key with value
+        with:
+          pattern: lane-save-*
+          path: ${{ runner.temp }}/saved
+          merge-multiple: true
       - name: Money check on chain (campaign + every lane)
         env:
           CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
@@ -322,7 +364,7 @@ jobs:
           lo=$(node -e "console.log(Math.min(...JSON.parse(process.env.LANES)))")
           hi=$(node -e "console.log(Math.max(...JSON.parse(process.env.LANES)))")
           node scripts/campaign/money-check.mjs --since "${{ needs.fund.outputs.since }}" --campaign env:CAMPAIGN_KEYFILE \
-            --rc "${{ inputs.rc }}" --lanes "$lo-$hi" | tee "$RUNNER_TEMP/money.txt"
+            --rc "${{ inputs.rc }}" --lanes "$lo-$hi" --saved "$RUNNER_TEMP/saved" | tee "$RUNNER_TEMP/money.txt"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: chaos-lane-*
