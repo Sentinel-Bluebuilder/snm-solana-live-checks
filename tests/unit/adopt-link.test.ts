@@ -45,7 +45,8 @@ vi.mock('../../src/main/services/node-runtime', () => ({
     containerImage: async () => 'node-manager/dvpnd:devnet-x',
     isRunning: async () => true,
     readFile: async (rel: string) => {
-      if (folders[n.id] === 'unreadable') throw new Error(rel === 'config.toml' ? 'connection reset' : 'no such file');
+      if (folders[n.id] === 'unreadable') throw new Error('connection reset');
+      if (folders[n.id] === 'no key') throw new Error(`reading ${rel} on runner@${HOST} failed: ${rel}: No such file or directory`);
       return rel === 'keys/operator.json' ? folders[n.id] : 'service = "xray"\n[api]\nport = 20000\n';
     },
   }),
@@ -144,7 +145,28 @@ describe('reconnecting the server of a node recovered from the wallet phrase', (
 
   it('a folder whose key could not be read keeps the record waiting', async () => {
     folders = { [HOME]: 'unreadable' };
-    await adoptHost(creds);
+    const r = await adoptHost(creds);
+    expect(r.outcome).toBe('error');
     expect(store.nodes[0].needsServer).toBe(true);
+  });
+
+  // Journey 16 (run 50799122178): a server holding only leftovers (a node folder without a key) answered
+  // "Could not verify the node folders. Check server access and retry." Access was fine and a retry changes nothing.
+  it('a leftover folder with no key file answers no-node-found when no recovered node waits for this server', async () => {
+    store.nodes = [];
+    folders = { [HOME]: 'no key' };
+    const r = await adoptHost(creds);
+    expect(r).toMatchObject({ outcome: 'no-node-found', adopted: [] });
+    expect(r.skipped).toEqual([{ home: HOME, reason: expect.stringMatching(/no node key/) }]);
+    expect(store.nodes).toEqual([]);
+  });
+
+  it('a folder with no key file still keeps a recovered node of this server waiting', async () => {
+    folders = { [HOME]: 'no key' };
+    store.nodes[0].removalStage = 'stop';
+    const r = await adoptHost(creds);
+    expect(r.outcome).toBe('error');
+    expect(store.nodes[0]).toMatchObject({ id: 'temp', needsServer: true });
+    expect(advanced).toEqual([]);
   });
 });

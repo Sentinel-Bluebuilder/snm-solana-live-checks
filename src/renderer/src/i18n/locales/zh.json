@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "CLI 服务器未运行。请先启动它。",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "命令行客户端需要 Node.js。请从 https://nodejs.org 安装，然后重启应用。",
   "no open node on chain for this key (removed or never opened; left alone)": "此密钥在链上没有开放的节点（已移除或从未开放；未改动）",
+  "no node key in this folder (left alone)": "此文件夹中没有节点密钥（保持原样）",
   "Recovered {length} node{s} from {host}": "已从 {host} 恢复 {length} 个节点",
   "Some nodes connected. Retry to check the remaining folders.": "部分节点已连接。请重试以检查其余文件夹。",
   "Could not verify the node folders. Check server access and retry.": "无法验证节点文件夹。请检查服务器访问权限后重试。",

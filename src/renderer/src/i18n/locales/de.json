@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "Der CLI-Server läuft nicht. Starten Sie ihn zuerst.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "Der Befehlszeilen-Client braucht Node.js. Installieren Sie es von https://nodejs.org und starten Sie die App neu.",
   "no open node on chain for this key (removed or never opened; left alone)": "kein offener Node auf der Chain für diesen Schlüssel (entfernt oder nie geöffnet; unverändert)",
+  "no node key in this folder (left alone)": "kein Node-Schlüssel in diesem Ordner (unverändert)",
   "Recovered {length} node{s} from {host}": "{length} Node(s) von {host} wiederhergestellt",
   "Some nodes connected. Retry to check the remaining folders.": "Einige Knoten sind verbunden. Versuche es erneut, um die übrigen Ordner zu prüfen.",
   "Could not verify the node folders. Check server access and retry.": "Die Knotenordner konnten nicht geprüft werden. Prüfe den Serverzugang und versuche es erneut.",

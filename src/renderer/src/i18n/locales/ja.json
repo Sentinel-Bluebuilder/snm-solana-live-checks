@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "CLIサーバーが動いていません。先に起動してください。",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "コマンドラインクライアントには Node.js が必要です。https://nodejs.org からインストールし、アプリを再起動してください。",
   "no open node on chain for this key (removed or never opened; left alone)": "この鍵の開いているノードはチェーン上にありません (削除済みか未開設、変更していません)",
+  "no node key in this folder (left alone)": "このフォルダーにノードの鍵がありません（そのままにしました）",
   "Recovered {length} node{s} from {host}": "{host}からノード{length}台を復元しました",
   "Some nodes connected. Retry to check the remaining folders.": "一部のノードに接続しました。再試行して残りのフォルダーを確認してください。",
   "Could not verify the node folders. Check server access and retry.": "ノードのフォルダーを確認できませんでした。サーバーへのアクセスを確認して再試行してください。",

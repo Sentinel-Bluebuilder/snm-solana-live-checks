@@ -149,14 +149,22 @@ export function buildAdoptedNode(i: AdoptInput): DeployedNode {
  */
 export const NODE_KEY_CANDIDATES = ['keys/operator.json', 'node/keys/operator.json', 'ctl/keys/owner.json'] as const;
 
-/** The first candidate that holds a valid keypair (read with sudo by the remote runtime), or null. */
-async function readNodeKey(rt: NodeRuntime): Promise<{ keyJson: string; operator: string } | null> {
+const MISSING_FILE = /No such file or directory|ENOENT/;
+
+/**
+ * The first candidate that holds a valid keypair (read with sudo by the remote runtime). 'none' when every
+ * candidate is missing or not a key (a leftover folder), null when a read failed for another reason.
+ */
+async function readNodeKey(rt: NodeRuntime): Promise<{ keyJson: string; operator: string } | 'none' | null> {
+  let unread = false;
   for (const rel of NODE_KEY_CANDIDATES) {
     let text: string;
     try {
       text = (await rt.readFile(rel)).trim();
     } catch (err) {
-      log.debug('reconnect server: no node key here', { rel, err: (err as Error).message });
+      const message = (err as Error).message;
+      if (!MISSING_FILE.test(message) && (err as NodeJS.ErrnoException).code !== 'ENOENT') unread = true;
+      log.debug('reconnect server: no node key here', { rel, err: message });
       continue;
     }
     try {
@@ -165,7 +173,7 @@ async function readNodeKey(rt: NodeRuntime): Promise<{ keyJson: string; operator
       log.warn('reconnect server: file is not a node key, skipped', { rel, err: (err as Error).message });
     }
   }
-  return null;
+  return unread ? null : 'none';
 }
 
 async function readConfig(rt: NodeRuntime): Promise<string> {
@@ -223,6 +231,9 @@ export async function adoptHost(creds: SSHCredentials, opts: { remember?: boolea
 
   const adoptedOwners: string[] = [];
   let allRead = true;
+  // A folder with no key file at all: a leftover that holds no node of anyone. It still cannot prove that a
+  // recovered node's folder is gone from this server, so it holds back the step below.
+  let keyless = false;
   for (const home of homes) {
     if (listedIds.has(home)) {
       const listedHere = listed.find((n) => n.id === home);
@@ -233,9 +244,15 @@ export async function adoptHost(creds: SSHCredentials, opts: { remember?: boolea
     try {
       rt = await openRuntime({ id: home, target: 'remote', host, runtimeId: undefined, imageTag: PREBUILT_IMAGE_TAG }, creds);
       const key = await readNodeKey(rt);
+      if (key === 'none') {
+        keyless = true;
+        base.skipped.push({ home, reason: 'no node key in this folder (left alone)' });
+        log.info('reconnect server: home without a key left alone', { host, home });
+        continue;
+      }
       if (!key) {
         allRead = false; // it may be the one a recovered node is waiting for
-        log.info('reconnect server: home without a key left alone', { host, home });
+        log.info('reconnect server: node key of a home unreadable, left alone', { host, home });
         continue;
       }
       const { keyJson, operator } = key;
@@ -307,10 +324,13 @@ export async function adoptHost(creds: SSHCredentials, opts: { remember?: boolea
 
   // Every folder was read and this node's is not there (a reinstalled server): nothing of it can be
   // running here, so its removal and the return of its bond must not wait for that folder.
+  const waitsHere = (n: DeployedNode): boolean =>
+    !!n.needsServer && n.host?.trim().toLowerCase() === host.trim().toLowerCase() && (n.sshPort === undefined || n.sshPort === creds.port);
+  if (allRead && keyless && (await ownNodes()).some(waitsHere)) allRead = false;
   if (allRead) {
     for (const n of await ownNodes()) {
       if ((await readStore()).wallet !== session) break;
-      if (!n.needsServer || n.host?.trim().toLowerCase() !== host.trim().toLowerCase() || (n.sshPort !== undefined && n.sshPort !== creds.port)) continue;
+      if (!waitsHere(n)) continue;
       if (!(await linkRecovered(n, n.id, creds, null, session))) continue;
       base.alreadyListed.push(n.moniker);
       base.skipped.push({ home: n.moniker, reason: 'its files are no longer on this server; you can still withdraw from it and remove it' });
@@ -360,7 +380,7 @@ async function movedHere(n: DeployedNode, creds: SSHCredentials, session: Wallet
   try {
     rt = await openRuntime({ id: n.id, target: 'remote', host, runtimeId: undefined, imageTag: n.imageTag ?? PREBUILT_IMAGE_TAG }, creds);
     const key = await readNodeKey(rt);
-    if (!key || key.operator !== n.operatorAddress) return skip(`its folder here does not hold the key of ${n.moniker}`);
+    if (!key || key === 'none' || key.operator !== n.operatorAddress) return skip(`its folder here does not hold the key of ${n.moniker}`);
   } catch (err) {
     return skip(`its folder here could not be read: ${(err as Error).message}`);
   } finally {

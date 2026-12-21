@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "سرور CLI اجرا نمی‌شود. ابتدا آن را اجرا کنید.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "کلاینت خط فرمان به Node.js نیاز دارد. آن را از https://nodejs.org نصب و برنامه را دوباره اجرا کنید.",
   "no open node on chain for this key (removed or never opened; left alone)": "نود بازی برای این کلید روی زنجیره نیست (حذف شده یا هرگز باز نشده؛ دست‌نخورده ماند)",
+  "no node key in this folder (left alone)": "کلید گره‌ای در این پوشه نیست (دست‌نخورده ماند)",
   "Recovered {length} node{s} from {host}": "{length} نود از {host} بازیابی شد",
   "Some nodes connected. Retry to check the remaining folders.": "برخی گره‌ها متصل شدند. برای بررسی بقیه پوشه‌ها دوباره تلاش کنید.",
   "Could not verify the node folders. Check server access and retry.": "بررسی پوشه‌های گره‌ها ممکن نشد. دسترسی به سرور را بررسی کنید و دوباره تلاش کنید.",

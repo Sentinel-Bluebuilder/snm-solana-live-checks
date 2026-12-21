@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "خادم CLI لا يعمل. شغّله أولًا.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "يحتاج عميل سطر الأوامر إلى Node.js. ثبّته من https://nodejs.org ثم أعد تشغيل التطبيق.",
   "no open node on chain for this key (removed or never opened; left alone)": "لا توجد عقدة مفتوحة على السلسلة لهذا المفتاح (أُزيلت أو لم تُفتح قط؛ تُركت كما هي)",
+  "no node key in this folder (left alone)": "لا يوجد مفتاح عقدة في هذا المجلد (تُرك كما هو)",
   "Recovered {length} node{s} from {host}": "العُقد المستردّة من {host}: ‏{length}",
   "Some nodes connected. Retry to check the remaining folders.": "تم توصيل بعض العُقد. أعد المحاولة لفحص المجلدات المتبقية.",
   "Could not verify the node folders. Check server access and retry.": "تعذّر التحقق من مجلدات العُقد. تحقّق من صلاحية الوصول إلى الخادم وأعد المحاولة.",

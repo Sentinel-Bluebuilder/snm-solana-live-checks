@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "Сервер CLI не запущен. Сначала запустите его.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "Клиенту командной строки нужен Node.js. Установите его с https://nodejs.org и перезапустите приложение.",
   "no open node on chain for this key (removed or never opened; left alone)": "для этого ключа нет открытой ноды в сети (удалена или не открывалась; не тронута)",
+  "no node key in this folder (left alone)": "в этой папке нет ключа узла (оставлена как есть)",
   "Recovered {length} node{s} from {host}": "Восстановлено нод с {host}: {length}",
   "Some nodes connected. Retry to check the remaining folders.": "Часть узлов подключена. Повторите попытку для проверки остальных папок.",
   "Could not verify the node folders. Check server access and retry.": "Не удалось проверить папки узлов. Проверьте доступ к серверу и повторите попытку.",

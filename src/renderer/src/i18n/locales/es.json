@@ -2967,6 +2967,7 @@
   "CLI server is not running. Start it first.": "El servidor CLI no está en marcha. Inícialo primero.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "El cliente de línea de comandos necesita Node.js. Instálalo desde https://nodejs.org y reinicia la aplicación.",
   "no open node on chain for this key (removed or never opened; left alone)": "no hay ningún nodo abierto en cadena para esta clave (eliminado o nunca abierto; no se tocó)",
+  "no node key in this folder (left alone)": "no hay clave de nodo en esta carpeta (sin cambios)",
   "Recovered {length} node{s} from {host}": "Recuperados {length} nodo(s) de {host}",
   "Some nodes connected. Retry to check the remaining folders.": "Algunos nodos se conectaron. Reintenta para revisar las carpetas restantes.",
   "Could not verify the node folders. Check server access and retry.": "No se pudieron verificar las carpetas de los nodos. Comprueba el acceso al servidor y reintenta.",
