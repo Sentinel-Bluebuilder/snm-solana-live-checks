@@ -85,3 +85,64 @@ jobs:
         run: |
           tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
           tail -n 60 "$(cygpath -u "$C9_DATA")/logs/app.log" 2>/dev/null || echo "no app.log"
+
+  # C9 on Mac. Running the app as a second macOS user is not possible on a runner (no window server for a user who
+  # is not logged in: Chromium dies with SIGILL). So the runner's own user gets a home with spaces and non-ASCII
+  # letters (HOME + CFFIXED_USER_HOME, which the app's default paths follow) and a login keychain there; the app is
+  # run from such a folder with its DEFAULT user data (no --user-data-dir). Found the CLI socket path over the
+  # 104-byte Unix limit (fix in cli-server.ts, tests/unit/cli-socket-path.test.ts).
+  mac:
+    name: non-ASCII home folder (mac)
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build this tree's app (mac dir x64, as packaged)
+        run: |
+          npm ci --foreground-scripts || { sleep 20; npm ci --foreground-scripts; }
+          npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
+          npm run build
+          npx --no-install electron-builder --mac dir --x64 --publish never
+      - name: A home folder with spaces and non-ASCII letters, its keychain, the app in it
+        run: |
+          R="$RUNNER_TEMP/c9/Jörg Ñoño 测试 Пользователь"
+          mkdir -p "$R/Applications/Mes Apps é" "$R/Documents/клю́чи keys" "$R/Library/Keychains"
+          cp -R "release/mac/Sentinel Node Manager Solana.app" "$R/Applications/Mes Apps é/"
+          export HOME="$R" CFFIXED_USER_HOME="$R"
+          security create-keychain -p c9-kc login.keychain
+          security set-keychain-settings login.keychain
+          security unlock-keychain -p c9-kc login.keychain
+          security list-keychains -d user -s login.keychain
+          security default-keychain -d user -s login.keychain
+          {
+            echo "C9_ROOT=$R"
+            echo "C9_EXE=$R/Applications/Mes Apps é/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana"
+          } >> "$GITHUB_ENV"
+      - name: Seed, start again, check (default user data under that home)
+        run: |
+          export HOME="$C9_ROOT" CFFIXED_USER_HOME="$C9_ROOT"
+          U=tests/e2e/campaign/update-over-data.mjs
+          node $U --phase seed --app "$C9_EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-seed.log"
+          node $U --phase verify --app "$C9_EXE" --import-key-dir "$C9_ROOT/Documents/клю́чи keys" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-verify.log"
+      - name: Data under the non-ASCII home, CLI socket opened, log readable, real home untouched
+        run: |
+          D="$C9_ROOT/Library/Application Support/sentinel-node-manager-solana"
+          bad=0
+          for f in store.json settings.json wallet.secret logs/app.log; do
+            if [ -e "$D/$f" ]; then echo "PASS $f under the non-ASCII home"; else echo "FAIL no $f in $D"; bad=1; fi
+          done
+          if grep -q 'cli server listening' "$D/logs/app.log"; then echo "PASS CLI server listening: $(grep -o '"endpoint":"[^"]*"' "$D/logs/app.log" | tail -1)"; else echo "FAIL CLI server never listened"; bad=1; fi
+          if grep -q $'\xef\xbf\xbd' "$D/logs/app.log"; then echo "FAIL U+FFFD in app.log"; bad=1; else echo "PASS app.log has no U+FFFD"; fi
+          if [ -e "$HOME/Library/Application Support/sentinel-node-manager-solana" ]; then echo "FAIL the app wrote to the real home"; bad=1; else echo "PASS real home untouched"; fi
+          exit $bad
+      - name: App logs
+        if: failure()
+        run: |
+          tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
+          tail -n 60 "$C9_ROOT/Library/Application Support/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"

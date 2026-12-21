@@ -124,7 +124,30 @@ function defaultEndpoint(): string {
     // it first and receive what the command line sends, a recovery phrase included.
     return `\\\\.\\pipe\\sentinel-node-manager-solana-${os.userInfo().username || 'default'}-${randomBytes(16).toString('hex')}`;
   }
-  return path.join(os.homedir(), '.sentinel-node-manager-solana', 'cli.sock');
+  const inHome = path.join(os.homedir(), '.sentinel-node-manager-solana', 'cli.sock');
+  if (Buffer.byteLength(inHome) <= SOCKET_PATH_MAX) return inHome;
+  // A long or non-ASCII home (each such letter is 2-3 bytes) does not fit: Node cuts the name or fails with
+  // EINVAL / EILSEQ, and there is no CLI at all (C9, Mac, 12-22). Use a short folder of this user's own instead;
+  // clients find it through cli-endpoint.json as always.
+  const name = `snm-cli-${process.getuid?.() ?? 0}`;
+  const inTemp = path.join(os.tmpdir(), name, 'cli.sock');
+  return Buffer.byteLength(inTemp) <= SOCKET_PATH_MAX ? inTemp : path.join('/tmp', name, 'cli.sock');
+}
+
+/** Longest Unix socket path in bytes, without the closing NUL (sun_path: 104 on macOS and BSD, 108 on Linux). */
+const SOCKET_PATH_MAX = process.platform === 'linux' ? 107 : 103;
+
+/**
+ * The socket's folder outside the home may sit in a shared place (/tmp): it must be a real folder (not a link),
+ * owned by this user and closed to others, or another user could read what the command line sends.
+ */
+async function checkPrivateFolder(dir: string): Promise<void> {
+  if (dir === path.join(os.homedir(), '.sentinel-node-manager-solana')) return;
+  const st = await fs.lstat(dir);
+  const uid = process.getuid?.();
+  if (!st.isDirectory() || (uid !== undefined && st.uid !== uid) || (st.mode & 0o077) !== 0) {
+    throw new Error(`CLI socket folder ${dir} is not a private folder of this user; remove it and start again`);
+  }
 }
 
 function discoveryFile(): string {
@@ -185,8 +208,20 @@ export async function startCliServer(): Promise<CliServerState> {
   // On unix, stale socket file would block bind.
   if (process.platform !== 'win32') {
     try {
-      // 0o700 on the parent so peers can't enumerate the socket name.
       await fs.mkdir(path.dirname(endpoint), { recursive: true, mode: 0o700 });
+      // Before the chmod below, which would follow a planted link.
+      await checkPrivateFolder(path.dirname(endpoint));
+    } catch (err) {
+      lastError = (err as Error).message;
+      log.warn('cli server listen failed', { err: String(err), endpoint });
+      activeHolder = null;
+      sessionStartedAt = null;
+      endpoint = null;
+      broadcastState();
+      throw err;
+    }
+    try {
+      // 0o700 on the parent so peers can't enumerate the socket name.
       await fs.chmod(path.dirname(endpoint), 0o700).catch((err: unknown) => log.debug('socket dir chmod failed', { err: (err as Error).message }));
       await fs.unlink(endpoint);
     } catch (err) {
