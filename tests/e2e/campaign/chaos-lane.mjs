@@ -241,9 +241,83 @@ const ACTIONS = {
     for (const l of live) await waitStatus(l, 'online', 300_000);
     return 'app kill -9 and restart: same nodes, all online';
   },
+  // FINAL-TEST-PLAN journey 18 "deploy cancelled / app closed during a deploy": they need a funded wallet, which only
+  // the lanes hold. Both stop the deploy in its preflight (SSH, Docker, ports), before any payment: nothing is spent.
+  async cancelDeploy() {
+    const before = await money();
+    const { jobId, nodeId, port } = await startSpareDeploy('cx');
+    const ok = await call(`deploy.cancel ${jobId}`);
+    assert(ok === true, `deploy.cancel answered ${JSON.stringify(ok)}, want true`);
+    await gone(nodeId, 'the cancelled deploy');
+    await sameMoney(before, 'a deploy cancelled before payment');
+    assert(!containerOf(nodeId), `the cancelled deploy left container ${containerOf(nodeId)}`);
+    return `cancelled in preflight (port ${port}): record gone, no container, wallet unchanged`;
+  },
+  async cutDeploy() {
+    if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
+    const before = await money();
+    const { nodeId, port } = await startSpareDeploy('ck');
+    cli.close();
+    execFileSync('bash', [RESTART_APP], { stdio: 'inherit' }); // kill -9 mid-deploy, start the app again
+    await connectCli();
+    // Not opened on chain: the app must call it "Deploy failed" (settleCutDeploy), never leave it Starting for good.
+    let n;
+    for (const until = Date.now() + 6 * 60_000; Date.now() < until; await sleep(10_000)) {
+      n = (await call('nodes.list')).find((x) => x.id === nodeId);
+      if (!n || n.status === 'error') break;
+    }
+    assert(!n || n.status === 'error', `a deploy cut before payment still reads ${n?.status} after 6 min, want error (Deploy failed)`);
+    assert(!n?.registeredOnChain, 'a deploy cut before payment is marked as opened on chain');
+    if (n) await call(`nodes.remove ${nodeId}`, 180_000);
+    await gone(nodeId, 'the cut deploy after Remove');
+    await sameMoney(before, 'a deploy cut before payment');
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `app killed in preflight (port ${port}): ${n ? 'Deploy failed, removed' : 'record gone'}, wallet unchanged, ${live.length} nodes online`;
+  },
 };
 // Weighted: sessions and app kills are the slow ones.
-const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing'];
+const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
+  'cancelDeploy', 'cutDeploy'];
+
+// ─── Helpers of the cut-deploy rounds ───
+async function money() {
+  const w = await call('wallet.refreshBalance');
+  return { sol: Number(w?.balanceSOL ?? NaN), dvpn: Number(w?.balanceDVPN ?? NaN) };
+}
+async function sameMoney(before, what) {
+  const after = await money();
+  // A payment moves at least 0.06 SOL and the 1 tDVPN bond; a fee-sized drift is not one.
+  assert(Math.abs(after.sol - before.sol) < 0.001 && Math.abs(after.dvpn - before.dvpn) < 0.5,
+    `${what} moved money: ${before.sol} SOL ${before.dvpn} tDVPN → ${after.sol} SOL ${after.dvpn} tDVPN`);
+}
+async function startSpareDeploy(tag) {
+  const port = BASE_PORT + 10 * portSlot++;
+  const moniker = `cl${LANE}-${tag}-${Date.now().toString(36).slice(-4)}`;
+  const started = await call(
+    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    120_000,
+  );
+  const st = await call(`deploy.status ${started.jobId}`).catch(() => null);
+  // Funding comes after SSH, Docker, ports and the image check: still in preflight means nothing was paid yet.
+  assert(!st || ['connecting', 'preflight', 'docker-check', 'image-build'].includes(st.phase),
+    `the deploy was already at "${st?.phase}" when it was to be stopped before payment`);
+  return { ...started, port };
+}
+async function gone(nodeId, what) {
+  for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(5_000)) {
+    if (!(await call('nodes.list')).some((x) => x.id === nodeId)) return;
+  }
+  throw new Error(`${what}: node record ${nodeId.slice(0, 8)} still listed after 3 min`);
+}
+function containerOf(nodeId) {
+  const name = `sentinel-sol-${nodeId.slice(0, 12)}`;
+  try {
+    return execFileSync('sudo', ['-n', 'docker', 'ps', '-a', '-q', '--filter', `name=${name}`], { stdio: 'pipe' }).toString().trim() ? name : '';
+  } catch (err) {
+    throw new Error(`docker ps failed: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`);
+  }
+}
 
 // ─── Run ───
 const report = { lane: LANE, started: new Date().toISOString(), rounds: [], deploys: 0, removed: [], left: [], rssMb: [] };

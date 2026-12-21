@@ -6,7 +6,8 @@
 // Advice works (rule 3): Stop all is held back with the reason when no node runs.
 // Toasts (Toast.tsx, ALERTS "Toasts"): a success toast leaves after about 5 s; a pointer resting on the stack stops its
 //   clock, and it leaves a few seconds after the pointer goes.
-// Not here: deploy cancelled at each stage, removal cut at each stage, app closed during a deploy (they need SOL: lanes).
+// Not here: deploy cancelled / app closed before payment (chaos-lane.mjs rounds cancelDeploy, cutDeploy: they need a
+// funded wallet), removal cut at each stage (lanes).
 import { sleep } from '../journey.mjs';
 import { run as firstStart } from './00-key-file-local-deploy.mjs';
 
@@ -16,8 +17,11 @@ const dialog = (t) => t.page.js(`(() => { const d = document.querySelector('.con
   focus: a ? (a.tagName === 'INPUT' ? 'input' : (a.textContent || '').trim()) : null, inside: !!a && d.contains(a) }; })()`);
 const PRUNE_TOAST = `[...document.querySelectorAll('.toast')].find((e) => /Nothing to prune|Prune complete/.test(e.textContent))`;
 
+// A real Enter key carries the character "\r": without it CDP sends no keypress, so a focused button is never
+// activated (ConfirmModal leaves Enter on a button to the button's own native click).
 async function key(t, name, code, vk) {
-  for (const type of ['keyDown', 'keyUp']) await t.page.send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: vk });
+  const text = name === 'Enter' ? { text: '\r', unmodifiedText: '\r' } : {};
+  for (const type of ['keyDown', 'keyUp']) await t.page.send('Input.dispatchKeyEvent', { type, key: name, code, windowsVirtualKeyCode: vk, ...(type === 'keyDown' ? text : {}) });
   await t.settle();
 }
 const pointerAway = async (t) => t.page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 2, y: await t.page.js('window.innerHeight - 2') });
