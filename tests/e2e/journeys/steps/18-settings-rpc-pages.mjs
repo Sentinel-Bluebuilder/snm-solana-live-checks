@@ -3,7 +3,7 @@
 // Failover: the list is saved as [a dead server, mainnet, the devnet one it had]; Check now shows the first Down,
 // mainnet Down with "not devnet", devnet Reachable; a wallet balance read still lands (it went to the third), and
 // mainnet was only asked who it is (genesis / slot), never for an account. The original list is saved back.
-// Pages: Activity, On-Chain Specs, System, Help, CLI, each checked at both sizes.
+// Pages: Activity, On-Chain Specs, System, Help, CLI, each checked at both sizes. System: Live off stops the readings, on restarts them.
 // Not here yet (part 2): timers, chain-call server with Docker off, saved logins forgotten, image download vs build,
 // Help diagnostics export (a native save dialog CDP cannot fill), alerts, deploy/removal cut at each stage.
 // No money: journey 0's throwaway key file is never funded.
@@ -26,6 +26,30 @@ async function openSettings(t) {
 async function save(t, what) {
   await t.click('Save changes', { within: '.settings-page' });
   await t.until(`document.querySelector('.settings-page')?.textContent.includes('Settings saved')`, `"Settings saved" (${what})`, 20000);
+}
+
+// System page "Live" switch: off must stop the main process's 1 s readings (stopLiveStats, not just a hidden
+// value), on must start them again. Readings are counted from the page's own subscription.
+const liveCount = (t) => t.page.js('window.__j18live?.n ?? -1');
+async function systemLiveSwitch(t) {
+  const live = `document.querySelector('main button[role="switch"]')?.getAttribute('aria-checked')`;
+  await t.page.js(`(() => { if (window.__j18live) return; const c = { n: 0 }; window.__j18live = c;
+    c.off = window.api.system.onLiveStats(() => { c.n += 1; }); })()`);
+  if ((await t.page.js(live)) !== 'true') throw new Error(`System Live must start on, aria-checked ${await t.page.js(live)}`);
+  const start = await liveCount(t);
+  await t.until(`window.__j18live.n >= ${start + 2}`, 'live readings arriving with Live on', 10000);
+  await t.click('Live', { within: 'main', sel: 'button[role="switch"]' });
+  await t.until(`${live} === 'false'`, 'Live switch off', 5000);
+  await new Promise((r) => setTimeout(r, 1500)); // a reading already in flight may still land
+  const offAt = await liveCount(t);
+  await new Promise((r) => setTimeout(r, 4000));
+  const offEnd = await liveCount(t);
+  if (offEnd !== offAt) throw new Error(`Live off: the main process kept reading, ${offEnd - offAt} readings in 4 s`);
+  await t.check('system live off', { keep: true });
+  await t.click('Live', { within: 'main', sel: 'button[role="switch"]' });
+  await t.until(`${live} === 'true' && window.__j18live.n >= ${offEnd + 2}`, 'live readings again after Live on', 10000);
+  await t.check('system live on again');
+  await t.page.js('window.__j18live.off?.(); delete window.__j18live; true');
 }
 
 export async function run(t, ctx) {
@@ -80,6 +104,7 @@ export async function run(t, ctx) {
     await t.until(`document.querySelector('.nav-item.active')?.textContent.includes(${JSON.stringify(label)})
       && [...document.querySelectorAll('main h1, main h2')].some((h) => h.getClientRects().length)`, `${label} page open with its heading`, 20000);
     await t.check(`page ${label}`, { keep: label === 'Help' });
+    if (label === 'System') await systemLiveSwitch(t);
   }
 
   // CLI page (still open): Start server, run a read through it (the answer comes back on the stream), Stop server.
