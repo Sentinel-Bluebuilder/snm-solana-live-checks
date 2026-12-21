@@ -506,21 +506,28 @@ async function main() {
     return h.text.split('\n')[0];
   });
   // A Windows runner's own Docker runs Windows containers only (lane 14 Windows, 2026-12-21): a remote run is
-  // still complete there, its chain reads go to the connected server (fix A). Only that named reason is accepted.
+  // still complete there, its chain reads go to the connected server (fix A). Lane 15 Windows (run 50870562232) got a
+  // runner with no Docker Desktop at all: same case. Only these named reasons on Windows are accepted.
   let noLinuxDocker = false;
+  let noDockerReason = '';
   await check('system.report', async () => {
     const r = await call('system.report');
-    if (!r.dockerReachable && r.dockerReason === 'windows-containers' && TARGET === 'remote') {
-      assert(/Switch to Linux containers/.test(r.dockerError ?? ''), `no switch advice: ${r.dockerError}`);
+    const named = ['windows-containers', 'desktop-not-installed', 'desktop-not-running'];
+    if (!r.dockerReachable && named.includes(r.dockerReason) && TARGET === 'remote' && process.platform === 'win32') {
+      if (r.dockerReason === 'windows-containers') assert(/Switch to Linux containers/.test(r.dockerError ?? ''), `no switch advice: ${r.dockerError}`);
+      else assert(/Docker Desktop/.test(r.dockerError ?? ''), `no Docker Desktop advice: ${r.dockerError}`);
       noLinuxDocker = true;
-      return `${r.osLabel} · Docker runs Windows containers only: chain reads go to the connected server`;
+      noDockerReason = r.dockerReason;
+      return `${r.osLabel} · no Linux Docker here (${r.dockerReason}): chain reads go to the connected server`;
     }
     assert(r.dockerReachable, `docker not reachable: ${r.dockerError}`);
     return `${r.osLabel} · Docker ${r.dockerVersion}`;
   });
   /** No Docker here and no server yet: a plain refusal that names both ways out, never a raw Docker error. */
   const cleanNoChainHost = (e) => {
-    assert(/Chain-call server/.test(e) && /Linux containers/.test(e), `not the plain refusal: ${e.slice(0, 200)}`);
+    assert(/Chain-call server/.test(e), `not the plain refusal: ${e.slice(0, 200)}`);
+    if (noDockerReason === 'windows-containers') assert(/Linux containers/.test(e), `no switch advice: ${e.slice(0, 200)}`);
+    else assert(/Docker Desktop/.test(e), `no Docker Desktop advice: ${e.slice(0, 200)}`);
     assert(!/docker load failed|cannot load linux image|\b(undefined|TypeError)\b/i.test(e), `raw error text: ${e.slice(0, 200)}`);
     return e.slice(0, 120);
   };
@@ -713,10 +720,11 @@ async function main() {
     if (noLinuxDocker) {
       // Windows-containers engine (lane 14 Windows): the overview names that reason (Manage Docker shows the switch
       // advice from it) and prune refuses with the advice, never touching the Windows engine.
-      assert(!o.reachable && o.reason === 'windows-containers', `overview on a Windows-containers engine: ${JSON.stringify({ reachable: o.reachable, reason: o.reason, error: o.error })}`);
+      assert(!o.reachable && o.reason === noDockerReason, `overview with no Linux Docker (${noDockerReason}): ${JSON.stringify({ reachable: o.reachable, reason: o.reason, error: o.error })}`);
       const err = await callFails('docker.prune');
-      assert(/Switch to Linux containers/.test(err), `prune refusal without switch advice: ${err}`);
-      return 'Windows containers only: overview names the reason, prune refuses with the switch advice';
+      const advice = noDockerReason === 'windows-containers' ? /Switch to Linux containers/ : /Docker Desktop/;
+      assert(advice.test(err) && !/\b(undefined|TypeError|ENOENT|EPIPE)\b/.test(err), `prune refusal not plain: ${err}`);
+      return `no Linux Docker (${noDockerReason}): overview names the reason, prune refuses with the advice`;
     }
     assert(o.reachable && Array.isArray(o.sentinelImages), 'docker overview not reachable');
     const pr = await call('docker.prune', 120_000);
