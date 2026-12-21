@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PublicKey } from '@solana/web3.js';
+import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import os from 'node:os';
@@ -53,6 +55,7 @@ vi.mock('../../src/main/services/solana-client', () => ({
       chainFake.sigCalls++;
       return chainFake.sigsOf.get(key.toBase58()) ?? chainFake.sigs;
     },
+    getTokenAccountsByOwner: async () => ({ value: [] }),
     getParsedTransaction: async (sig: string) => {
       chainFake.txCalls++;
       if (chainFake.failing.has(sig)) throw new Error('429 Too Many Requests');
@@ -181,6 +184,10 @@ describeLedger('filing the earlier history', () => {
   });
 });
 
+/** Where a key's DVPN moves: its token account (Token-2022). */
+const dvpnAccount = (owner: string): string =>
+  getAssociatedTokenAddressSync(new PublicKey(MINT), new PublicKey(owner), true, TOKEN_2022_PROGRAM_ID).toBase58();
+
 describeLedger('reading the history from the chain', () => {
   const T0 = Math.floor((NOW - 30 * DAY) / 1000);
   const OP = 'So11111111111111111111111111111111111111112'; // a real address: the history is read by it
@@ -266,8 +273,8 @@ describeLedger('reading the history from the chain', () => {
     chainFake.txs.set('w-a', earned(OP, T0));
     chainFake.txs.set('w-b', earned(OP2, T0));
     chainFake.txs.set('shared', tx({ pre: [[2, OP, 1_000], [4, OP2, 1_000]], post: [[2, OP, 500], [4, OP2, 1_500]], time: T0 + 60 }));
-    chainFake.sigsOf.set(OP, [sig('shared', T0 + 60), sig('w-a', T0)]);
-    chainFake.sigsOf.set(OP2, [sig('shared', T0 + 60), sig('w-b', T0)]);
+    chainFake.sigsOf.set(dvpnAccount(OP), [sig('shared', T0 + 60), sig('w-a', T0)]);
+    chainFake.sigsOf.set(dvpnAccount(OP2), [sig('shared', T0 + 60), sig('w-b', T0)]);
     // The receiving key is read first: for it the transaction has no moves. The sender must still file its payout.
     try {
       await pw.readPastOf(other.id, OP2, NOW);
@@ -279,6 +286,30 @@ describeLedger('reading the history from the chain', () => {
     expect(e.lifetimeEarned(other.id)).toBe(1_000);
     expect(e.payoutList('all', NOW, other.id)).toHaveLength(0);
     expect(e.payoutList('all', NOW, node.id)).toHaveLength(1); // was 0: the receiver's "no moves", kept under the bare signature
+  });
+
+  it('reads the DVPN token account history of the key, not the session transactions the node key signs', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    chainFake.txs.clear();
+    const sessions = Array.from({ length: 40 }, (_, i) => ({ signature: `s${i}`, blockTime: T0 + 100 + i, err: null }));
+    for (const s of sessions) chainFake.txs.set(s.signature, tx({ pre: [], post: [], logs: PROGRAM_LOGS('UpdateSession'), time: s.blockTime }));
+    chainFake.txs.set('w', tx({ pre: [[1, VAULT, 1_000], [2, OP, 0]], post: [[1, VAULT, 0], [2, OP, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time: T0 }));
+    chainFake.txs.set('p', tx({ pre: [[2, OP, 1_000]], post: [[2, OP, 0], [3, WALLET, 1_000]], time: T0 + 50 }));
+    const moves = [{ signature: 'p', blockTime: T0 + 50, err: null }, { signature: 'w', blockTime: T0, err: null }];
+    chainFake.sigsOf.set(OP, [...sessions.reverse(), ...moves]); // the node key signs every session
+    chainFake.sigsOf.set(dvpnAccount(OP), moves); // its DVPN moves only
+    chainFake.txCalls = 0;
+    try {
+      await pw.readPastOf(node.id, OP, NOW);
+    } finally {
+      chainFake.sigsOf.clear();
+    }
+    expect(chainFake.txCalls).toBe(2); // was 42: every session the key signed
+    expect(e.lifetimeEarned(node.id)).toBe(1_000);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(1);
+    expect(e.pastNotRead([node.id])).toEqual([]);
   });
 
   it('the same answers as reading everything in one look', async () => {

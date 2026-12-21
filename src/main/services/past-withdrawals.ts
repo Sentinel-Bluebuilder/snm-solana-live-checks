@@ -1,4 +1,5 @@
 import { PublicKey, type ConfirmedSignatureInfo, type ParsedTransactionWithMeta } from '@solana/web3.js';
+import { getAssociatedTokenAddressSync, TOKEN_2022_PROGRAM_ID } from '@solana/spl-token';
 import { isLocked } from './app-password';
 import { MINT, PROGRAM_ID } from './chain';
 import { keepPastTx, pastNotRead, pastTry, pastTxRead, recordPastMoves, type PastMove } from './earnings';
@@ -74,6 +75,32 @@ export function movesOfTx(tx: ParsedTransactionWithMeta, operator: string, sig: 
   return out;
 }
 
+/**
+ * Every account where the key's DVPN moves: its token account (also when closed since) and any other it holds now.
+ * A move is a change of the key's own DVPN balance (`movesOfTx`), so it is always in one of these histories, while
+ * the key's own history is mostly the session transactions its node signs (devnet: 3,000+ against 121).
+ */
+async function dvpnAccountsOf(operator: string): Promise<string[]> {
+  const key = new PublicKey(operator);
+  const mint = new PublicKey(MINT);
+  const out = new Set([getAssociatedTokenAddressSync(mint, key, true, TOKEN_2022_PROGRAM_ID).toBase58()]);
+  const held = await withRetry(
+    () => withRpcTimeout(async () => (await connection()).getTokenAccountsByOwner(key, { mint }), RPC_QUERY_TIMEOUT_MS, 'node key token accounts'),
+    'node key token accounts',
+  );
+  for (const a of held.value) out.add(a.pubkey.toBase58());
+  return [...out];
+}
+
+/** The key's DVPN transactions older than `before` (epoch ms), newest first, each once, at most `MOST`. */
+async function dvpnHistoryBefore(operator: string, before: number): Promise<ConfirmedSignatureInfo[]> {
+  const seen = new Map<string, ConfirmedSignatureInfo>();
+  for (const account of await dvpnAccountsOf(operator)) {
+    for (const s of (await signaturesBefore(account, before)).sigs) seen.set(s.signature, s);
+  }
+  return [...seen.values()].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0)).slice(0, MOST);
+}
+
 /** Signatures of `address` older than `before` (epoch ms), newest first; `complete` when none was left out. */
 async function signaturesBefore(address: string, before: number): Promise<{ sigs: ConfirmedSignatureInfo[]; complete: boolean }> {
   const key = new PublicKey(address);
@@ -101,7 +128,7 @@ async function signaturesBefore(address: string, before: number): Promise<{ sigs
  * oldest left out by design: that history counts as read too.
  */
 export async function readPastOf(nodeId: string, operator: string, firstAt: number): Promise<number> {
-  const { sigs } = await signaturesBefore(operator, firstAt);
+  const sigs = await dvpnHistoryBefore(operator, firstAt);
   const kept = pastTxRead(operator, sigs.map((s) => s.signature));
   const fresh: Array<[string, PastMove[]]> = [];
   /** null from the server: it no longer has the transaction. */

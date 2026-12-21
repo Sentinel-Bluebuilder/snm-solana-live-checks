@@ -38,7 +38,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci
+      - run: npm ci || { sleep 20; npm ci; }
       - run: npx --no-install install-electron --no
       - run: npm run build
       - run: npx --no-install electron-builder --mac dmg --${{ matrix.arch }} --publish never

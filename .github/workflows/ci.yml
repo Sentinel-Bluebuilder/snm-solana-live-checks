@@ -40,7 +40,9 @@ jobs:
 
       # Diagnosis (windows agent 12-21): the first npm ci on a fresh Windows runner takes ~4 min, a second one on the
       # same machine 43 s (cold start, not the packages). Show each install script with timestamps to find the slow one.
-      - run: npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}
+      # One retry: run 50775743162 (Mac) failed in npm ci when node-gyp timed out fetching SHASUMS256.txt from nodejs.org.
+      - shell: bash
+        run: npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }} || { sleep 20; npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; }
 
       - name: Typecheck (main + renderer)
         run: npm run typecheck
