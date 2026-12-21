@@ -265,6 +265,8 @@ export interface WalletState {
   phraseChecked?: boolean;
   /** No wallet is signed in, and a wallet file that does not open is in the way of a new one. */
   vaultUnreadable?: boolean;
+  /** The wallet file is there but the OS keychain gave no key for it (macOS: Deny). Reopen and allow; never set it aside. */
+  keychainRefused?: boolean;
 }
 
 /** The addresses one recovery phrase can open (keys.ts WALLET_PATHS). */

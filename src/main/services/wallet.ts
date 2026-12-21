@@ -270,7 +270,9 @@ export function getWallet(): Promise<WalletState> {
     const current = (await readStore()).wallet;
     if (!secret || !address) {
       if (current?.address) await publishWallet(null);
-      return { ...disconnected(), ...((await hasSecretFile()) ? { vaultUnreadable: true } : {}) };
+      if (!(await hasSecretFile())) return disconnected();
+      // No keychain key (macOS: the person chose Deny) says nothing about the file: it must not be set aside.
+      return { ...disconnected(), vaultUnreadable: true, ...(safeStorage.isEncryptionAvailable() ? {} : { keychainRefused: true }) };
     }
     if (current?.address === address && current.secretKind === secret.kind && current.hasMnemonic === (secret.kind === 'mnemonic')) return { ...current };
     const wallet = walletMetadata(secret, address, current?.address === address ? current : undefined);

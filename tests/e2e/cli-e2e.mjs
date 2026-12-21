@@ -505,11 +505,25 @@ async function main() {
     assert(q.ok, q.error);
     return h.text.split('\n')[0];
   });
+  // A Windows runner's own Docker runs Windows containers only (lane 14 Windows, 2026-12-21): a remote run is
+  // still complete there, its chain reads go to the connected server (fix A). Only that named reason is accepted.
+  let noLinuxDocker = false;
   await check('system.report', async () => {
     const r = await call('system.report');
+    if (!r.dockerReachable && r.dockerReason === 'windows-containers' && TARGET === 'remote') {
+      assert(/Switch to Linux containers/.test(r.dockerError ?? ''), `no switch advice: ${r.dockerError}`);
+      noLinuxDocker = true;
+      return `${r.osLabel} · Docker runs Windows containers only: chain reads go to the connected server`;
+    }
     assert(r.dockerReachable, `docker not reachable: ${r.dockerError}`);
     return `${r.osLabel} · Docker ${r.dockerVersion}`;
   });
+  /** No Docker here and no server yet: a plain refusal that names both ways out, never a raw Docker error. */
+  const cleanNoChainHost = (e) => {
+    assert(/Chain-call server/.test(e) && /Linux containers/.test(e), `not the plain refusal: ${e.slice(0, 200)}`);
+    assert(!/docker load failed|cannot load linux image|\b(undefined|TypeError)\b/i.test(e), `raw error text: ${e.slice(0, 200)}`);
+    return e.slice(0, 120);
+  };
   await check('settings.set: dedicated RPC first, public devnet as fallback', async () => {
     // HELIUS_RPC_URL in the environment wins over the env file.
     let urls = process.env.HELIUS_RPC_URL ? [process.env.HELIUS_RPC_URL.trim()] : [];
@@ -526,13 +540,15 @@ async function main() {
     assert(s.rpcUrls.length === next.length, 'rpc list not saved');
     return next.map(hostOf).join(' → ');
   });
-  await check('program.status: devnet program, not paused, image identity matches', async () => {
+  const programStatusOk = async () => {
     // First use after a Dockerfile/source change builds the image here (minutes), like a deploy.
     const r = await call('program.status', 45 * 60_000);
     assert(r.params.paused === 0, `paused mask ${r.params.paused}`);
     assert(r.image.network === 'devnet' && r.image.program_id === PROGRAM_ID, JSON.stringify(r.image));
     return `feeBps ${r.params.feeBps} · minNodeBond ${r.params.minNodeBond} · unbonding ${r.params.unbondingSeconds}s · image ${r.image.tag}`;
-  });
+  };
+  if (noLinuxDocker) await check('program.status with no Linux Docker and no server yet: plain refusal', async () => cleanNoChainHost(await callFails('program.status')));
+  else await check('program.status: devnet program, not paused, image identity matches', programStatusOk);
   await check('settings.get (RPC API keys redacted for pipe clients)', async () => {
     const s = await call('settings.get');
     assert(Array.isArray(s.rpcUrls) && 'priorityFeeMicroLamports' in s && s.upstreamDir, 'unexpected settings shape');
@@ -663,11 +679,13 @@ async function main() {
     });
   }
   await check('bare value flag is rejected', async () => callFails('wallet.send --to --amount 1'));
-  await check('nodes.sweepTestChannels --dry-run sends nothing', async () => {
+  const sweepDryRunOk = async () => {
     const r = await call('nodes.sweepTestChannels --dry-run', 300_000);
     assert(r.dryRun === true && r.errors.length === 0, JSON.stringify(r).slice(0, 200));
     return `would start-close ${r.startedClose.length} · would close ${r.closed.length} · waiting ${r.pending.length}`;
-  });
+  };
+  if (noLinuxDocker) await check('nodes.sweepTestChannels --dry-run with no Linux Docker and no server yet: plain refusal', async () => cleanNoChainHost(await callFails('nodes.sweepTestChannels --dry-run')));
+  else await check('nodes.sweepTestChannels --dry-run sends nothing', sweepDryRunOk);
   await check('ssh.test fails cleanly on an unreachable host', async () => {
     const r = await call('ssh.test --host 192.0.2.1 --port 22 --username root --password x', 60_000);
     assert(r.ok === false && r.message, JSON.stringify(r));
@@ -750,6 +768,11 @@ async function main() {
     return `node ${nodeId}`;
   });
   if (!ok4) return report();
+  if (noLinuxDocker) {
+    // The deploy left this run connected to its server: the reads refused at P0/P2 now run there.
+    await check('program.status on the connected server (no Linux Docker here)', programStatusOk);
+    await check('nodes.sweepTestChannels --dry-run on the connected server sends nothing', sweepDryRunOk);
+  }
   let node = await call(`nodes.get ${nodeId}`);
   {
     const st = state.nodes.find((x) => x.nodeId === nodeId);

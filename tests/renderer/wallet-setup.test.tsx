@@ -209,6 +209,14 @@ describe('WalletSetup', () => {
     expect(screen.queryByText(/cannot be opened/)).toBeNull();
   });
 
+  it('a wallet the keychain refused gets the reopen advice, not Set it aside (macOS Deny)', async () => {
+    vi.mocked(window.api.wallet.get).mockResolvedValue({ address: null, vaultUnreadable: true, keychainRefused: true } as never);
+    render(<WalletSetup />);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/keychain/);
+    expect(screen.queryByRole('button', { name: 'Set it aside' })).toBeNull();
+    expect(screen.queryByText(/set the old file aside/)).toBeNull();
+  });
+
   it('a failed save is shown on the check, and Check can be pressed again', async () => {
     vi.mocked(window.api.wallet.create).mockRejectedValueOnce(new Error('disk full'));
     const { user, container, asks } = await toCheck();

@@ -118,7 +118,7 @@ export function WalletSetup() {
   };
 
   // A wallet file that does not open: nothing can be created over it, so the person needs a way on.
-  const [unreadable, setUnreadable] = useState(false);
+  const [unreadable, setUnreadable] = useState<false | 'file' | 'keychain'>(false);
   useEffect(() => {
     if (address) {
       setUnreadable(false);
@@ -126,7 +126,7 @@ export function WalletSetup() {
     }
     let current = true;
     window.api.wallet.get().then(
-      (w) => { if (current) setUnreadable(w.vaultUnreadable === true); },
+      (w) => { if (current) setUnreadable(w.vaultUnreadable !== true ? false : w.keychainRefused ? 'keychain' : 'file'); },
       (err: unknown) => console.warn('[wallet setup] wallet state not read', err),
     );
     return () => { current = false; };
@@ -320,7 +320,19 @@ export function WalletSetup() {
             />
           </div>
           {error && <div className="callout callout-danger">{t(error)}</div>}
-          {unreadable && (
+          {unreadable === 'keychain' && (
+            <div className="callout callout-warn ws-unreadable" role="alert">
+              <div>
+                <strong>{t('The app may not use its keychain key, so your saved wallet stays closed')}</strong>
+                <p>
+                  {window.api.platform === 'darwin'
+                    ? t('macOS did not let the app use its keychain key. Quit the app, open it again and choose Always Allow when macOS asks. Your wallet file is kept.')
+                    : t('The system keychain did not give the app its key. Unlock or turn on the keychain, then quit and open the app again. Your wallet file is kept.')}
+                </p>
+              </div>
+            </div>
+          )}
+          {unreadable === 'file' && (
             <div className="callout callout-warn ws-unreadable" role="alert">
               <div>
                 <strong>{t('A saved wallet on this computer cannot be opened')}</strong>

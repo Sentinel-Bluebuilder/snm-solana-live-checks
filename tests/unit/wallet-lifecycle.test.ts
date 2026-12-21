@@ -9,6 +9,7 @@ const io = vi.hoisted(() => ({
   dir: '',
   failVaultRename: false,
   badSeal: false,
+  noKeychain: false,
   beforeMetadataRename: undefined as (() => Promise<void>) | undefined,
   balance: vi.fn(),
   updates: [] as (string | null)[],
@@ -17,7 +18,7 @@ const io = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getPath: () => io.dir },
   safeStorage: {
-    isEncryptionAvailable: () => true,
+    isEncryptionAvailable: () => !io.noKeychain,
     encryptString: (value: string) => Buffer.from(io.badSeal ? 'garbage' : value, 'utf8'),
     decryptString: (value: Buffer) => value.toString('utf8'),
   },
@@ -160,6 +161,19 @@ describe('the phrase of the wallet that is signed in', () => {
     await fs.rm(kept!);
     expect((await wallet.getWallet()).vaultUnreadable).toBeUndefined();
     expect((await wallet.importKeyFile(encode(keyB), null)).address).toBe(addrB);
+  });
+
+  it('a wallet the keychain refuses (macOS Deny) is told as a keychain refusal, and is never set aside', async () => {
+    await wallet.importKeyFile(encode(keyA), null);
+    io.noKeychain = true;
+    try {
+      expect(await wallet.getWallet()).toMatchObject({ address: null, vaultUnreadable: true, keychainRefused: true });
+      await expect(wallet.setAsideUnreadable()).rejects.toThrow(/cannot safely save/);
+    } finally {
+      io.noKeychain = false;
+    }
+    expect((await wallet.getWallet()).address).toBe(addrA);
+    expect((await wallet.getWallet()).keychainRefused).toBeUndefined();
   });
 });
 

@@ -3037,13 +3037,15 @@ export async function inspectNodeTrust(id: string): Promise<{
 
 /**
  * Program parameters + pause mask + the node image's link-time identity,
- * read with a key-less dvpnctl home (read-only; nothing is signed).
+ * read with a key-less dvpnctl home (read-only; nothing is signed). This computer's Docker,
+ * else a connected server (fix A): a Windows-containers-only or stopped Docker refused it even
+ * with a Linux server connected (lane 14 Windows, 2026-12-21).
  */
 export async function programOverview(): Promise<{ params: unknown; status: unknown; image: unknown }> {
-  const rt = await openRuntime({ id: '00000000-0000-4000-8000-0000000000a0', target: 'local', runtimeId: undefined, host: undefined, imageTag: await chainCtlImageTag() });
+  const rt = await openWalletCtl('00000000-0000-4000-8000-0000000000a0');
   try {
     await rt.prepare();
-    await rt.writeFile('ctl/config.toml', ctlConfigToml(await pickRPC()), 0o600);
+    await rt.writeFile('ctl/config.toml', ctlConfigToml(await pickRPC({ forRemoteHost: rt.kind === 'remote' })), 0o600);
     const params = await cachedParams(rt);
     const status = await programStatus(rt);
     const image = await ctlVersion(rt);
