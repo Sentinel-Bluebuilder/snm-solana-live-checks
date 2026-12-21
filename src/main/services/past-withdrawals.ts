@@ -23,6 +23,9 @@ const MOST = 3000;
 /** One look at most this often: the history is read only for nodes new to this computer. */
 const EVERY_MS = 10 * 60_000;
 
+/** A complete key history this short is read as it is (see moveSignatures). */
+const SHORT = 10;
+
 /** Looks at a history with transactions the server did not give before those are left out. */
 const TRIES = 5;
 /** Transactions asked for at once, in the background lane: the gateway paces them to the server's limit. */
@@ -107,11 +110,15 @@ export async function dvpnHistoryBefore(operator: string, before: number): Promi
  * signs, or tDVPN it sends), so the key is in it, and so is its token account. Each history alone can be the long
  * one: a node key signs every session (3,000+ against 121 on devnet), while some token accounts take hundreds of
  * program transactions the key is not in (271 against 10). Past the key's own window (`MOST`), the token account's
- * older transactions are all kept: the key's history no longer says which are its.
+ * older transactions are all kept: the key's history no longer says which are its. A short complete key history is
+ * read as it is.
  */
 export async function moveSignatures(operator: string, before: number): Promise<ConfirmedSignatureInfo[]> {
-  const dvpn = await dvpnHistoryBefore(operator, before);
   const own = await signaturesBefore(operator, before);
+  // A short, complete history of the key holds every move and is the cheapest list: listing the token accounts
+  // would cost more than it saves (devnet: 11 keys of 2 to 7 transactions).
+  if (own.complete && own.sigs.length <= SHORT) return own.sigs;
+  const dvpn = await dvpnHistoryBefore(operator, before);
   const mine = new Set(own.sigs.map((s) => s.signature));
   const oldestOwn = own.complete ? -Infinity : Math.min(...own.sigs.map((s) => s.blockTime ?? 0));
   return dvpn.filter((s) => mine.has(s.signature) || (s.blockTime ?? 0) < oldestOwn);

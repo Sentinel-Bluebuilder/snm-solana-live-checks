@@ -339,6 +339,27 @@ describeLedger('reading the history from the chain', () => {
     expect(e.payoutList('all', NOW, node.id)).toHaveLength(1);
   });
 
+  it('a short complete key history is read as it is, without listing the token accounts', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    chainFake.txs.clear();
+    chainFake.txs.set('w', tx({ pre: [[1, VAULT, 1_000], [2, OP, 0]], post: [[1, VAULT, 0], [2, OP, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time: T0 }));
+    chainFake.sigsOf.set(OP, [{ signature: 'w', blockTime: T0, err: null }]);
+    // Its token account holds the withdrawal too, among 40 program credits the key is not in.
+    const credits = Array.from({ length: 40 }, (_, i) => ({ signature: `c${i}`, blockTime: T0 + 140 - i, err: null }));
+    chainFake.sigsOf.set(dvpnAccount(OP), [...credits, { signature: 'w', blockTime: T0, err: null }]);
+    chainFake.sigCalls = 0;
+    chainFake.txCalls = 0;
+    try {
+      await pw.readPastOf(node.id, OP, NOW);
+    } finally {
+      chainFake.sigsOf.clear();
+    }
+    expect(chainFake.sigCalls + chainFake.txCalls).toBe(2); // was 3: the token account's history read too
+    expect(e.lifetimeEarned(node.id)).toBe(1_000);
+  });
+
   it('keeps the token account transactions older than the key\'s 3,000 newest', async () => {
     const e = await import('../../src/main/services/earnings');
     const pw = await import('../../src/main/services/past-withdrawals');

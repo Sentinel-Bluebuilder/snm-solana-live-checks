@@ -2,6 +2,16 @@
 
 export type Rgb = readonly [number, number, number];
 
+const DOT_FLIGHT_MS = 780;
+const DOT_STAGGER_MS = 300;
+
+/** First-frame dots start 45% above the surface. Land and country lights follow the same path. */
+export function dotScale(elapsed: number, delay: number): number {
+  if (elapsed >= DOT_FLIGHT_MS + DOT_STAGGER_MS * 0.7) return 1;
+  const progress = Math.max(0, Math.min(1, (elapsed - delay * DOT_STAGGER_MS) / DOT_FLIGHT_MS));
+  return 1 + 0.45 * (1 - progress) ** 3;
+}
+
 export const hexToRgb = (hex: string): Rgb => [
   parseInt(hex.slice(1, 3), 16),
   parseInt(hex.slice(3, 5), 16),
@@ -22,17 +32,21 @@ export interface Pixels {
 export function stampDot(img: Pixels, cx: number, cy: number, r: number, [red, green, blue]: Rgb, opacity = 1): void {
   const { data, width, height } = img;
   const reach = r + 0.5;
-  const x0 = Math.max(0, Math.floor(cx - reach));
-  const x1 = Math.min(width - 1, Math.floor(cx + reach));
-  const y0 = Math.max(0, Math.floor(cy - reach));
-  const y1 = Math.min(height - 1, Math.floor(cy + reach));
+  // Test pixel centers: the soft edge ends half a pixel beyond the radius.
+  const x0 = Math.max(0, Math.floor(cx - r));
+  const x1 = Math.min(width - 1, Math.floor(cx + r));
+  const y0 = Math.max(0, Math.floor(cy - r));
+  const y1 = Math.min(height - 1, Math.floor(cy + r));
+  const reachSquared = reach * reach;
   for (let y = y0; y <= y1; y++) {
     const dy = y + 0.5 - cy;
-    for (let x = x0; x <= x1; x++) {
+    const dySquared = dy * dy;
+    let i = (y * width + x0) * 4;
+    for (let x = x0; x <= x1; x++, i += 4) {
       const dx = x + 0.5 - cx;
-      const cover = Math.min(1, reach - Math.sqrt(dx * dx + dy * dy));
-      if (cover <= 0) continue;
-      const i = (y * width + x) * 4;
+      const distanceSquared = dx * dx + dySquared;
+      if (distanceSquared >= reachSquared) continue;
+      const cover = Math.min(1, reach - Math.sqrt(distanceSquared));
       const alpha = Math.round(cover * opacity * 255);
       // Where two dots touch, the stronger one wins.
       if (alpha <= data[i + 3]) continue;

@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_WAIT_MS, hexToRgb, nextFrameWait, stampDot } from '../../src/renderer/src/screens/overview/globe-draw';
+import { IDLE_WAIT_MS, dotScale, hexToRgb, nextFrameWait, stampDot } from '../../src/renderer/src/screens/overview/globe-draw';
 
 const still = { visible: true, focused: true, reduced: false, opening: false, handled: false, settling: false };
+
+it('starts every dot at its original distance and settles the last one within a second', () => {
+  expect(dotScale(0, 0)).toBe(1.45);
+  expect(dotScale(0, 0.7)).toBe(1.45);
+  expect(dotScale(200, 0)).toBeLessThan(dotScale(200, 0.7));
+  expect(dotScale(780, 0)).toBe(1);
+  expect(dotScale(780, 0.7)).toBeGreaterThan(1);
+  expect(dotScale(990, 0.7)).toBe(1);
+});
 
 describe('when the globe draws its next frame', () => {
   it('turns at about 30 frames a second, not at every screen refresh', () => {
@@ -57,5 +66,22 @@ describe('stampDot', () => {
     for (let y = 0; y < 9; y++) expect(at(img, 0, y)[3]).toBe(0);
     stampDot(img, -20, -20, 1.5, [9, 9, 9]);
     expect(at(img, 0, 0)[3]).toBe(0);
+  });
+
+  it('matches full-image coverage for fractional positions, overlaps and clipped dots', () => {
+    const img = image(13, 11);
+    const expected = new Uint8ClampedArray(img.data.length);
+    for (const [cx, cy, r, opacity] of [[4.75, 6.25, 1.84, 1], [5, 7.5, 2, 0.07], [-0.3, 0.7, 1.12, 0.6], [12.9, 11, 2.65, 1]]) {
+      stampDot(img, cx, cy, r, [60, 140, 220], opacity);
+      for (let y = 0; y < img.height; y++) {
+        for (let x = 0; x < img.width; x++) {
+          const coverage = Math.min(1, r + 0.5 - Math.hypot(x + 0.5 - cx, y + 0.5 - cy));
+          const alpha = Math.round(coverage * opacity * 255);
+          const offset = (y * img.width + x) * 4;
+          if (alpha > expected[offset + 3]) expected.set([60, 140, 220, alpha], offset);
+        }
+      }
+    }
+    expect(img.data).toEqual(expected);
   });
 });

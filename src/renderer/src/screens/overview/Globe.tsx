@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { countryName } from '../../lib/country-name';
-import { hexToRgb, nextFrameWait, stampDot } from './globe-draw';
+import { dotScale, hexToRgb, nextFrameWait, stampDot } from './globe-draw';
 
 /**
  * Dotted globe for the homepage. Land is ~11,500 pre-sampled dots (Natural Earth, see
@@ -10,8 +10,8 @@ import { hexToRgb, nextFrameWait, stampDot } from './globe-draw';
  *
  * Round blue land dots sit over a navy ocean and a faint latitude/longitude grid.
  *
- * Motion: the dots fall in from south to north while the globe spins down onto the focus
- * country, then it turns slowly. A small white light marks each visible node country. Drag to turn it.
+ * Motion: the dots are visible immediately and settle from south to north while the globe
+ * turns toward the focus country. A small white light marks each visible node country. Drag to turn it.
  *
  * It draws only when something moves: about 30 frames a second while turning, every refresh while
  * opening or dragged, and nothing while the window is hidden or another window is in use.
@@ -100,8 +100,9 @@ function buildLand(countries: Record<string, number[]>): Land {
 
 let landPromise: Promise<Land> | null = null;
 function loadLand(): Promise<Land> {
-  landPromise ??= import('./globe-land.json')
-    .then((m) => buildLand((m.default as { countries: Record<string, number[]> }).countries))
+  // Keep the compact JSON in its own chunk; only the first globe needs to decode it.
+  landPromise ??= import('./globe-land.json?raw')
+    .then(({ default: json }) => buildLand(JSON.parse(json).countries))
     .catch((err: unknown) => {
       landPromise = null;
       throw err;
@@ -111,21 +112,26 @@ function loadLand(): Promise<Land> {
 
 const clamp01 = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
 
-/** Bake the stationary sunlight once per size. The land rotates through the same light field. */
-function paintSunlitOcean(layer: HTMLCanvasElement, size: number) {
-  if (layer.width === size && layer.height === size) return;
+/** Keep just the latest size so reopening Home can reuse the stationary sunlight. */
+let cachedOcean: HTMLCanvasElement | undefined;
+function sunlitOcean(size: number): HTMLCanvasElement {
+  if (cachedOcean && cachedOcean.width >= size) return cachedOcean;
+  // Grow in steps while the window is resized; a larger texture can always draw a smaller globe.
+  size = Math.ceil(size / 64) * 64;
+  const layer = document.createElement('canvas');
   layer.width = layer.height = size;
   const ctx = layer.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return layer;
   const pixels = ctx.createImageData(size, size);
   const radius = size / (2 * SKY_EXTENT);
   for (let row = 0; row < size; row++) {
     const y = (size / 2 - row - 0.5) / radius;
     for (let col = 0; col < size; col++) {
       const x = (col + 0.5 - size / 2) / radius;
-      const distance = Math.hypot(x, y);
-      if (distance >= SKY_EXTENT) continue;
-      const z = Math.sqrt(Math.max(0, 1 - distance * distance));
+      const squared = x * x + y * y;
+      if (squared >= SKY_EXTENT * SKY_EXTENT) continue;
+      const distance = Math.sqrt(squared);
+      const z = Math.sqrt(Math.max(0, 1 - squared));
       const towardSun = x * SUN[0] + y * SUN[1];
       const day = clamp01(towardSun + z * SUN[2]);
       // Angular and radial falloffs are independent: a bright point on the horizon,
@@ -153,6 +159,8 @@ function paintSunlitOcean(layer: HTMLCanvasElement, size: number) {
     }
   }
   ctx.putImageData(pixels, 0, 0);
+  cachedOcean = layer;
+  return layer;
 }
 
 /** Latitude and longitude lines every 30 degrees, as runs of unit vectors. */
@@ -209,7 +217,8 @@ export function Globe({ markers, focus }: Props) {
     const ctx = canvas?.getContext('2d');
     if (!wrap || !canvas || !ctx) return undefined;
 
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let reduced = motionPreference.matches;
     let land: Land | null = null;
     let raf = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -229,7 +238,7 @@ export function Globe({ markers, focus }: Props) {
     let focused: string | undefined;
     let onScreen = true;
     let hoverCc: string | null = null;
-    const ocean = document.createElement('canvas');
+    let ocean: HTMLCanvasElement;
     const dots = document.createElement('canvas');
     const dotsCtx = dots.getContext('2d');
     if (!dotsCtx) return undefined;
@@ -245,16 +254,20 @@ export function Globe({ markers, focus }: Props) {
 
     const resize = () => {
       const box = wrap.getBoundingClientRect();
-      w = Math.max(1, Math.round(box.width));
-      h = Math.max(1, Math.round(box.height));
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      const width = Math.max(1, Math.round(box.width));
+      const height = Math.max(1, Math.round(box.height));
+      const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+      if (dotPixels && w === width && h === height && dpr === pixelRatio) return;
+      w = width;
+      h = height;
+      dpr = pixelRatio;
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       dots.width = canvas.width;
       dots.height = canvas.height;
       dotPixels = dotsCtx.createImageData(dots.width, dots.height);
       const radius = Math.min(w, h) * GLOBE_RADIUS;
-      paintSunlitOcean(ocean, Math.min(768, Math.ceil(2 * radius * SKY_EXTENT * dpr)));
+      ocean = sunlitOcean(Math.min(768, Math.ceil(2 * radius * SKY_EXTENT * dpr)));
       redraw(); // a new size clears the canvas
     };
     const viewWatch = new IntersectionObserver((entries) => {
@@ -276,20 +289,20 @@ export function Globe({ markers, focus }: Props) {
       raf = 0;
       if (!land || !dotPixels || !onScreen || document.hidden) return; // redraw() starts it again
       if (!introStart) introStart = now;
-      if (focusRef.current !== focused && !dragging && now - lastTouch > 4000) faceCountry(focusRef.current);
+      if (focusRef.current !== focused && !dragging && (!lastTouch || now - lastTouch > 4000)) faceCountry(focusRef.current);
 
       // Motion is per unit of time, not per frame: the same speed at 60 and 144 Hz, and no
       // lurch after a slow frame or a return from a hidden window.
       const dt = lastFrame ? Math.min(3, (now - lastFrame) / 16.667) : 1;
       lastFrame = now;
-      const intro = reduced ? 1 : clamp01((now - introStart) / INTRO_MS);
+      const elapsed = reduced ? INTRO_MS : now - introStart;
+      const intro = clamp01(elapsed / INTRO_MS);
       if (!dragging) {
         const idle = now - lastTouch > 1800;
         vel += ((idle && !reduced ? AUTO_SPEED : 0) - vel) * (1 - Math.pow(0.96, dt));
         rot += vel * dt;
         if (idle) tilt += (BASE_TILT - tilt) * (1 - Math.pow(0.98, dt));
       }
-      // Spin-down: the globe starts well past the focus and settles onto it.
       const shownRot = rot + (1 - easeOut(intro)) * 2.6;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -331,14 +344,11 @@ export function Globe({ markers, focus }: Props) {
       const { pts, delay } = land;
       const n = delay.length;
       const base = Math.max(0.75, R * 0.0058);
-      dotPixels.data.fill(0);
+      // Read the native ImageData properties once for the whole frame.
+      const pixels = { data: dotPixels.data, width: dotPixels.width, height: dotPixels.height };
+      pixels.data.fill(0);
       for (let i = 0; i < n; i++) {
-        let k = 1;
-        if (intro < 1) {
-          const p = (intro - delay[i]) / 0.3;
-          if (p <= 0) continue;
-          if (p < 1) k = 1 + (1 - easeOut(p)) * 0.45;
-        }
+        const k = dotScale(elapsed, delay[i]);
         const x = pts[i * 3];
         const y = pts[i * 3 + 1];
         const z = pts[i * 3 + 2];
@@ -352,46 +362,46 @@ export function Globe({ markers, focus }: Props) {
           // Light from the upper left; perspective controls dot size independently.
           const illumination = clamp01(x1 * SUN[0] + y2 * SUN[1] + z2 * SUN[2]);
           const band = Math.round(illumination * (LAND_BLUES.length - 1));
-          stampDot(dotPixels, px, py, base * (0.62 + 0.42 * z2) * dpr, LAND_BLUES[band]);
+          stampDot(pixels, px, py, base * (0.62 + 0.42 * z2) * dpr, LAND_BLUES[band]);
         } else {
-          stampDot(dotPixels, px, py, base * 0.55 * dpr, FAR_SIDE_BLUE, 0.07);
+          stampDot(pixels, px, py, base * 0.55 * dpr, FAR_SIDE_BLUE, 0.07);
         }
       }
       dotsCtx.putImageData(dotPixels, 0, 0);
       ctx.drawImage(dots, 0, 0, dots.width / dpr, dots.height / dpr);
 
-      const show = clamp01((intro - 0.75) / 0.25);
       hits.length = 0;
-      if (show > 0) {
-        for (const m of markersRef.current) {
-          const dot = land.markerDots.get(m.cc);
-          if (dot === undefined || intro < delay[dot] + 0.3) continue;
-          const x = pts[dot * 3], y = pts[dot * 3 + 1], z = pts[dot * 3 + 2];
-          const x1 = x * cr + z * sr;
-          const z1 = -x * sr + z * cr;
-          const pz = y * st + z1 * ct;
-          if (pz <= 0.04) continue;
-          const px = cx + x1 * R;
-          const py = cy - (y * ct - z1 * st) * R;
-          const core = (1.35 + Math.min(1.1, Math.sqrt(m.count) * 0.28)) * (0.85 + 0.15 * pz);
-          const opacity = show * clamp01((pz - 0.04) / 0.16);
-          const phase = now * 0.0012 + m.cc.charCodeAt(1);
-          const glow = reduced ? 0.24 : 0.24 + 0.045 * Math.sin(phase);
-          const spread = core * 3.6;
-          const halo = ctx.createRadialGradient(px, py, 0, px, py, spread);
-          halo.addColorStop(0, `rgba(255, 255, 255, ${opacity * glow})`);
-          halo.addColorStop(0.5, `rgba(255, 255, 255, ${opacity * glow * 0.32})`);
-          halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
-          ctx.fillStyle = halo;
-          ctx.fillRect(px - spread, py - spread, spread * 2, spread * 2);
-          ctx.fillStyle = `rgba(255, 255, 255, ${0.96 * opacity})`;
-          ctx.beginPath();
-          ctx.arc(px, py, core, 0, Math.PI * 2);
-          ctx.fill();
-          hits.push({ cc: m.cc, x: px, y: py, count: m.count, mine: m.mine });
-        }
+      for (const m of markersRef.current) {
+        const dot = land.markerDots.get(m.cc);
+        if (dot === undefined) continue;
+        const x = pts[dot * 3], y = pts[dot * 3 + 1], z = pts[dot * 3 + 2];
+        const x1 = x * cr + z * sr;
+        const z1 = -x * sr + z * cr;
+        const pz = y * st + z1 * ct;
+        if (pz <= 0.04) continue;
+        const k = dotScale(elapsed, delay[dot]);
+        const px = cx + x1 * R * k;
+        const py = cy - (y * ct - z1 * st) * R * k;
+        const core = (1.35 + Math.min(1.1, Math.sqrt(m.count) * 0.28)) * (0.85 + 0.15 * pz);
+        const opacity = clamp01((pz - 0.04) / 0.16);
+        const phase = now * 0.0012 + m.cc.charCodeAt(1);
+        const glow = reduced ? 0.24 : 0.24 + 0.045 * Math.sin(phase);
+        const spread = core * 3.6;
+        const halo = ctx.createRadialGradient(px, py, 0, px, py, spread);
+        halo.addColorStop(0, `rgba(255, 255, 255, ${opacity * glow})`);
+        halo.addColorStop(0.5, `rgba(255, 255, 255, ${opacity * glow * 0.32})`);
+        halo.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = halo;
+        ctx.fillRect(px - spread, py - spread, spread * 2, spread * 2);
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.96 * opacity})`;
+        ctx.beginPath();
+        ctx.arc(px, py, core, 0, Math.PI * 2);
+        ctx.fill();
+        hits.push({ cc: m.cc, x: px, y: py, count: m.count, mine: m.mine });
       }
 
+      // Once the globe has settled, pointer moves drive a drag. Holding still needs no frames.
+      if (dragging && intro >= 1) return;
       const wait = nextFrameWait({
         visible: true,
         focused: document.hasFocus(),
@@ -405,14 +415,21 @@ export function Globe({ markers, focus }: Props) {
     };
 
     redrawRef.current = redraw;
+    const landReady = loadLand();
     resize();
     const sizeWatch = new ResizeObserver(resize);
     sizeWatch.observe(wrap);
     viewWatch.observe(wrap);
     window.addEventListener('focus', redraw);
     document.addEventListener('visibilitychange', redraw);
+    const motionChanged = () => {
+      reduced = motionPreference.matches;
+      if (reduced) vel = 0;
+      redraw();
+    };
+    motionPreference.addEventListener('change', motionChanged);
 
-    void loadLand().then(
+    void landReady.then(
       (l) => {
         if (disposed) return;
         land = l;
@@ -445,6 +462,7 @@ export function Globe({ markers, focus }: Props) {
         lastX = e.clientX;
         lastY = e.clientY;
         lastTouch = performance.now();
+        redraw();
         return;
       }
       const [mx, my] = local(e);
@@ -467,6 +485,7 @@ export function Globe({ markers, focus }: Props) {
       dragging = false;
       lastTouch = performance.now();
       if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+      redraw();
     };
     const leave = () => {
       if (hoverCc !== null) {
@@ -487,6 +506,7 @@ export function Globe({ markers, focus }: Props) {
       redrawRef.current = () => undefined;
       window.removeEventListener('focus', redraw);
       document.removeEventListener('visibilitychange', redraw);
+      motionPreference.removeEventListener('change', motionChanged);
       sizeWatch.disconnect();
       viewWatch.disconnect();
       canvas.removeEventListener('pointerdown', down);
