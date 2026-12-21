@@ -48,7 +48,12 @@ const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to sta
 
 // ─── Small helpers ───
 let cli;
-const call = (line, ms) => cli.call(line, ms);
+// A call on a dead socket reconnects first instead of waiting out its timeout (rc1 lanes 2 and 8: one failed reconnect
+// after appKill left every later round timing out on a healthy app).
+const call = async (line, ms) => {
+  if (!cli?.socket || cli.socket.destroyed || !cli.socket.writable) await connectCli();
+  return cli.call(line, ms);
+};
 const assert = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -60,8 +65,21 @@ const rand = (() => {
 const pick = (arr) => arr[Math.floor(rand() * arr.length)];
 
 async function connectCli() {
-  cli = new AppCli(await waitEndpoint());
-  await cli.connect();
+  // After a kill -9 the old socket file is still there until the new app replaces it: ECONNREFUSED means "not yet".
+  let last;
+  for (const until = Date.now() + 180_000; Date.now() < until; await sleep(3_000)) {
+    const c = new AppCli(await waitEndpoint());
+    try {
+      await c.connect();
+      cli = c;
+      return;
+    } catch (err) {
+      last = err;
+      c.socket?.destroy();
+      if (!/ECONNREFUSED|ENOENT|no welcome/.test(err.message)) throw err;
+    }
+  }
+  throw new Error(`the app's CLI did not accept a connection within 180 s: ${last?.message}`);
 }
 
 function appRss() {
