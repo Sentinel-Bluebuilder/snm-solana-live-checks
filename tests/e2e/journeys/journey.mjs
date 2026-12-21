@@ -218,7 +218,8 @@ export function journey({ page, outDir, size }) {
       await t.settle();
     },
     /** The screen as it is now: DOM checks; a screenshot only when something is flagged, or `keep` (for owner review). */
-    async check(step, { keep = false } = {}) {
+    /** `before`: page script run after the DOM checks, just before the screenshot (the checks scroll to the primary buttons). */
+    async check(step, { keep = false, before = null } = {}) {
       await t.settle();
       const problems = await page.js(CHECK_SOURCE, 20000);
       const errors = page.takeErrors().filter((e) => e.kind === 'exception');
@@ -226,6 +227,7 @@ export function journey({ page, outDir, size }) {
       let shot = null;
       if (problems.length || errors.length || keep) {
         shot = path.join(outDir, `${size}-${id}.png`);
+        if (before) { await page.js(before); await t.settle(); }
         const r = await page.send('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(shot, Buffer.from(r.data, 'base64'));
       }
