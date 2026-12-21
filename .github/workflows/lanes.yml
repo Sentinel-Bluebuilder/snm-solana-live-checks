@@ -364,7 +364,9 @@ jobs:
   collect:
     name: sweep free balances back + money check
     needs: [fund, chaos]
-    if: ${{ always() && needs.fund.result == 'success' }}
+    # Also after a FAILED fund: it stops at the first lane it cannot pay, after paying the ones before it
+    # (run 50846840037: lanes 0-7 paid, tDVPN ran out, sweep skipped, 3.2 SOL + 28 tDVPN left in lane wallets).
+    if: ${{ always() && (needs.fund.result == 'success' || needs.fund.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
