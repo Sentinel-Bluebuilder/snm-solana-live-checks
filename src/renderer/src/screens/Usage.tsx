@@ -873,7 +873,7 @@ export function Usage({ report, onReportChange }: {
   const [filtering, setFiltering] = useState(false);
   const filterPanelId = useId();
   const [known, setKnown] = useState<UsageNodeRow[]>([]);
-  const { summary, rows: ledger, state, shown, loads, reload, error } = useUsageData(view);
+  const { summary, rows: ledger, state, shown, loads, answered, reload, error } = useUsageData(view);
   const [refreshing, startRefresh] = useRefreshing(state === 'error' ? error ?? state : loads);
   const { range, measure, split, filter } = view;
   const shownQuery = shown ?? view;
@@ -1133,7 +1133,7 @@ export function Usage({ report, onReportChange }: {
             <UsageChartFacts summary={summary} unfilteredLeases={unfilteredLeases} />
           </section>
         )}
-        <ReportHistory view={historyView} onChange={updateHistory} report="usage" nodeId={nodeId} filter={view.filter} range={range} refresh={loads}
+        <ReportHistory view={historyView} onChange={updateHistory} report="usage" nodeId={nodeId} filter={view.filter} range={range} refresh={answered ? loads : null}
           context={
             <div className="us-history-coverage" role="group" aria-label={t('Record coverage')}>
               <div className="us-history-start">

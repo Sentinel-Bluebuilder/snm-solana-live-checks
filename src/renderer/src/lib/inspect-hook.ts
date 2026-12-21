@@ -14,8 +14,11 @@ const frame = () => new Promise<void>(resolve => {
   let done = false;
   const finish = () => { if (!done) { done = true; resolve(); } };
   requestAnimationFrame(finish);
-  // A window that is not drawing runs no animation frames: never wait on one longer than 500 ms.
-  setTimeout(finish, 500);
+  // A window that is not drawing runs no animation frames (the headless inspection window often runs none, even
+  // with document.hidden false). A 500 ms stand-in made every check cost a second and put 1 s steps into readyMs:
+  // overview "took" 2,031 ms with its slowest read at 355 ms, GitHub Verify 1,001 ms with no read at all.
+  // 50 ms = about three frames of a drawing window; DOM changes are seen by the MutationObserver either way.
+  setTimeout(finish, 50);
 });
 
 /**
@@ -25,10 +28,14 @@ const frame = () => new Promise<void>(resolve => {
  * check that found no read pending and no skeleton, after two frames: when a user sees the page's data.
  * Unlike `ms` it has no 1.5 s floor from ticking clocks, so it is the number a page-speed limit is held to.
  */
-async function settle(timeoutMs = 10_000, since?: number): Promise<{ settled: boolean; quiet: boolean; ms: number; readyMs: number | null }> {
+type Settled = { settled: boolean; quiet: boolean; ms: number; readyMs: number | null; slowReads: { channel: string; ms: number }[]; heldBy: string };
+async function settle(timeoutMs = 10_000, since?: number): Promise<Settled> {
   const started = performance.now();
+  const sinceEpoch = Date.now() - (since === undefined ? 0 : Math.max(0, started - since));
+  const slowReads = () => window.api.inspect.slow(sinceEpoch).map(c => ({ channel: c.channel, ms: c.ms }));
   let readyAt: number | null = null;
   const readyMs = () => readyAt === null ? null : Math.round(readyAt - (since ?? started));
+  let heldBy = '';
   let changed = performance.now();
   let ticked = performance.now();
   const observer = new MutationObserver(list => {
@@ -41,24 +48,37 @@ async function settle(timeoutMs = 10_000, since?: number): Promise<{ settled: bo
   try {
     await document.fonts.ready;
     for (;;) {
-      if (performance.now() - started > timeoutMs) return { settled: false, quiet: false, ms: Math.round(performance.now() - started), readyMs: readyMs() };
+      if (performance.now() - started > timeoutMs) return { settled: false, quiet: false, ms: Math.round(performance.now() - started), readyMs: readyMs(), slowReads: slowReads(), heldBy };
       const pending = window.api.inspect.pending();
       const mark = changed;
       await frame();
       await frame();
-      const skeleton = !!document.querySelector('.er-skeleton, .skeleton, [aria-busy="true"]');
-      if (readyAt === null && pending === 0 && window.api.inspect.pending() === 0 && !skeleton) readyAt = performance.now();
+      const busyEl = document.querySelector<HTMLElement>('.er-skeleton, .skeleton, [aria-busy="true"]');
+      const skeleton = !!busyEl;
+      if (readyAt === null) {
+        if (pending === 0 && window.api.inspect.pending() === 0 && !skeleton) readyAt = performance.now();
+        // What held the page last before its data showed, for a page-speed failure.
+        else heldBy = busyEl ? `${busyEl.tagName.toLowerCase()}.${[...busyEl.classList].join('.')}${busyEl.textContent ? ` "${busyEl.textContent.trim().slice(0, 40)}"` : ''}` : waitingText();
+      }
       // Page fades and slides end where a user sees them. A hidden window never advances them, so they are
       // finished here; endless ones (spinners, the globe) are left alone.
       finishAnimations();
       if (pending === 0 && window.api.inspect.pending() === 0 && mark === changed && !skeleton) {
-        return { settled: true, quiet: performance.now() - ticked > 50, ms: Math.round(performance.now() - started), readyMs: readyMs() };
+        return { settled: true, quiet: performance.now() - ticked > 50, ms: Math.round(performance.now() - started), readyMs: readyMs(), slowReads: slowReads(), heldBy };
       }
       await new Promise(r => setTimeout(r, 30));
     }
   } finally {
     observer.disconnect();
   }
+}
+
+/** "3 reads pending: nodes:status 820 ms, …" (the first three distinct channels, longest wait first). */
+function waitingText(): string {
+  const waiting = window.api.inspect.waiting().sort((a, b) => b.ms - a.ms);
+  const seen = new Set<string>();
+  const named = waiting.filter(w => !seen.has(w.channel) && seen.add(w.channel)).slice(0, 3).map(w => `${w.channel} ${w.ms} ms`);
+  return `${waiting.length} reads pending${named.length ? ': ' + named.join(', ') : ''}`;
 }
 
 function finishAnimations(): void {

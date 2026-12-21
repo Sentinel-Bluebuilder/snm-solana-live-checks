@@ -65,7 +65,9 @@ export function ReportHistory({
 }: Omit<HistoryQuery, 'interval'> & {
   context?: ReactNode;
   exportMonthly?:()=>void;
-  refresh: number;
+  /** Goes up when the page's figures were read again. null: the page is still reading its first answer for
+   * this view; the table waits for it and then reads once, instead of reading now and again right after. */
+  refresh: number | null;
   view: HistoryView;
   onChange: (next: HistoryView) => void;
 }) {
@@ -88,6 +90,7 @@ export function ReportHistory({
     return kept ? { request, data: kept } : undefined;
   });
   useEffect(() => {
+    if (refresh === null) return;
     let active = true;
     Promise.resolve()
       .then(() => window.api.history(request))

@@ -78,13 +78,28 @@ const subscribe = <T,>(channel: string, cb: (payload: T) => void): (() => void) 
 const sampleData = process.argv.includes('--sample-node-data');
 // Reads in flight: screen inspection waits for 0 before it measures (docs/SCREEN-INSPECTION.md).
 let pendingCalls = 0;
+/** The slowest recent reads (channel, ms), so a page-speed failure names the read that held the page. */
+const slowCalls: { channel: string; ms: number; at: number }[] = [];
+const inFlight = new Map<number, { channel: string; at: number }>();
+let callSeq = 0;
 const invoke = (channel: string, ...args: unknown[]): Promise<any> => {
   pendingCalls++;
+  const started = Date.now();
+  const seq = ++callSeq;
+  inFlight.set(seq, { channel, at: started });
   return ipcRenderer.invoke(channel, ...args)
     .catch((err: unknown) => {
       throw cleanIpcError(err, sampleData);
     })
-    .finally(() => { pendingCalls--; });
+    .finally(() => {
+      pendingCalls--;
+      inFlight.delete(seq);
+      const ms = Date.now() - started;
+      if (ms >= 300) {
+        slowCalls.push({ channel, ms, at: started });
+        if (slowCalls.length > 50) slowCalls.shift();
+      }
+    });
 };
 
 const api = {
@@ -99,6 +114,10 @@ const api = {
   inspect: {
     /** App reads still waiting for an answer. */
     pending: (): number => pendingCalls,
+    /** Reads of 300 ms or more that were still running at or after `since` (epoch ms). */
+    slow: (since: number): { channel: string; ms: number; at: number }[] => slowCalls.filter(c => c.at + c.ms >= since).map(c => ({ ...c })),
+    /** Reads waiting for an answer now, oldest first, with how long they have waited. */
+    waiting: (): { channel: string; ms: number }[] => [...inFlight.values()].map(c => ({ channel: c.channel, ms: Date.now() - c.at })),
     /** Screen inspection: is the control port open, and on which port. */
     state: (): Promise<{ on: boolean; port?: number; headless: boolean }> => invoke(IPC.INSPECT_STATE),
   },

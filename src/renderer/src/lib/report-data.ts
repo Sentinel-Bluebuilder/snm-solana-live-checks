@@ -111,9 +111,11 @@ export interface UsageData {
   shown: UsageQuery | null;
   /** Goes up with every answer, so opened rows and the user list are read again as well. */
   loads: number;
+  /** An answer (or a failure) for this view arrived since the page opened; false while the first one is read. */
+  answered: boolean;
   reload: () => void;
 }
-type UsageAnswer = Omit<UsageData, 'reload'>;
+type UsageAnswer = Omit<UsageData, 'reload' | 'answered'>;
 
 /** One key per view, whatever order its parts were set in. */
 export function usagePageKeys(preference: string, scope: unknown, selection: object) {
@@ -167,5 +169,5 @@ export function useUsageData(q: UsageQuery): UsageData {
     };
   }, [reload, onlyNode]);
   const current = data.shown !== null && usageAnswerKey(data.shown) === key;
-  return { ...(!current && kept ? { ...kept, shown: q, loads: data.loads } : data), reload };
+  return { ...(!current && kept ? { ...kept, shown: q, loads: data.loads } : data), answered: current, reload };
 }

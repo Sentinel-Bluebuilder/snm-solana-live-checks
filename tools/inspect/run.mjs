@@ -129,7 +129,7 @@ try {
                 const opened = await call('ui.open', { page: page.id, ...(tab.id ? { tab: tab.id } : {}) });
                 if (!opened.matches) throw new Error(`asked for ${page.id}, the app shows ${opened.shown}`);
                 if (!opened.settled) failures.push({ where, size: `${width}x${height}`, theme, lang, data, step: 'settle', error: `not settled after ${opened.ms} ms` });
-                else if (MAX_MS && !(opened.readyMs <= MAX_MS)) failures.push({ where, size: `${width}x${height}`, theme, lang, data, step: 'time', error: `data shown after ${opened.readyMs ?? '?'} ms, limit ${MAX_MS} ms` });
+                else if (MAX_MS && !(opened.readyMs <= MAX_MS)) failures.push({ where, size: `${width}x${height}`, theme, lang, data, step: 'time', error: `data shown after ${opened.readyMs ?? '?'} ms, limit ${MAX_MS} ms${opened.heldBy ? '; held by ' + opened.heldBy : ''}${opened.slowReads?.length ? '; slow reads: ' + opened.slowReads.map(r => `${r.channel} ${r.ms} ms`).join(', ') : ''}` });
                 const { report, problems: found } = await call('ui.inspect', { where });
                 const shot = await call('ui.screenshot', { file: name + '.png', maskAddresses: MASK });
                 const hash = createHash('sha256').update(await fs.readFile(shot.file)).digest('hex');
@@ -137,9 +137,9 @@ try {
                 const before = lastShot.where;
                 lastShot = { hash, where };
                 if (same) throw new Error(`screenshot is the same picture as ${before}: capture was stale`);
-                results.push({ where, shown: opened.shown, sidebar: opened.sidebar, settled: opened.settled, quiet: opened.quiet, ms: opened.ms, readyMs: opened.readyMs, size: `${width}x${height}`, theme, lang, data, screenshot: shot.file, report });
+                results.push({ where, shown: opened.shown, sidebar: opened.sidebar, settled: opened.settled, quiet: opened.quiet, ms: opened.ms, readyMs: opened.readyMs, slowReads: opened.slowReads, heldBy: opened.heldBy, size: `${width}x${height}`, theme, lang, data, screenshot: shot.file, report });
                 problems.push(...found.map(p => ({ ...p, data, lang })));
-                process.stdout.write(`ok   ${name}  ${opened.readyMs} ms ready, ${opened.ms} ms settled (${found.length} design notes)\n`);
+                process.stdout.write(`ok   ${name}  ${opened.readyMs} ms ready, ${opened.ms} ms settled${opened.heldBy ? ' (held by ' + opened.heldBy + ')' : ''}${opened.slowReads?.length ? ' [slow: ' + opened.slowReads.map(r => `${r.channel} ${r.ms}`).join(', ') + ']' : ''} (${found.length} design notes)\n`);
               } catch (e) {
                 // Live data without a node has no node page to show: nothing is wrong with the screen.
                 if (data === 'live' && /^ui\.open: No node in the open data/.test(e.message)) { process.stdout.write(`skip ${name}  no node in this data\n`); continue; }

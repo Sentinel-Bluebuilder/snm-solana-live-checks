@@ -37,3 +37,21 @@ it('keeps the schema and offers retry when the first history read fails', async 
   expect(screen.getByRole('columnheader', { name: 'Opening balance' })).toBeTruthy();
   expect(screen.queryByText('No records for these dates and filters.')).toBeNull();
 });
+
+// quick.yml speed, Usage -> History at 1,100 nodes (2,242 ms): the table was read on opening and again when the
+// page's own ledger read finished, though that read changes nothing. While the page waits for its first answer
+// for this view (refresh null), the table reads nothing; it reads once when the answer is there.
+it('reads the history once, after the page answer it waits for', async () => {
+  const columns = historyColumns('usage', 'day');
+  const history = vi.fn<() => Promise<HistoryTable>>().mockResolvedValue({ columns, rows: [columns.map((_, i) => i === 0 ? '2026-12-02' : 0)] });
+  vi.stubGlobal('api', { history });
+  const props = { report: 'usage', range: '7d', onChange: vi.fn(), view: { interval: 'day' } } as const;
+  const panel = render(<ReportHistory {...props} refresh={null} />);
+  await new Promise(r => setTimeout(r, 20));
+  expect(history).not.toHaveBeenCalled();
+  panel.rerender(<ReportHistory {...props} refresh={1} />);
+  await screen.findByText('2026-12-02');
+  expect(history).toHaveBeenCalledTimes(1);
+  panel.rerender(<ReportHistory {...props} refresh={2} />);
+  await vi.waitFor(() => expect(history).toHaveBeenCalledTimes(2));
+});
