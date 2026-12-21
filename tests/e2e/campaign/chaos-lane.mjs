@@ -372,8 +372,14 @@ async function killDeployAt(tag, at, want) {
     return `killed at ${killedAt}: not opened; record ${n.status}, Remove swept the key, wallet back within fees`;
   }
   assert(n.registeredOnChain, `killed at ${killedAt}: node is on chain but the record does not say so (status ${n.status})`);
+  // A2 (12-22, run 50877583346): killed at "Node opened on chain", Start left the record "loading" for 5 min, online on
+  // the next 5-min check. The round waits 10 min and reports how long it took, so the time is judged, not guessed.
+  const t0 = Date.now();
+  const was = n.status;
   if (n.status !== 'online') await call(`nodes.start ${started.nodeId}`, 180_000);
-  await waitStatus(started.nodeId, 'online', 300_000);
+  await waitStatus(started.nodeId, 'online', 600_000);
+  const tookS = Math.round((Date.now() - t0) / 1000);
+  assert(tookS <= 180, `killed at ${killedAt}: record said ${was}; online only ${tookS} s after Start (a stopped node takes under 70 s)`);
   live.push(started.nodeId);
   for (const l of live) await waitStatus(l, 'online', 300_000);
   return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;
