@@ -32,7 +32,7 @@ main:has(> div > .node-detail-page) { scrollbar-gutter: stable; }
   pointer-events: none;
   opacity: .54;
   mask-image: linear-gradient(90deg, black, #000b 17%, #0002 42%, #0002 58%, #000b 83%, black),
-    linear-gradient(180deg, black 40%, #000b 72%, #0002);
+    linear-gradient(180deg, black 40%, #000b 72%, #0006);
   mask-composite: intersect;
 }
 html[data-theme='light'] .workspace-reeded-flag { opacity: .35; }

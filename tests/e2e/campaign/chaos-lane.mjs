@@ -289,10 +289,16 @@ const ACTIONS = {
   async killOpen() {
     return killDeployAt('ko', (st) => st.phase === 'starting' || st.phase === 'verifying' || (st.phase === 'configure' && st.percent >= 74), 'opened on chain');
   },
+  // killOpened: while open_node is in flight ("Opening the node on chain", 64 %), after 0-2.5 s: the transaction may be
+  // on chain before the record says registeredOnChain. Between 74 % and 80 % nothing is written (deploy.ts), so a kill
+  // there equals killOpen's 80 % kill; run 50887465923 showed 74 % cannot be caught by reads anyway.
+  async killOpened() {
+    return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
+  },
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -326,7 +332,7 @@ async function startSpareDeploy(tag) {
 // Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
 // judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
 // money must come back through Remove; present means the node must come back through Start.
-async function killDeployAt(tag, at, want) {
+async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
   if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
   const before = await money();
@@ -339,7 +345,7 @@ async function killDeployAt(tag, at, want) {
   );
   deploys += 1;
   let st;
-  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(500)) {
+  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(jitterMs ? 100 : 500)) {
     st = await call(`deploy.status ${started.jobId}`).catch(() => st);
     if (!st || at(st)) break;
     if (['done', 'error', 'cancelled'].includes(st.phase)) {
@@ -372,8 +378,14 @@ async function killDeployAt(tag, at, want) {
     return `killed at ${killedAt}: not opened; record ${n.status}, Remove swept the key, wallet back within fees`;
   }
   assert(n.registeredOnChain, `killed at ${killedAt}: node is on chain but the record does not say so (status ${n.status})`);
+  // A2 (12-22, run 50877583346): killed at "Node opened on chain", Start left the record "loading" for 5 min, online on
+  // the next 5-min check. The round waits 10 min and reports how long it took, so the time is judged, not guessed.
+  const t0 = Date.now();
+  const was = n.status;
   if (n.status !== 'online') await call(`nodes.start ${started.nodeId}`, 180_000);
-  await waitStatus(started.nodeId, 'online', 300_000);
+  await waitStatus(started.nodeId, 'online', 600_000);
+  const tookS = Math.round((Date.now() - t0) / 1000);
+  assert(tookS <= 180, `killed at ${killedAt}: record said ${was}; online only ${tookS} s after Start (a stopped node takes under 70 s)`);
   live.push(started.nodeId);
   for (const l of live) await waitStatus(l, 'online', 300_000);
   return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;

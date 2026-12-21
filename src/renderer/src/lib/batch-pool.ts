@@ -86,17 +86,47 @@ export function batchFunding(nodes: number, sol: number | undefined, dvpn: numbe
 /** Most rows (nodes) one batch takes, by paste or Add host. */
 export const MAX_BATCH_ROWS = 1000;
 
+const hostKey = (host: string) => host.trim().toLowerCase();
+
 /** First port of the first node on a server; each further node on that server takes the next block. */
 export const FIRST_NODE_PORT = 41000;
 
+/** A port block already in use on a server: a node deployed there, with its own size (5 for one protocol). */
+export interface PortBlock {
+  port: number;
+  size: number;
+}
+export interface ServerBlock extends PortBlock {
+  host: string;
+}
+
+/** Removal stages before the container is stopped: the node still holds its ports. */
+const HOLDS_PORTS = new Set<string | undefined>([undefined, 'redeem', 'stop']);
+
+/**
+ * The port blocks of the nodes already on servers (phase 4b-D, D1): before, batch rows counted only each other, so the
+ * first row on a server that already ran a node got 41000 and the deploy refused it. Each block keeps its own size: an
+ * old single-protocol node takes 5 ports, a multi-protocol one its `portCount`.
+ */
+export function serverBlocks(
+  nodes: ReadonlyArray<{ target: string; host?: string; port: number; portCount?: number; removalStage?: string }>,
+): ServerBlock[] {
+  return nodes
+    .filter((n) => n.target === 'remote' && !!n.host?.trim() && HOLDS_PORTS.has(n.removalStage))
+    .map((n) => ({ host: hostKey(n.host!), port: n.port, size: n.portCount ?? 5 }));
+}
+
+const overlaps = (a: number, aSize: number, b: number, bSize: number) => a < b + bSize && b < a + aSize;
+
 /**
  * Default first port for a new row: blocks count per server, not across the whole list, so the 900th
- * row on a fresh server still starts at 41000. `taken` is the first ports already used on that host.
+ * row on a fresh server still starts at 41000. `taken` is the first ports of other rows on that host (each
+ * `blockSize` long); `existing` the blocks of nodes already deployed there, each with its own size.
  */
-export function nextPortForHost(taken: readonly number[], blockSize: number): number {
-  const used = new Set(taken);
+export function nextPortForHost(taken: readonly number[], blockSize: number, existing: readonly PortBlock[] = []): number {
+  const used: PortBlock[] = [...taken.map((port) => ({ port, size: blockSize })), ...existing];
   for (let port = FIRST_NODE_PORT; port + blockSize - 1 <= 65535; port += blockSize) {
-    if (![...used].some((p) => port < p + blockSize && p < port + blockSize)) return port;
+    if (!used.some((b) => overlaps(port, blockSize, b.port, b.size))) return port;
   }
   return FIRST_NODE_PORT;
 }
@@ -112,11 +142,14 @@ export interface PortRow {
   nodePort: number;
 }
 
-const hostKey = (host: string) => host.trim().toLowerCase();
-
 /** Rows whose port blocks overlap another row on the same server (rows without a server are not compared). */
-export function overlappingRowIds(rows: readonly PortRow[], blockSize: number): Set<string> {
+export function overlappingRowIds(rows: readonly PortRow[], blockSize: number, existing: readonly ServerBlock[] = []): Set<string> {
   const out = new Set<string>();
+  // A row on the ports of a node already deployed on that server.
+  for (const r of rows) {
+    const key = hostKey(r.host);
+    if (key && existing.some((b) => b.host === key && overlaps(r.nodePort, blockSize, b.port, b.size))) out.add(r.id);
+  }
   for (let i = 0; i < rows.length; i++) {
     for (let j = i + 1; j < rows.length; j++) {
       const a = rows[i];
@@ -137,23 +170,31 @@ export function overlappingRowIds(rows: readonly PortRow[], blockSize: number): 
  * may already carry other rows. Earlier rows keep their ports; `movable` says which rows may move (not ones deploying
  * or deployed). Returns only the rows that move.
  */
-export function respacePorts(rows: readonly PortRow[], blockSize: number, movable: (id: string) => boolean = () => true): Map<string, number> {
+export function respacePorts(
+  rows: readonly PortRow[],
+  blockSize: number,
+  movable: (id: string) => boolean = () => true,
+  existing: readonly ServerBlock[] = [],
+): Map<string, number> {
   const moved = new Map<string, number>();
   const taken = new Map<string, number[]>();
-  for (const row of rows) {
+  rows.forEach((row, i) => {
     const key = hostKey(row.host);
-    if (!key) continue;
+    if (!key) return;
     const used = taken.get(key) ?? [];
-    const clash = used.some((p) => row.nodePort < p + blockSize && p < row.nodePort + blockSize);
+    const onServer = existing.filter((b) => b.host === key);
+    const clash = used.some((p) => overlaps(row.nodePort, blockSize, p, blockSize)) || onServer.some((b) => overlaps(row.nodePort, blockSize, b.port, b.size));
     const tooHigh = row.nodePort > maxFirstPort(blockSize);
     let port = row.nodePort;
     if ((clash || tooHigh) && movable(row.id)) {
-      port = nextPortForHost(used, blockSize);
+      // Clear of the rows above and of the rows below too, which keep their ports when they fit.
+      const later = rows.slice(i + 1).filter((r) => hostKey(r.host) === key).map((r) => r.nodePort);
+      port = nextPortForHost([...used, ...later], blockSize, onServer);
       moved.set(row.id, port);
     }
     used.push(port);
     taken.set(key, used);
-  }
+  });
   return moved;
 }
 

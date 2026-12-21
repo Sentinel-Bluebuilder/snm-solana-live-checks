@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "定番。ほぼどこでも動きます。",
   "QUIC; built for lossy, long links.": "QUIC。損失が多く距離の長い回線向け。",
   "Main protocol": "メインプロトコル",
-  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "ノードはチェックしたすべてのプロトコルを1つのボンドで提供し、すべてをチェーンに掲載します。メインのプロトコルは、ノードが自分の種類として報告するものです。それしか読まないアプリ（古いdVPNクライアント）はメインのプロトコルでしか接続できません。新しいアプリはチェックしたどのプロトコルでも使えます。1つだけチェックした場合は、それがメインです。",
+  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "ノードは選んだすべてのプロトコルを提供します。古いアプリはメインのプロトコルでのみ接続するため、多くのユーザーが届くものをメインにしてください。",
   "VPN protocols": "VPNプロトコル",
   "VPN protocol": "VPNプロトコル",
   "one or more, one bond for all": "1つ以上選択、保証金は共通で1つ",
@@ -3467,5 +3467,7 @@
   "The node just started. It usually answers within two minutes.": "ノードは起動したばかりです。通常は2分以内に応答します。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "このコンピューターでDockerが動いていないため、ノードは停止しています。Dockerを起動すると、ノードは自動的に戻ります。",
   "{computer} Press Restart to run it again.": "{computer} もう一度動かすには「再起動」を押してください。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} で Docker が動いていません。サーバーで起動してから (sudo systemctl start docker)、もう一度お試しください。",
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} はシステム更新をインストール中のため、まだ Docker をインストールできません。数分待ってからもう一度お試しください。"
 }

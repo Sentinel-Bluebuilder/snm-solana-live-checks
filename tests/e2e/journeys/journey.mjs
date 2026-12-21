@@ -79,10 +79,17 @@ const CHECK_SOURCE = `(() => {
       const ar = a.getBoundingClientRect(); if (x < ar.left || x > ar.right || y < ar.top || y > ar.bottom) return false; }
     return true; };
   const allowedOnTop = (top, c) => c.contains(top) || (top.tagName === 'LABEL' && top.contains(c)) ||
-    !!top.closest('[role=tooltip], .info-tip-bubble') ||
+    !!top.closest('[role=tooltip], .info-tip-bubble, [role=menu], [role=listbox]') ||
+    // The popup of an open disclosure (its trigger says aria-expanded=true), e.g. the Usage Export CSV menu (12-22).
+    (() => { for (let a = top; a && a !== document.body; a = a.parentElement) { if (a.contains(c)) return false;
+      if (a.querySelector('[aria-expanded="true"]')) return true; } return false; })() ||
     (() => { for (let a = top; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'sticky') return true; return false; })();
   for (const c of scope.querySelectorAll(CONTROLS)) {
     if (!shown(c) || c.disabled || c.closest('[aria-hidden=true], [inert]')) continue;
+    // Not painted although laid out: inside a closed <details> (12-22: the Custom dates field read as covered), under
+    // an ancestor with opacity 0 or content-visibility hidden.
+    if (c.closest('details:not([open])') && !c.closest('summary')) continue;
+    if (c.checkVisibility && !c.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
     const r = c.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2;
     if (!inView(c, x, y)) continue;
     const top = document.elementFromPoint(x, y);
