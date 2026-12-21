@@ -8,7 +8,10 @@
 //   node tests/e2e/campaign/update-over-data.mjs --phase seed|verify --app <exe> --state <file.json> [--log <file>]
 //        [--app-arg <arg>]... (passed to the app, e.g. --no-sandbox for an AppImage)
 //        [--expect-version <v>] (verify: the running app must report this version, so the update really landed)
+//        [--user-data <dir>] (C9: run the app with --user-data-dir=<dir>, e.g. a profile path with spaces and non-ASCII)
+//        [--import-key-dir <dir>] (C9, verify: at the end log out, write a throwaway key file into <dir> and import it)
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
@@ -28,7 +31,12 @@ const exe = arg('app');
 const stateFile = arg('state');
 const logFile = arg('log', path.join(os.tmpdir(), `update-over-data-${phase}.log`));
 const expectVersion = arg('expect-version', '');
-const appArgs = process.argv.flatMap((a, i) => (a === '--app-arg' && i + 1 < process.argv.length ? [process.argv[i + 1]] : []));
+const userDataDir = arg('user-data', '');
+const importKeyDir = arg('import-key-dir', '');
+const appArgs = [
+  ...process.argv.flatMap((a, i) => (a === '--app-arg' && i + 1 < process.argv.length ? [process.argv[i + 1]] : [])),
+  ...(userDataDir ? [`--user-data-dir=${userDataDir}`] : []),
+];
 if (phase !== 'seed' && phase !== 'verify') throw new Error(`--phase is seed or verify, not ${phase}`);
 
 const PASSWORD = 'update-check-pw-1';
@@ -37,6 +45,7 @@ const SETTING = { minimizeToTrayOnClose: true };
 
 /** userData of the packaged app: the package name under the per-OS config folder. */
 function userData() {
+  if (userDataDir) return userDataDir;
   const base =
     process.platform === 'win32'
       ? process.env.APPDATA
@@ -44,6 +53,25 @@ function userData() {
         ? path.join(os.homedir(), 'Library', 'Application Support')
         : process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config');
   return path.join(base, 'sentinel-node-manager-solana');
+}
+
+/** A throwaway solana-keygen style key (64 bytes: seed then public key) and its base58 address. Never funded. */
+function throwawayKey() {
+  const jwk = crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' });
+  const seed = Buffer.from(jwk.d, 'base64url');
+  const pub = Buffer.from(jwk.x, 'base64url');
+  const ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n = BigInt('0x' + pub.toString('hex'));
+  let address = '';
+  while (n > 0n) {
+    address = ALPHABET[Number(n % 58n)] + address;
+    n /= 58n;
+  }
+  for (const b of pub) {
+    if (b !== 0) break;
+    address = '1' + address;
+  }
+  return { bytes: [...seed, ...pub], address };
 }
 
 const failures = [];
@@ -171,6 +199,28 @@ try {
     check(again.address === before.address, 'wallet address after lock and unlock', String(again.address));
     const removed = await cli.run(`security.removePassword --password "${PASSWORD}"`);
     check(removed.ok, 'app password removed again (re-seals back)', removed.ok ? '' : removed.error);
+    if (importKeyDir) {
+      // C9: a key file whose folder and name have spaces and non-ASCII letters, as a person's profile path would.
+      const key = throwawayKey();
+      const file = path.join(importKeyDir, 'clé ключ 鍵 wallet.json');
+      await fsp.mkdir(importKeyDir, { recursive: true });
+      await fsp.writeFile(file, JSON.stringify(key.bytes));
+      const out = await cli.run('wallet.logout');
+      check(out.ok, 'wallet logged out', out.ok ? '' : out.error);
+      const imp = await cli.run(`wallet.importKey --file "${file}"`);
+      check(imp.ok, 'key file imported from a non-ASCII path', imp.ok ? file : imp.error);
+      const w = await cli.call('wallet.get');
+      check(w?.address === key.address, 'imported wallet has the key file address', `${w?.address} vs ${key.address}`);
+    }
+    if (userDataDir) {
+      // C9: the app wrote its own files under the given profile path, and its log reads back as UTF-8.
+      for (const name of ['Local State', 'store.json', 'wallet.secret', 'cli-endpoint.json']) {
+        check(fs.existsSync(path.join(userDataDir, name)), `${name} written under the profile path`);
+      }
+      const log = await fsp.readFile(path.join(userDataDir, 'logs', 'app.log'), 'utf8').catch((err) => `unreadable: ${err.message}`);
+      check(!log.startsWith('unreadable') && log.length > 0, 'app.log written under the profile path', log.startsWith('unreadable') ? log : `${log.length} chars`);
+      check(!log.includes('\uFFFD'), 'app.log has no broken characters (U+FFFD)');
+    }
   }
 } catch (err) {
   check(false, `${phase} ran to the end`, err.message);

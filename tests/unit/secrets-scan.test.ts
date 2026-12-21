@@ -54,7 +54,10 @@ describe('secrets scan', () => {
   });
 
   it('OCR text: finds a phrase split by other screen text, quiet on the app menu (its labels are BIP-39 words)', () => {
-    const w = phrase.split(' ');
+    // Fixed words, not the random phrase: ~4% of random phrases hold 5+ words the app's own text uses (wallet,
+    // network, ...), and the OCR rule rightly ignores those, so a random phrase made this test flaky (CI 50892748766).
+    const w = 'zebra walnut oyster lobster kangaroo giraffe dolphin panda hamster squirrel turtle pumpkin mango olive cactus tornado'.split(' ');
+    expect(w.every((x) => wordlist.includes(x))).toBe(true);
     const shot = `Enter your recovery phrase Back ${w.slice(0, 8).join(' ')} Sites es opeiet Earnings ${w.slice(8, 16).join(' ')} Wallet`;
     expect(scanText(shot, { ocr: true }).map((h: { kind: string }) => h.kind)).toEqual(['phrase']);
     const menu = 'Overview My Nodes Activity Deploy locally Deploy via SSH Manage Docker Network Usage Earnings Wallet System '

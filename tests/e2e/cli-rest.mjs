@@ -31,6 +31,9 @@ Phases, in order (after cli-e2e.mjs --keep):
   remote      ssh.test, host key, chain host, remote deploy with several protocols + HNS
               --- restart the app ---
   reconnect   nodes.reconnect --remember, saved logins
+  sessionend  Windows only (TEST-LIST A14): stop-nodes-on-quit on, log-off message with server nodes running: the
+              app holds it, stops them, exits ($RUNNER_TEMP/app.winpid)   --- start the app ---
+  sessionback setting kept, nodes stopped; reconnect, start them again, setting off
               --- stop the app, run --phase lose (edits store.json), start the app ---
   lose        offline: drop the remote node from the app's list
   adopt       nodes.discover, nodes.discovered, nodes.recoveryServers, nodes.adopt
@@ -800,6 +803,78 @@ const phases = {
       const r = await call(`logins.forget --ssh-host ${SSH.host} --ssh-port ${SSH.port}`);
       assert(r.removed === true && (await call('logins.list')).length === 0, 'still saved');
       return 'forgotten';
+    });
+  },
+
+  // TEST-LIST A14 (Windows): a log-off while server nodes run, with "Stop nodes when the app quits" on. A real log-off
+  // would end the runner, so the window gets Windows' own WM_QUERYENDSESSION (win-close-window.ps1 -How endsession).
+  // The app must answer "not yet" (0), stop every running node, exit by itself, and log it; the server's containers stop.
+  async sessionend() {
+    assert(process.platform === 'win32' && process.env.RUNNER_TEMP, 'sessionend runs on a Windows lane (needs $RUNNER_TEMP/app.winpid)');
+    const winpid = (await fs.readFile(path.join(process.env.RUNNER_TEMP, 'app.winpid'), 'utf8')).trim();
+    const logDir = path.join(process.env.APPDATA, 'sentinel-node-manager-solana', 'logs');
+    const logText = async () => (await Promise.all((await fs.readdir(logDir)).filter((f) => f.endsWith('.log')).sort()
+      .map((f) => fs.readFile(path.join(logDir, f), 'utf8')))).join('\n');
+    const appRuns = () => new Promise((resolve, reject) => execFile('tasklist', ['/FI', `PID eq ${winpid}`, '/NH'], { timeout: 30_000 },
+      (err, out) => (err ? reject(err) : resolve(/electron/i.test(out)))));
+    let running = [];
+    const ok = await check('stop nodes on quit on, server nodes running', async () => {
+      await call(`settings.set --json '${JSON.stringify({ stopNodesOnQuit: true })}'`);
+      assert((await call('settings.get')).stopNodesOnQuit === true, 'setting not saved');
+      running = (await nodes()).filter((n) => n.target === 'remote' && !n.removalStage && (n.status === 'online' || n.status === 'loading'));
+      assert(running.length >= 1, 'no server node is running: nothing for the log-off to stop');
+      state.sessionEndIds = running.map((n) => n.id);
+      return `${running.length} running: ${running.map((n) => n.id).join(', ')}`;
+    });
+    if (!ok) return;
+    const before = (await logText()).split('stopping nodes before quitting').length;
+    cli.close();
+    cli = undefined;
+    await sleep(1_500);
+    await check('log-off message: the app holds it, stops every node and exits', async () => {
+      const t0 = Date.now();
+      const out = await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+        path.join(ROOT, 'tests', 'e2e', 'journeys', 'win-close-window.ps1'), '-Title', 'Sentinel Node Manager', '-How', 'endsession'],
+      { timeout: 60_000 }, (err, so, se) => (err ? reject(new Error(`${err.message} ${se}`)) : resolve(so))));
+      assert(/WM_QUERYENDSESSION answered 0\b/.test(out), `the app agreed to end the session at once, nodes still running: ${out.trim()}`);
+      while (await appRuns()) {
+        assert(Date.now() - t0 < 90_000, 'the app is still running 90 s after the log-off message');
+        await sleep(1_000);
+      }
+      const text = await logText();
+      const after = text.split('stopping nodes before quitting');
+      assert(after.length === before + 1, `"stopping nodes before quitting" logged ${after.length - before} time(s) for this log-off`);
+      const n = Number(/"nodes":(\d+)/.exec(after[after.length - 1])?.[1]);
+      assert(n === running.length, `stopped ${n} node(s), ${running.length} were running`);
+      assert(/session ending: quitting[^\n]*"holdForNodes":true/.test(text), 'no "session ending" with holdForNodes in the app log');
+      const tail = after[after.length - 1];
+      assert(!/node(s)? not stopped|gave up waiting for nodes/.test(tail), `the app log says a node was not stopped: ${(/[^\n]*(not stopped|gave up)[^\n]*/.exec(tail) || [''])[0]}`);
+      return `answered 0, exited after ${((Date.now() - t0) / 1000).toFixed(0)} s, ${n} node(s) stopped`;
+    });
+    await check('the server has no running container of those nodes', async () => {
+      const ps = await new Promise((resolve, reject) => execFile('ssh', ['-i', SSH.key, '-p', String(SSH.port), '-o', 'BatchMode=yes',
+        '-o', 'StrictHostKeyChecking=no', '-o', `UserKnownHostsFile=${os.devNull}`, `${SSH.user}@${SSH.host}`,
+        "sudo -n docker ps --format '{{.Names}}'"], { timeout: 60_000 }, (err, so, se) => (err ? reject(new Error(`${err.message} ${se}`)) : resolve(so))));
+      const still = running.filter((n) => ps.includes(n.id));
+      assert(!still.length, `still running on the server: ${still.map((n) => n.id).join(', ')}`);
+      return `none of ${running.length} running`;
+    });
+  },
+
+  /** After sessionend and a fresh start: the stopped server nodes come back for the phases after it, setting off again. */
+  async sessionback() {
+    await check('after the log-off: setting kept, nodes stopped, started again', async () => {
+      assert((await call('settings.get')).stopNodesOnQuit === true, 'stop nodes on quit was not kept over the log-off');
+      await call(`nodes.reconnect ${sshFlags()}`, 180_000);
+      const ids = state.sessionEndIds ?? [];
+      assert(ids.length, 'sessionend recorded no nodes');
+      for (const id of ids) {
+        const n = (await nodes()).find((x) => x.id === id);
+        assert(n && n.status !== 'online', `${id} shows ${n?.status ?? 'missing'} after the log-off stopped it`);
+        await call(`nodes.start ${id}`, 240_000);
+      }
+      await call(`settings.set --json '${JSON.stringify({ stopNodesOnQuit: false })}'`);
+      return `${ids.length} node(s) started again`;
     });
   },
 

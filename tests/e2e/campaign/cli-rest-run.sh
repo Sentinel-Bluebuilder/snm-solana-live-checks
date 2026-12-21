@@ -32,6 +32,12 @@ fi
 for p in read network more protocols sessions remote; do run "cli-rest $p" node tests/e2e/cli-rest.mjs --phase "$p" $SSH; done
 run 'restart the app' bash "$RUNNER_TEMP/app-restart.sh"; wait_app
 run 'cli-rest reconnect' node tests/e2e/cli-rest.mjs --phase reconnect $SSH
+if [ "${LANE_OS:-linux}" = windows ]; then
+  # TEST-LIST A14: a log-off (WM_QUERYENDSESSION) with server nodes running and "stop nodes on quit" on; the app exits.
+  run 'cli-rest sessionend (A14 log-off, nodes running)' node tests/e2e/cli-rest.mjs --phase sessionend $SSH
+  run 'start the app after the log-off' bash "$RUNNER_TEMP/app-start.sh"; wait_app
+  run 'cli-rest sessionback' node tests/e2e/cli-rest.mjs --phase sessionback $SSH
+fi
 run 'stop the app' bash "$RUNNER_TEMP/app-stop.sh"
 run 'cli-rest lose (app stopped)' node tests/e2e/cli-rest.mjs --phase lose $SSH
 run 'start the app' bash "$RUNNER_TEMP/app-start.sh"; wait_app

@@ -57,7 +57,9 @@ const PORT = Number(opt('port', '47000'));
 const VARIANT = opt('variant', 'one');
 // many: the phases of `one` with 4 nodes (the lane cap is 5 tDVPN: 4 bonds + sessions), to see what each node adds.
 const NODES = Number(opt('nodes', VARIANT === 'full' ? '2' : VARIANT === 'many' ? '4' : '1'));
-const BASIC = VARIANT === 'one' || VARIANT === 'full' || VARIANT === 'many';
+const BASIC = ['one', 'full', 'many', 'states', 'ssh'].includes(VARIANT);
+/** Nodes on a server over SSH (this runner's own sshd), not local Docker. */
+const OVER_SSH = VARIANT === 'history' || VARIANT === 'ssh';
 const SSH_USER = opt('ssh-user');
 const SSH_KEY = opt('ssh-key');
 /** Scripts of lanes.yml: stop the app cleanly, start it (new), start the old app on the same profile. */
@@ -73,7 +75,10 @@ const SOAK_MIN = Number(opt('soak-min', '240'));
 const APP_SOURCE = opt('app-source', '');
 const HIDDEN_MIN = Number(opt('hidden-min', '20'));
 const HISTORY_SESSIONS = Number(opt('history-sessions', '15'));
-if (!['one', 'full', 'history', 'upgrade', 'soak'].includes(VARIANT)) {
+// states: a second counting proxy (failover), and the minutes of each state.
+const PROXY2 = opt('proxy2', '');
+const STATE_MIN = Number(opt('state-min', '5'));
+if (!['one', 'full', 'many', 'states', 'ssh', 'history', 'upgrade', 'soak'].includes(VARIANT)) {
   console.error(`unknown variant ${VARIANT}`);
   process.exit(2);
 }
@@ -410,7 +415,7 @@ async function restartWith(script, between) {
 
 async function deployNode(i) {
   const moniker = `ms${LANE}${i}-${Date.now().toString(36).slice(-4)}`;
-  const where = VARIANT === 'history'
+  const where = OVER_SSH
     ? `--target remote --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`
     : '--target local';
   const line = (w) => `deploy.start ${w} --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ` +
@@ -512,7 +517,7 @@ async function lookAround(minutes) {
  * The app's servers: the proxy first. A node deployed over SSH is refused a private address (the app hands it only
  * public servers), so history adds the devnet server second; settings.rpcUsage shows any app call that went there.
  */
-const rpcUrls = () => (VARIANT === 'history' && process.env.DEVNET_RPC_URL ? [PROXY, process.env.DEVNET_RPC_URL] : [PROXY]);
+const rpcUrls = () => (OVER_SSH && process.env.DEVNET_RPC_URL ? [PROXY, process.env.DEVNET_RPC_URL] : [PROXY]);
 const windowCmd = (cmd) => writeFileSync(WINDOW_CMD, cmd);
 
 // ─── Run ───
@@ -542,7 +547,7 @@ await phase('deploy', async () => {
     await sleep(TX_GAP_MS);
   }
   online = true;
-  return `${VARIANT === 'history' ? 'over SSH: ' : ''}node ${out.join(', ')}`;
+  return `${OVER_SSH ? 'over SSH: ' : ''}node ${out.join(', ')}`;
 });
 if (!online) {
   await removeNodes('deploy failed').catch((err) => console.log(`      · removal failed: ${err.message}`));
@@ -639,6 +644,243 @@ if (VARIANT === 'full') {
     await open({ name: 'network' });
     await hold(NETWORK_MIN, true);
     return `${NETWORK_MIN} min on the Network page, someone there`;
+  });
+}
+
+// ─── states: every other state the app can be in, each a few minutes, counted like the rest ───
+/** The window's own counters (CDP Performance): DOM nodes, event listeners, JS heap, layouts. */
+async function pageMetrics(gc = false) {
+  try {
+    await cdp('Performance.enable');
+    if (gc) await cdp('HeapProfiler.collectGarbage', {}, 60_000).catch((err) => console.log(`      · gc: ${err.message}`));
+    const { metrics } = await cdp('Performance.getMetrics');
+    const m = Object.fromEntries(metrics.map((x) => [x.name, x.value]));
+    return { nodes: m.Nodes, listeners: m.JSEventListeners, heapMb: +((m.JSHeapUsedSize ?? 0) / 1048576).toFixed(1), layouts: m.LayoutCount, styleRecalcs: m.RecalcStyleCount, documents: m.Documents };
+  } catch (err) {
+    return { unreadable: err.message };
+  }
+}
+/** Each OS process of the app (main, window, GPU): found by the debugging port on its command line. */
+const appPids = () => {
+  try {
+    const main = execFileSync('pgrep', ['-f', `remote-debugging-port=${CDP_PORT}`], { encoding: 'utf8' }).split(/\s+/).filter(Boolean);
+    const kids = main.flatMap((pid) => {
+      try { return execFileSync('pgrep', ['-P', pid], { encoding: 'utf8' }).split(/\s+/).filter(Boolean); } catch (err) { return []; }
+    });
+    return [...new Set([...main, ...kids])];
+  } catch (err) {
+    console.log(`      · app processes not found: ${err.message.split('\n')[0]}`);
+    return [];
+  }
+};
+const sudo = (...args) => execFileSync('sudo', ['-n', ...args], { encoding: 'utf8', timeout: 120_000 });
+const PASS = `lane-${LANE}-pw-${Date.now().toString(36)}`;
+
+if (VARIANT === 'ssh' && process.platform === 'linux') {
+  // The server's SSH stops answering, then comes back: the app's reconnect pace (SSH sessions per minute).
+  await phase('ssh-down', async () => {
+    sudo('systemctl', 'stop', 'ssh.socket', 'ssh');
+    try {
+      await hold(STATE_MIN, true);
+    } finally {
+      sudo('systemctl', 'start', 'ssh');
+    }
+    for (const id of nodeIds) await waitStatus(id, 'online', 300_000).catch((err) => console.log(`      · ${id} not online again: ${err.message}`));
+    return `SSH on the node's server stopped ${STATE_MIN} min, then started`;
+  });
+}
+
+if (VARIANT === 'states') {
+  // Each screen: how long it takes to open, and what it holds; then 30 visits and back, to see what stays behind.
+  await phase('screens', async () => {
+    const rows = [];
+    for (const pg of PAGES.slice(0, 13)) {
+      const t = Date.now();
+      const err = await open(pg).then(() => null, (e) => e.message);
+      const openMs = Date.now() - t;
+      await hold(0.5, true);
+      rows.push({ page: pg.tab ? `${pg.name}/${pg.tab}` : pg.section ? `${pg.name}/${pg.section}` : pg.name, openMs, err, ...(await pageMetrics()) });
+    }
+    const before = await pageMetrics(true);
+    for (let i = 0; i < 30; i++) await open(PAGES[i % 13]).catch((err) => console.log(`      · visit ${i}: ${err.message}`));
+    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+    await sleep(5_000);
+    const after = await pageMetrics(true);
+    phaseExtra = { screens: rows, leak: { before, after } };
+    const slow = rows.filter((r) => r.openMs > 3000).map((r) => `${r.page} ${r.openMs} ms`);
+    return `13 screens (slowest ${Math.max(...rows.map((r) => r.openMs))} ms${slow.length ? '; over 3 s: ' + slow.join(', ') : ''}); after 30 visits: listeners ${before.listeners} -> ${after.listeners}, DOM ${before.nodes} -> ${after.nodes}, heap ${before.heapMb} -> ${after.heapMb} MB`;
+  });
+
+  // A change on chain: how long until the app shows it, and what reading it cost.
+  await phase('fresh', async () => {
+    const w0 = await call('wallet.get');
+    const sol0 = Number(w0?.solBalance ?? w0?.sol ?? NaN);
+    const t0 = Date.now();
+    const sent = await call(`wallet.send --to ${w0.address} --amount 0 --sol 0.001 --memo lane-${LANE}-fresh`, 120_000);
+    const sentAt = Date.now();
+    let shownAfterSec = null;
+    for (const until = sentAt + 3 * 60_000; Date.now() < until; await sleep(2_000)) {
+      await touch().catch(() => undefined);
+      const w = await call('wallet.get').catch(() => null);
+      const sol = Number(w?.solBalance ?? w?.sol ?? NaN);
+      if (Number.isFinite(sol) && sol !== sol0) { shownAfterSec = Math.round((Date.now() - sentAt) / 1000); break; }
+    }
+    await hold(Math.max(0, 3 * 60_000 - (Date.now() - t0)) / 60_000, true);
+    phaseExtra = { shownAfterSec, signature: sent?.signature ?? null };
+    return shownAfterSec === null ? 'the fee did not show in the balance within 3 min' : `a send to itself showed in the balance after ${shownAfterSec} s`;
+  });
+  await sleep(TX_GAP_MS);
+
+  // The app password set and the app locked, nobody there.
+  await phase('locked', async () => {
+    await call(`security.setPassword --password "${PASS}"`, 60_000);
+    await call('security.lock', 60_000);
+    await hold(STATE_MIN, false);
+    const st = await call('security.status').catch((err) => ({ error: err.message }));
+    await call(`security.unlock --password "${PASS}"`, 60_000);
+    await call(`security.removePassword --password "${PASS}"`, 60_000);
+    phaseExtra = { statusWhileLocked: st };
+    return `${STATE_MIN} min locked by the app password`;
+  });
+
+  // The poll paces at their minimum, then their maximum: obeyed and clamped.
+  await phase('intervals', async () => {
+    const keys = ['walletRefreshIntervalSec', 'nodeRefreshIntervalSec', 'hiddenRefreshIntervalSec', 'leaseRefreshIntervalSec', 'scanIntervalSec', 'networkRefreshIntervalSec', 'leaseEndIntervalSec', 'rpcCheckIntervalSec'];
+    const before = await call('settings.get');
+    const marks = {};
+    for (const [label, v] of [['min', 1], ['max', 100_000]]) {
+      await call(`settings.set --json '${JSON.stringify(Object.fromEntries(keys.map((k) => [k, v])))}'`);
+      const got = await call('settings.get');
+      marks[label] = Object.fromEntries(keys.map((k) => [k, got?.[k] ?? null]));
+      await fetch(`${PROXY}/mark?phase=intervals-${label}`, { method: 'POST' });
+      await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+      await hold(STATE_MIN / 2, true);
+    }
+    await call(`settings.set --json '${JSON.stringify(Object.fromEntries(keys.map((k) => [k, before?.[k] ?? null])))}'`);
+    const st = await proxy('/stats');
+    phaseExtra = { stored: marks, min: bySourceKind(st.byPhase?.['intervals-min']), max: bySourceKind(st.byPhase?.['intervals-max']) };
+    return `paces set to 1 s and 100,000 s: stored as ${JSON.stringify(marks.min).slice(0, 120)} / ${JSON.stringify(marks.max).slice(0, 120)}; app calls ${phaseExtra.min.app.calls} at min, ${phaseExtra.max.app.calls} at max (${STATE_MIN / 2} min each)`;
+  });
+
+  // The first server stops answering: the app moves to the second and stays there.
+  if (PROXY2) {
+    await phase('failover', async () => {
+      await fetch(`${PROXY2}/reset`, { method: 'POST' });
+      await call(`settings.set --json '${JSON.stringify({ rpcUrls: [PROXY2, PROXY] })}'`);
+      await hold(1, true);
+      await fetch(`${PROXY2}/mode?fail=hang`, { method: 'POST' });
+      await hold(STATE_MIN, true);
+      const down = await proxy('/stats').catch(() => ({}));
+      const first = await (await fetch(`${PROXY2}/stats`)).json().catch((err) => ({ error: err.message }));
+      await fetch(`${PROXY2}/mode?fail=none`, { method: 'POST' });
+      await call(`settings.set --json '${JSON.stringify({ rpcUrls: rpcUrls() })}'`);
+      const toFirst = Object.values(first.bySource ?? {}).reduce((a, x) => a + (x.calls ?? 0), 0);
+      phaseExtra = { firstServerCalls: toFirst, firstServer: first.byMethod ?? null, secondServer: bySourceKind(down.byPhase?.failover) };
+      return `first server hung for ${STATE_MIN} min: ${toFirst} calls still sent to it, ${phaseExtra.secondServer.app.calls} to the second`;
+    });
+  }
+
+  // The window reloaded: everything registered again exactly once.
+  await phase('reload', async () => {
+    const before = await pageMetrics(true);
+    await evaluate('location.reload(), true').catch((err) => console.log(`      · reload: ${err.message}`));
+    await sleep(8_000);
+    await connectPage();
+    await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+    await hold(3, true);
+    const after = await pageMetrics(true);
+    phaseExtra = { before, after };
+    return `window reloaded: listeners ${before.listeners} -> ${after.listeners}, heap ${before.heapMb} -> ${after.heapMb} MB`;
+  });
+
+  // The window closed to the tray, another program asking the CLI every 10 s.
+  if (WINDOW_CMD) {
+    await phase('cli-poll', async () => {
+      windowCmd('hide');
+      let asked = 0;
+      for (const until = Date.now() + STATE_MIN * 60_000; Date.now() < until; await sleep(10_000)) {
+        await call('nodes.list').catch((err) => console.log(`      · nodes.list: ${err.message}`));
+        await call('wallet.get').catch((err) => console.log(`      · wallet.get: ${err.message}`));
+        asked += 2;
+      }
+      windowCmd('show');
+      await sleep(3_000);
+      return `window in the tray, ${asked} CLI questions in ${STATE_MIN} min (nodes.list + wallet.get every 10 s)`;
+    });
+  }
+
+  // Sleep and wake: every app process stopped (as a closed laptop stops them), then running again.
+  if (process.platform === 'linux' || process.platform === 'darwin') {
+    await phase('suspend', async () => {
+      const pids = appPids();
+      if (!pids.length) throw new Error('no app process found to stop');
+      execFileSync('kill', ['-STOP', ...pids]);
+      await sleep(10 * 60_000);
+      execFileSync('kill', ['-CONT', ...pids]);
+      const woke = Date.now();
+      await fetch(`${PROXY}/mark?phase=wake`, { method: 'POST' });
+      await hold(3, false);
+      const st = await proxy('/stats');
+      phaseExtra = { pids: pids.length, wake: bySourceKind(st.byPhase?.wake), wakeMinutes: +((Date.now() - woke) / 60_000).toFixed(1) };
+      return `${pids.length} processes asleep 10 min; the 3 min after waking: app ${phaseExtra.wake.app.calls} calls`;
+    });
+  }
+
+  // A slow, lossy line between the app and its server (500 ms each way, 5% lost): no early timeouts, no storm.
+  if (process.platform === 'linux') {
+    await phase('net-slow', async () => {
+      const port = new URL(PROXY).port || '80';
+      const tc = (...a) => sudo('tc', ...a);
+      tc('qdisc', 'add', 'dev', 'lo', 'root', 'handle', '1:', 'prio');
+      try {
+        tc('filter', 'add', 'dev', 'lo', 'parent', '1:0', 'protocol', 'ip', 'u32', 'match', 'ip', 'dport', port, '0xffff', 'flowid', '1:3');
+        tc('qdisc', 'add', 'dev', 'lo', 'parent', '1:3', 'handle', '30:', 'netem', 'delay', '500ms', 'loss', '5%');
+        await open({ name: 'overview' }).catch((err) => console.log(`      · overview: ${err.message}`));
+        await hold(STATE_MIN, true);
+      } finally {
+        tc('qdisc', 'del', 'dev', 'lo', 'root');
+      }
+      return `${STATE_MIN} min with 500 ms delay and 5% loss to the server`;
+    });
+  }
+
+  // HNS on: what the node downloads and holds (container stats), and what the app does meanwhile.
+  await phase('hns', async () => {
+    const id = nodeIds[0];
+    await call(`nodes.setHns ${id} on`, 300_000);
+    await hold(2 * STATE_MIN, false);
+    const stats = containerStats();
+    await call(`nodes.setHns ${id} off`, 300_000);
+    phaseExtra = { containers: stats };
+    return `HNS on ${2 * STATE_MIN} min on ${id.slice(0, 8)}`;
+  });
+
+  // Docker stopped (the node with it), then back: the app's retry pace while it is gone.
+  if (process.platform === 'linux') {
+    await phase('docker-down', async () => {
+      sudo('systemctl', 'stop', 'docker.socket', 'docker');
+      try {
+        await hold(STATE_MIN, true);
+      } finally {
+        sudo('systemctl', 'start', 'docker');
+      }
+      for (const id of nodeIds) await call(`nodes.start ${id}`, 300_000).catch((err) => console.log(`      · start ${id}: ${err.message}`));
+      for (const id of nodeIds) await waitStatus(id, 'online', 300_000).catch((err) => console.log(`      · ${id} not online again: ${err.message}`));
+      return `Docker stopped ${STATE_MIN} min, then started; nodes started again`;
+    });
+  }
+
+  // Another wallet for a while, then the lane's again: the first one's reads stop, the new one's start once.
+  await phase('wallet-switch', async () => {
+    await call('wallet.logout', 60_000);
+    const other = await call('wallet.create', 60_000);
+    await hold(STATE_MIN / 2, true);
+    await call('wallet.logout', 60_000);
+    await call(`wallet.importKey --file "${KEYFILE}"`, 60_000);
+    await hold(STATE_MIN / 2, true);
+    const w = await call('wallet.get');
+    phaseExtra = { other: String(other?.address ?? '').slice(0, 6), back: String(w?.address ?? '').slice(0, 6) };
+    return `${STATE_MIN / 2} min on a new wallet, then ${STATE_MIN / 2} min back on the lane wallet`;
   });
 }
 

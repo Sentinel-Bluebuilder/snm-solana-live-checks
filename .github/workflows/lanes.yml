@@ -39,7 +39,7 @@ on:
         type: string
         default: '{}'
       variant:
-        description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there), many (4 nodes, the phases of one). Both sides of a pair run the same.'
+        description: 'measure only: one name for every lane, or JSON lane -> name. one (1 node), full (2 nodes + server faults + window hidden), history (a node with a past on a new computer), upgrade (old -> new -> old app on one profile, needs upgrade_from), soak (4 h nobody there), many (4 nodes, the phases of one), states (1 node, the phases of one + screens, fresh, locked, intervals, failover, reload, cli-poll, suspend, net-slow, hns, docker-down, wallet-switch), ssh (1 node over SSH in normal running, the phases of one + ssh-down). Both sides of a pair run the same.'
         type: string
         default: one
       menu:
@@ -151,8 +151,11 @@ jobs:
         run: |
           # Linux: the proxy sits on the Docker bridge (172.17.0.1), the app runs under Xvfb. Mac: the proxy listens on
           # the Mac's loopback; the VM and its containers reach it at lima's host address 192.168.5.2, and the app at
-          # the same address put on lo0. Windows: no Docker on the runner itself (WSL2 VM behind NAT), not measured.
-          if [ "$LANE_OS" = windows ]; then echo "::error::driver=measure runs on linux and mac"; exit 1; fi
+          # the same address put on lo0. Windows: no Docker on the runner itself (the node runs in the WSL2 VM, reached over
+          # SSH, with the public server): the proxy on 127.0.0.1 counts the app's own calls, use variant ssh.
+          if [ "$LANE_OS" = windows ] && ! echo '${{ inputs.variant }}' | grep -q ssh; then
+            echo "::error::measure on Windows needs variant ssh (no Docker on the runner; nodes run in WSL2 over SSH)"; exit 1
+          fi
           # The app this lane builds must offer what the driver uses, or the pair would not be comparable.
           grep -q 'export class AppCli' tests/e2e/ci-lib.mjs && grep -q 'export async function waitEndpoint' tests/e2e/ci-lib.mjs \
             && grep -q '__nmInspect' src/renderer/src/lib/inspect-hook.ts \
@@ -214,6 +217,10 @@ jobs:
             sudo ifconfig lo0 alias 192.168.5.2/32 up
             echo "MEASURE_HOST=192.168.5.2" >> "$GITHUB_ENV"
           fi
+          if [ "$LANE_OS" = windows ] && [ "${{ inputs.driver }}" = measure ]; then
+            # The app is the only caller on this machine's loopback (the node in WSL2 uses the public server).
+            echo "MEASURE_HOST=127.0.0.1" >> "$GITHUB_ENV"
+          fi
       - name: Host for WireGuard nodes and their test client
         if: ${{ inputs.os != 'mac' && inputs.os != 'windows' }}
         run: |
@@ -246,6 +253,9 @@ jobs:
             cd "${APP_DIR:-$GITHUB_WORKSPACE}"
             if [ "$LANE_OS" = mac ]; then
               npx --no-install electron -r "$RUNNER_TEMP/app-count.cjs" . --no-sandbox --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
+            elif [ "$LANE_OS" = windows ]; then
+              node_modules/electron/dist/electron.exe -r "$(cygpath -w "$RUNNER_TEMP/app-count.cjs")" . --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
+              echo "$(cat /proc/$!/winpid)" > "$RUNNER_TEMP/app.winpid"
             else
               xvfb-run -a -s '-screen 0 1280x800x24' npx --no-install electron -r "$RUNNER_TEMP/app-count.cjs" . --no-sandbox \
                 --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
@@ -314,6 +324,9 @@ jobs:
             HOST=$LISTEN PORT=18899 APP_SOURCE="${MEASURE_HOST:-}" UPSTREAM="$DEVNET_RPC_URL" node "$RUNNER_TEMP/proxy.mjs" > "$RUNNER_TEMP/proxy.log" 2>&1 &
             for i in $(seq 1 20); do curl -fsS "http://$PH:18899/stats" >/dev/null 2>&1 && break; sleep 1; done
             curl -fsS "http://$PH:18899/stats" >/dev/null || { echo "::error::counting proxy did not start"; cat "$RUNNER_TEMP/proxy.log"; exit 1; }
+            # A second counting proxy, same upstream: variant states makes it the app's first server, then hangs it (failover).
+            HOST=$LISTEN PORT=18898 APP_SOURCE="${MEASURE_HOST:-}" UPSTREAM="$DEVNET_RPC_URL" node "$RUNNER_TEMP/proxy.mjs" > "$RUNNER_TEMP/proxy2.log" 2>&1 &
+            for i in $(seq 1 20); do curl -fsS "http://$PH:18898/stats" >/dev/null 2>&1 && break; sleep 1; done
             if [ "$LANE_OS" = mac ]; then
               # One call from inside the VM: it must arrive, and from an address other than the app's.
               env -u XDG_CONFIG_HOME COLIMA_HOME="$HOME/.colima" colima ssh -- curl -fsS -m 20 -H 'content-type: application/json' \
@@ -329,8 +342,9 @@ jobs:
             # Electron on macOS keeps the profile in ~/Library/Application Support whatever XDG_CONFIG_HOME says
             # (run 50877790697: the driver looked in .live-profile and found no CLI endpoint). Driver only.
             PROF="$XDG_CONFIG_HOME"; [ "$LANE_OS" != mac ] || PROF="$HOME/Library/Application Support"
+            [ "$LANE_OS" != windows ] || PROF="$(cygpath -w "$APPDATA")"
             XDG_CONFIG_HOME="$PROF" node tests/e2e/campaign/measure-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --public-ip "$PUBLIC_IP" \
-              --lane "${{ matrix.lane }}" --proxy "http://${MEASURE_HOST:-172.17.0.1}:18899" --app-source "${MEASURE_HOST:-}" \
+              --lane "${{ matrix.lane }}" --proxy "http://${MEASURE_HOST:-172.17.0.1}:18899" --proxy2 "http://${MEASURE_HOST:-172.17.0.1}:18898" --app-source "${MEASURE_HOST:-}" \
               --counts "$RUNNER_TEMP/app-count.json" --cdp 9333 \
               --out "$RUNNER_TEMP/measure-lane-${{ matrix.lane }}.json" --summary "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
               --variant "${{ startsWith(inputs.variant, '{') && fromJSON(inputs.variant)[format('{0}', matrix.lane)] || !startsWith(inputs.variant, '{') && inputs.variant || 'one' }}" --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" \

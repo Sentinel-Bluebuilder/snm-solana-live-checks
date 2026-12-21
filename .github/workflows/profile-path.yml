@@ -1,0 +1,87 @@
+name: Profile path (C9)
+
+# C9 (memory/TEST-LIST.md), Windows: a person whose user name, and so whose profile path, has spaces and non-ASCII
+# letters. Running a desktop app as a second Windows user is not reliable on a runner, so only the paths change:
+# the app is installed into such a folder (NSIS /D=), its user data lives in one (--user-data-dir), and HOME,
+# USERPROFILE, TEMP and TMP point into one. The app makes a wallet and changes a setting, starts again and must show
+# the same, sets and removes an app password (re-seals every secret, DPAPI key in "Local State" there), imports a key
+# file from such a path, and writes a readable log there. No secret: the wallets are throwaways, never funded.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: non-ASCII profile path (windows)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Git Bash would turn /S and /D=... into paths.
+      MSYS2_ARG_CONV_EXCL: '*'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build this tree's installer (nsis x64, as shipped)
+        run: |
+          npm ci --foreground-scripts || { sleep 20; npm ci --foreground-scripts; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --win nsis --x64 --publish never
+          cp release/*-win-x64-setup.exe "$RUNNER_TEMP/new-setup.exe"
+      - name: Make the profile folders
+        run: |
+          W=$(cygpath -w "$RUNNER_TEMP")
+          ROOT="$W\\Jörg Ñoño 测试 Пользователь"
+          {
+            echo "C9_ROOT=$ROOT"
+            echo "C9_INSTALL=$ROOT\\Programs\\Sentinel Node Manager"
+            echo "C9_DATA=$ROOT\\AppData\\Roaming\\sentinel node manager é"
+            echo "C9_KEYS=$ROOT\\Documents\\клю́чи keys"
+          } >> "$GITHUB_ENV"
+          mkdir -p "$(cygpath -u "$ROOT")/AppData/Local/Temp"
+      # NSIS wants /D= last and unquoted even with spaces: pass the raw command line from PowerShell.
+      - name: Run the installer with /D=
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "$env:RUNNER_TEMP\new-setup.exe" -ArgumentList "/S /D=$env:C9_INSTALL" -Wait -PassThru
+          "installer exit code $($p.ExitCode)"
+      - name: Install into the non-ASCII folder
+        run: |
+          sleep 8
+          taskkill /F /T /IM "Sentinel Node Manager Solana.exe" || echo "it was not running"
+          EXE="$C9_INSTALL\\Sentinel Node Manager Solana.exe"
+          if [ -e "$(cygpath -u "$EXE")" ]; then
+            echo "PASS installed into $C9_INSTALL"
+          else
+            DEF="$LOCALAPPDATA/Programs/sentinel-node-manager-solana"
+            echo "NOTE the one-click installer did not take /D= (installed to $DEF: $(test -d "$DEF" && echo yes || echo no)); running the same build from the non-ASCII folder instead"
+            mkdir -p "$(cygpath -u "$C9_INSTALL")"
+            cp -r release/win-unpacked/. "$(cygpath -u "$C9_INSTALL")/"
+            test -e "$(cygpath -u "$EXE")"
+          fi
+          echo "C9_EXE=$EXE" >> "$GITHUB_ENV"
+      - name: Seed, start again, check (profile paths with spaces and non-ASCII)
+        run: |
+          export HOME="$(cygpath -u "$C9_ROOT")" USERPROFILE="$C9_ROOT" TEMP="$C9_ROOT\\AppData\\Local\\Temp" TMP="$C9_ROOT\\AppData\\Local\\Temp"
+          U=tests/e2e/campaign/update-over-data.mjs
+          node $U --phase seed --app "$C9_EXE" --user-data "$C9_DATA" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-seed.log"
+          node $U --phase verify --app "$C9_EXE" --user-data "$C9_DATA" --import-key-dir "$C9_KEYS" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-verify.log"
+      - name: Nothing written to the default profile
+        run: |
+          if [ -e "$APPDATA/sentinel-node-manager-solana/wallet.secret" ]; then echo "FAIL a wallet appeared under the default APPDATA"; exit 1; fi
+          echo "PASS default APPDATA has no wallet"
+      - name: App logs
+        if: failure()
+        run: |
+          tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
+          tail -n 60 "$(cygpath -u "$C9_DATA")/logs/app.log" 2>/dev/null || echo "no app.log"
