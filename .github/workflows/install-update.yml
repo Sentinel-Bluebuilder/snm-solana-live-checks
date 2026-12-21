@@ -90,3 +90,100 @@ jobs:
         run: |
           tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
           tail -n 60 "$APPDATA/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"
+
+  # Linux leg: the released .deb (apt upgrade, as a user would) and AppImage (the file replaced, as the updater does).
+  # This tree is packaged as 0.4.0-rc.ci so apt sees a real upgrade over 0.3.x. The deb runs as shipped (its
+  # chrome-sandbox); the AppImage runs with --no-sandbox, as Ubuntu 24.04's userns rule makes its users do.
+  # Seed, update and verify share one session bus and one unlocked keyring: safeStorage keeps its key there.
+  linux:
+    name: update from ${{ matrix.from }} (linux ${{ matrix.format }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(inputs.from) }}
+        format: [deb, AppImage]
+    env:
+      NEW_VERSION: 0.4.0-rc.ci
+      FORMAT: ${{ matrix.format }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Display and key store
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb dbus-x11 gnome-keyring libsecret-1-0 libfuse2t64
+      - name: Build this tree's ${{ matrix.format }} (x64, as shipped, version 0.4.0-rc.ci)
+        run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --linux "$FORMAT" --x64 --publish never -c.extraMetadata.version="$NEW_VERSION"
+          ls release
+          if [ "$FORMAT" = deb ]; then cp release/*-linux-amd64.deb "$RUNNER_TEMP/new.deb"; else cp release/*-linux-x86_64.AppImage "$RUNNER_TEMP/new.AppImage"; fi
+      - name: Download the released ${{ matrix.from }} ${{ matrix.format }} and check its sum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
+          if [ "$FORMAT" = deb ]; then PAT='*-linux-amd64.deb'; EXT=deb; else PAT='*-linux-x86_64.AppImage'; EXT=AppImage; fi
+          gh release download "${{ matrix.from }}" --repo Sentinel-Bluebuilder/sentinel-solana-node-manager -p "$PAT" -p SHA256SUMS
+          grep -- "${PAT#\*}" SHA256SUMS | sha256sum -c -
+          mv ./$PAT "$RUNNER_TEMP/old.$EXT"
+      - name: Install ${{ matrix.from }}, fill it with data, update to this tree, check the data
+        run: |
+          cat > "$RUNNER_TEMP/run.sh" <<'SH'
+          set -euo pipefail
+          eval "$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
+          T="$RUNNER_TEMP"; U=tests/e2e/campaign/update-over-data.mjs
+          if [ "$FORMAT" = deb ]; then
+            PKG=$(dpkg-deb -f "$T/old.deb" Package); NEWPKG=$(dpkg-deb -f "$T/new.deb" Package)
+            [ "$PKG" = "$NEWPKG" ] || { echo "FAIL the new deb is package '$NEWPKG', the old one '$PKG': apt would install both side by side"; exit 1; }
+            sudo apt-get install -y -q "$T/old.deb"
+            EXE=$(dpkg -L "$PKG" | grep -E '^/opt/.*/sentinel-node-manager-solana$' | head -1)
+            echo "installed $(dpkg-query -W -f '${Version}' "$PKG") at $EXE"
+            xvfb-run -a node "$U" --phase seed --app "$EXE" --state "$T/seed.json" --log "$T/app-seed.log"
+            sudo apt-get install -y -q "$T/new.deb"
+            V=$(dpkg-query -W -f '${Version}' "$PKG"); echo "apt now has $V"
+            [ "$V" = "$NEW_VERSION" ] || { echo "FAIL apt did not upgrade (has $V)"; exit 1; }
+            EXE=$(dpkg -L "$PKG" | grep -E '^/opt/.*/sentinel-node-manager-solana$' | head -1)
+            xvfb-run -a node "$U" --phase verify --app "$EXE" --state "$T/seed.json" --log "$T/app-verify.log" --expect-version "$NEW_VERSION"
+          else
+            mkdir -p "$HOME/Applications"; APP="$HOME/Applications/Sentinel-Node-Manager.AppImage"
+            install -m 755 "$T/old.AppImage" "$APP"
+            xvfb-run -a node "$U" --phase seed --app "$APP" --app-arg --no-sandbox --state "$T/seed.json" --log "$T/app-seed.log"
+            install -m 755 "$T/new.AppImage" "$APP"
+            xvfb-run -a node "$U" --phase verify --app "$APP" --app-arg --no-sandbox --state "$T/seed.json" --log "$T/app-verify.log" --expect-version "$NEW_VERSION"
+          fi
+          SH
+          dbus-run-session -- bash "$RUNNER_TEMP/run.sh"
+      - name: Uninstall (deb) / remove the file (AppImage)
+        run: |
+          DATA="$HOME/.config/sentinel-node-manager-solana"
+          bad=0
+          if [ "$FORMAT" = deb ]; then
+            PKG=$(dpkg-deb -f "$RUNNER_TEMP/new.deb" Package)
+            DIR=$(dirname "$(dpkg -L "$PKG" | grep -E '^/opt/.*/sentinel-node-manager-solana$' | head -1)")
+            sudo apt-get remove -y -q "$PKG"
+            if dpkg -s "$PKG" 2>/dev/null | grep -q '^Status: install ok installed'; then echo "FAIL package still installed"; bad=1; else echo "PASS package removed"; fi
+            if [ -e "$DIR/sentinel-node-manager-solana" ]; then echo "FAIL program still in $DIR"; bad=1; else echo "PASS program removed"; fi
+            if [ -e /usr/bin/sentinel-node-manager-solana ] || [ -L /usr/bin/sentinel-node-manager-solana ]; then echo "FAIL /usr/bin link left"; bad=1; else echo "PASS /usr/bin link removed"; fi
+            if ls /usr/share/applications/ | grep -i sentinel; then echo "FAIL desktop entry left"; bad=1; else echo "PASS desktop entry removed"; fi
+          else
+            rm -f "$HOME/Applications/Sentinel-Node-Manager.AppImage"
+          fi
+          sleep 2
+          if pgrep -af 'sentinel-node-manager-solana|Sentinel-Node-Manager'; then echo "FAIL something still running"; bad=1; else echo "PASS nothing left running"; fi
+          if [ -e "$DATA/wallet.secret" ] && [ -e "$DATA/store.json" ]; then echo "PASS wallet and store kept"; else echo "FAIL wallet or store gone: $(ls -A "$DATA" 2>/dev/null | tr '\n' ' ')"; bad=1; fi
+          exit $bad
+      - name: App logs
+        if: failure()
+        run: |
+          tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
+          tail -n 60 "$HOME/.config/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"

@@ -6,6 +6,8 @@
 // The wallet is a throwaway made here and never funded: nothing reaches the chain, no secret needed.
 //
 //   node tests/e2e/campaign/update-over-data.mjs --phase seed|verify --app <exe> --state <file.json> [--log <file>]
+//        [--app-arg <arg>]... (passed to the app, e.g. --no-sandbox for an AppImage)
+//        [--expect-version <v>] (verify: the running app must report this version, so the update really landed)
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -25,6 +27,8 @@ const phase = arg('phase');
 const exe = arg('app');
 const stateFile = arg('state');
 const logFile = arg('log', path.join(os.tmpdir(), `update-over-data-${phase}.log`));
+const expectVersion = arg('expect-version', '');
+const appArgs = process.argv.flatMap((a, i) => (a === '--app-arg' && i + 1 < process.argv.length ? [process.argv[i + 1]] : []));
 if (phase !== 'seed' && phase !== 'verify') throw new Error(`--phase is seed or verify, not ${phase}`);
 
 const PASSWORD = 'update-check-pw-1';
@@ -52,7 +56,7 @@ async function startApp() {
   const endpointFile = path.join(userData(), 'cli-endpoint.json');
   await fsp.rm(endpointFile, { force: true });
   const out = fs.openSync(logFile, 'a');
-  const child = spawn(exe, [], {
+  const child = spawn(exe, appArgs, {
     env: {
       ...process.env,
       SNM_AUTO_START_CLI: '1',
@@ -132,6 +136,10 @@ try {
   } else {
     const before = JSON.parse(await fsp.readFile(stateFile, 'utf8'));
     const after = await snapshot(cli);
+    if (expectVersion) {
+      const now = (await cli.call('updater.status'))?.currentVersion ?? null;
+      check(now === expectVersion, 'the new version is the one running', `${before.version} -> ${now}`);
+    }
     check(after.address === before.address, 'wallet address kept', `${before.address} -> ${after.address}`);
     check(after.hasMnemonic === before.hasMnemonic, 'wallet recovery phrase kept', `${before.hasMnemonic} -> ${after.hasMnemonic}`);
     check(JSON.stringify(after.settings) === JSON.stringify(before.settings), 'settings kept', JSON.stringify(after.settings));
