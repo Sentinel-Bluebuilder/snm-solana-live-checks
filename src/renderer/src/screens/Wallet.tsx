@@ -296,7 +296,7 @@ export function Wallet({ scope }: { scope?: WalletScope } = {}) {
               <span>{t('Wallet address')}</span>
               <div className="wl-address-row">
                 {address ? <>
-                  <bdi className="wl-full-address" dir="ltr" title={address}><span>{address.slice(0, -6)}</span>{address.slice(-6)}</bdi>
+                  <bdi className="wl-full-address" dir="ltr" title={address}><span className="row-text">{address.slice(0, -6)}</span>{address.slice(-6)}</bdi>
                   <CopyAddress key={address} address={address} iconOnly />
                 </> : <span className="wl-full-address">—</span>}
               </div>

@@ -144,7 +144,8 @@
 .wl-account-address { flex: 1 1 150px; min-inline-size: 0; }
 .wl-address-row { min-block-size: 26px; gap: 4px; color: var(--text); }
 .wl-address-row .wl-full-address { display: inline-flex; white-space: nowrap; min-inline-size: 0; }
-.wl-address-row .wl-full-address > span { overflow: hidden; text-overflow: ellipsis; }
+/* The start of the address is a .row-text: an ellipsis at rest, it scrolls in place on hover or focus. The last six
+   characters stay in view beside it. */
 .wl-copy-address {
   display: grid;
   flex: none;

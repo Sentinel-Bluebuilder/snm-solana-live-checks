@@ -83,8 +83,11 @@ export async function run(t, ctx) {
     const text = await seen(t);
     for (const m of [a, a.slice(0, 8), markName, markHost]) if (text.includes(m)) leaks.push(`${name}: "${m}"`);
     if (name === 'Activity') {
+      // B's own entry can land after the first read (run 50784739888, 1024x640 only): the page must show it within
+      // 20 s while it stays open (live update), else the card text goes in the failure.
+      await t.until(`/Wallet restored/i.test(document.querySelector('.ac-card')?.innerText ?? '')`, 'B entry', 20000).catch(() => null);
       const log = await t.page.js(`document.querySelector('.ac-card').innerText`);
-      if (!/Wallet restored/i.test(log)) leaks.push('Activity: wallet B\'s own "Wallet restored" is missing');
+      if (!/Wallet restored/i.test(log)) leaks.push(`Activity: wallet B's own "Wallet restored" is missing after 20 s; card: ${log.replace(/\s+/g, ' ').slice(0, 400)}`);
       if (/logged out|Wallet logout/i.test(log)) leaks.push('Activity: wallet A\'s logout shows');
     }
     await t.check('wallet B ' + name);
