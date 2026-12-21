@@ -12,13 +12,11 @@ const turns = new Map<string, Promise<unknown>>();
 
 /**
  * Renames `from` over `to`. On Windows a reader that has the file open (Docker Desktop's file sharing, an antivirus
- * scan) makes the rename fail for a moment: it is tried again for up to `waitMs`. Pauses stay short (0.1 s at most):
- * a reader that holds the file most of the time leaves only brief gaps, and longer pauses gave too few tries to hit
- * one (CI 50751029226).
+ * scan) makes the rename fail for a moment: it is tried again for up to `waitMs`.
  */
 export async function renameOver(from: string, to: string, waitMs = 10_000): Promise<void> {
   const until = Date.now() + waitMs;
-  for (let delay = 20; ; delay = Math.min(delay * 2, 100)) {
+  for (let delay = 20; ; delay = Math.min(delay * 2, 500)) {
     try {
       await fs.rename(from, to);
       return;

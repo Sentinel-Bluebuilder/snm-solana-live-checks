@@ -49,7 +49,8 @@ jobs:
           os=""
           if [ "$EV" = workflow_dispatch ]; then os="$IN_OS"
           elif [ "$WR_NAME" = "Campaign lanes" ]; then os=linux
-          elif [ "$WR_NAME" = CI ] && [ "$WR_CONC" = failure ]; then os=linux
+          # Green CI wakes it too: it waits on green to cut the rc (12-21, a green run woke nobody).
+          elif [ "$WR_NAME" = CI ] && [ "$WR_CONC" != cancelled ]; then os=linux
           fi
           case "$os" in
             linux) r=ubuntu-24.04 ;; windows) r=windows-2025 ;; mac) r=macos-15-intel ;; *) r="" ;;

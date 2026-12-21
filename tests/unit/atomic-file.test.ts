@@ -84,9 +84,8 @@ describe('writeWholeFile', () => {
           got = await fs.readFile(file, 'utf8');
         } catch (err) {
           const code = (err as NodeJS.ErrnoException).code ?? '';
-          if (!(process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES', 'ENOENT'].includes(code))) throw err;
-          await new Promise((res) => setTimeout(res, pause));
-          continue;
+          if (process.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES', 'ENOENT'].includes(code)) continue;
+          throw err;
         }
         if (!versions.includes(got)) torn.push(got.slice(0, 12));
         await new Promise((res) => setTimeout(res, pause));
