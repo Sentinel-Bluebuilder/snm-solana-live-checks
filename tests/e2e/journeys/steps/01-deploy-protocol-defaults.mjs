@@ -92,7 +92,10 @@ export async function run(t, ctx) {
   expectDefaults(await picker(t, 'Deploy via SSH'), 'Deploy via SSH');
   await t.check('ssh protocols default', { keep: true });
 
-  // Batch.
+  // Batch. A message box over the header is closed first, as a user would (it covers the header buttons).
+  while (await t.page.js(`!!document.querySelector('.toast button[aria-label="Dismiss"]')`)) {
+    await t.click('Dismiss', { within: '.toast', sel: 'button' });
+  }
   await t.click('Batch', { sel: 'button' });
   await t.until(`!!document.querySelector('#batch-shared-settings fieldset.dl-protocols')`, 'batch settings', 15000);
   expectDefaults(await picker(t, 'Batch'), 'Batch');
