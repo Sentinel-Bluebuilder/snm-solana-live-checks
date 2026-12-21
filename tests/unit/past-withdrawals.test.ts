@@ -275,6 +275,9 @@ describeLedger('reading the history from the chain', () => {
     chainFake.txs.set('shared', tx({ pre: [[2, OP, 1_000], [4, OP2, 1_000]], post: [[2, OP, 500], [4, OP2, 1_500]], time: T0 + 60 }));
     chainFake.sigsOf.set(dvpnAccount(OP), [sig('shared', T0 + 60), sig('w-a', T0)]);
     chainFake.sigsOf.set(dvpnAccount(OP2), [sig('shared', T0 + 60), sig('w-b', T0)]);
+    // The sender signs the transfer; the receiving key itself is not in it (only its token account is).
+    chainFake.sigsOf.set(OP, [sig('shared', T0 + 60), sig('w-a', T0)]);
+    chainFake.sigsOf.set(OP2, [sig('w-b', T0)]);
     // The receiving key is read first: for it the transaction has no moves. The sender must still file its payout.
     try {
       await pw.readPastOf(other.id, OP2, NOW);
@@ -310,6 +313,49 @@ describeLedger('reading the history from the chain', () => {
     expect(e.lifetimeEarned(node.id)).toBe(1_000);
     expect(e.payoutList('all', NOW, node.id)).toHaveLength(1);
     expect(e.pastNotRead([node.id])).toEqual([]);
+  });
+
+  it('fetches only what is in both histories when the token account is the busy one', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    chainFake.txs.clear();
+    // devnet: keys with 10 own transactions whose token account has 271 (program transactions the key is not in).
+    const credits = Array.from({ length: 40 }, (_, i) => ({ signature: `c${i}`, blockTime: T0 + 100 + i, err: null }));
+    for (const c of credits) chainFake.txs.set(c.signature, tx({ pre: [[2, OP, 0]], post: [[2, OP, 1]], logs: PROGRAM_LOGS('UpdateSession'), time: c.blockTime }));
+    chainFake.txs.set('w', tx({ pre: [[1, VAULT, 1_000], [2, OP, 0]], post: [[1, VAULT, 0], [2, OP, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time: T0 }));
+    chainFake.txs.set('p', tx({ pre: [[2, OP, 1_000]], post: [[2, OP, 0], [3, WALLET, 1_000]], time: T0 + 50 }));
+    const moves = [{ signature: 'p', blockTime: T0 + 50, err: null }, { signature: 'w', blockTime: T0, err: null }];
+    chainFake.sigsOf.set(OP, moves);
+    chainFake.sigsOf.set(dvpnAccount(OP), [...credits.reverse(), ...moves]);
+    chainFake.txCalls = 0;
+    try {
+      await pw.readPastOf(node.id, OP, NOW);
+    } finally {
+      chainFake.sigsOf.clear();
+    }
+    expect(chainFake.txCalls).toBe(2); // was 42: every transaction of the token account
+    expect(e.lifetimeEarned(node.id)).toBe(1_000);
+    expect(e.payoutList('all', NOW, node.id)).toHaveLength(1);
+  });
+
+  it('keeps the token account transactions older than the key\'s 3,000 newest', async () => {
+    const e = await import('../../src/main/services/earnings');
+    const pw = await import('../../src/main/services/past-withdrawals');
+    e.recordReading(node, NOW, 0);
+    chainFake.txs.clear();
+    const own = Array.from({ length: 3_000 }, (_, i) => ({ signature: `s${i}`, blockTime: T0 + 5_000 - i, err: null }));
+    chainFake.txs.set('w-old', tx({ pre: [[1, VAULT, 1_000], [2, OP, 0]], post: [[1, VAULT, 0], [2, OP, 1_000]], logs: PROGRAM_LOGS('WithdrawNodeRevenue'), time: T0 }));
+    chainFake.sigsOf.set(OP, own); // capped: the withdrawal is older than its 3,000 newest
+    chainFake.sigsOf.set(dvpnAccount(OP), [{ signature: 'w-old', blockTime: T0, err: null }]);
+    chainFake.txCalls = 0;
+    try {
+      await pw.readPastOf(node.id, OP, NOW);
+    } finally {
+      chainFake.sigsOf.clear();
+    }
+    expect(chainFake.txCalls).toBe(1);
+    expect(e.lifetimeEarned(node.id)).toBe(1_000);
   });
 
   it('the same answers as reading everything in one look', async () => {

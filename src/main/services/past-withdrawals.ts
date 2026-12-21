@@ -101,6 +101,22 @@ export async function dvpnHistoryBefore(operator: string, before: number): Promi
   return [...seen.values()].sort((a, b) => (b.blockTime ?? 0) - (a.blockTime ?? 0)).slice(0, MOST);
 }
 
+/**
+ * The transactions that can hold a move of the key, newest first: those in BOTH the key's own history and its DVPN
+ * accounts' history. A move is a change of the key's own DVPN balance that the key authorised (a withdrawal it
+ * signs, or tDVPN it sends), so the key is in it, and so is its token account. Each history alone can be the long
+ * one: a node key signs every session (3,000+ against 121 on devnet), while some token accounts take hundreds of
+ * program transactions the key is not in (271 against 10). Past the key's own window (`MOST`), the token account's
+ * older transactions are all kept: the key's history no longer says which are its.
+ */
+export async function moveSignatures(operator: string, before: number): Promise<ConfirmedSignatureInfo[]> {
+  const dvpn = await dvpnHistoryBefore(operator, before);
+  const own = await signaturesBefore(operator, before);
+  const mine = new Set(own.sigs.map((s) => s.signature));
+  const oldestOwn = own.complete ? -Infinity : Math.min(...own.sigs.map((s) => s.blockTime ?? 0));
+  return dvpn.filter((s) => mine.has(s.signature) || (s.blockTime ?? 0) < oldestOwn);
+}
+
 /** Signatures of `address` older than `before` (epoch ms), newest first; `complete` when none was left out. */
 export async function signaturesBefore(address: string, before: number): Promise<{ sigs: ConfirmedSignatureInfo[]; complete: boolean }> {
   const key = new PublicKey(address);
@@ -128,7 +144,7 @@ export async function signaturesBefore(address: string, before: number): Promise
  * oldest left out by design: that history counts as read too.
  */
 export async function readPastOf(nodeId: string, operator: string, firstAt: number): Promise<number> {
-  const sigs = await dvpnHistoryBefore(operator, firstAt);
+  const sigs = await moveSignatures(operator, firstAt);
   const kept = pastTxRead(operator, sigs.map((s) => s.signature));
   const fresh: Array<[string, PastMove[]]> = [];
   /** null from the server: it no longer has the transaction. */
