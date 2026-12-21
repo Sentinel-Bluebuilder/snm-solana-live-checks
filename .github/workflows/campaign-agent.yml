@@ -17,7 +17,8 @@ on:
         description: Extra instruction for this session (optional)
         default: ''
   workflow_run:
-    workflows: [CI, Campaign lanes]
+    # Every workflow an agent may wait on (12-21: Windows waited 50 min on a finished Journeys run that woke nobody).
+    workflows: [CI, Campaign lanes, Journeys, Mac check, Data load, CLI on each OS, Mac SSH target, Live checks]
     types: [completed]
 
 permissions:
@@ -50,11 +51,12 @@ jobs:
           fi
           oses=""
           if [ "$EV" = workflow_dispatch ]; then oses="$IN_OS"
-          elif [ "$WR_CONC" != cancelled ]; then
+          else
             # Linux judges every finished CI and lanes run (green too: it waits on green to cut the rc).
-            oses=linux
-            # Windows and Mac wake when their state file waits on this very run (12-21: they slept on a finished run).
-            for o in windows mac; do
+            if [ "$WR_CONC" != cancelled ] && { [ "$WR_NAME" = CI ] || [ "$WR_NAME" = "Campaign lanes" ]; }; then oses=linux; fi
+            # Any agent whose state file waits on this very run wakes, cancelled too (12-21: they slept on finished runs).
+            for o in linux windows mac; do
+              case " $oses " in *" $o "*) continue ;; esac
               if file "memory/campaign/state-$o.md" | grep -E '^NEXT:' | grep -q "$WR_ID"; then oses="$oses $o"; fi
             done
           fi
