@@ -19,7 +19,8 @@ mkdir -p "$DIR"
 newest() {
   local url="$1" pat="$2" name
   name=$(curl -fsSL --retry 3 "$url" | grep -oE "$pat" | sort -V | uniq | tail -1)
-  [ -n "$name" ] || { echo "::error::no image matching $pat at $url"; exit 1; }
+  # stderr: this runs inside $(...), where a message on stdout is swallowed (lane 10 alpine, run 50905035629, died silently).
+  [ -n "$name" ] || { echo "::error::no image matching $pat at $url" >&2; exit 1; }
   echo "$url$name"
 }
 case "$DISTRO" in
@@ -38,7 +39,7 @@ case "$DISTRO" in
   arch) IMG=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2 ;;
   alpine)
     REL=$(curl -fsSL --retry 3 https://dl-cdn.alpinelinux.org/alpine/ | grep -oE 'v3\.[0-9]+' | sort -V | tail -1)
-    IMG=$(newest "https://dl-cdn.alpinelinux.org/alpine/$REL/releases/cloud/" 'nocloud_alpine-[0-9.]+-x86_64-bios-cloudinit-r[0-9]+\.qcow2') ;;
+    IMG=$(newest "https://dl-cdn.alpinelinux.org/alpine/$REL/releases/cloud/" '(nocloud_)?alpine-[0-9.]+-x86_64-(bios-)?cloudinit-r[0-9]+\.qcow2') ;;
   *) echo "::error::unknown distro $DISTRO"; exit 1 ;;
 esac
 echo "image: $IMG"
@@ -48,7 +49,11 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q qemu-system-x86 qemu-u
 # The runner's /dev/kvm belongs to the kvm group, which the runner user is not in.
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
 sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-test -w /dev/kvm || { echo "::error::no usable /dev/kvm on this runner"; exit 1; }
+# trigger is asynchronous: lanes 0 and 3 of run 50905035629 tested before the rule applied. Wait, then set it directly.
+sudo udevadm settle --timeout=30 || echo "udevadm settle timed out; setting /dev/kvm mode directly"
+[ -c /dev/kvm ] || { echo "::error::no /dev/kvm on this runner"; exit 1; }
+test -w /dev/kvm || sudo chmod 0666 /dev/kvm
+test -w /dev/kvm || { echo "::error::no usable /dev/kvm on this runner ($(ls -l /dev/kvm))"; exit 1; }
 
 curl -fsSL --retry 3 -o "$DIR/base.img" "$IMG"
 qemu-img create -q -f qcow2 -F "$(qemu-img info --output=json "$DIR/base.img" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" \

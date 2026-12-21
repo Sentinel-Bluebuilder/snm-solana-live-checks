@@ -89,8 +89,29 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 IPs) without being cleared. `payments.ts` `retriedGaps` holds, per node, the signatures of receipts retried. It
 grows only with gaps, which are rare, and resets on restart.
 
+## `store.json` (one file, rewritten whole on each save, fsync, plus `store.json.bak` when its signature changes)
+
+| Field | Writer | Kept | Size |
+|-------|--------|------|------|
+| `nodes` | deploy, start/stop, changes, the node check (status, balances, revenue) | while the node exists | ~1 KB/node |
+| `events` | every action and status change (`events.ts`) | newest **5,000** (`MAX_EVENTS`) | ~300 B each: ~1.5 MB when full |
+| `nodeBackups` | deploy, key recovery | while the node exists | encrypted key, ~0.5 KB/node |
+| `nodeWallets`, `verifiedNodeWallets`, `retiredNodeOwners` | deploy, removal | kept after removal on purpose (ownership; host cleanup proof) | one address per node ever |
+| `testChannels`, `testChannelRefunds`, `testChannelRefund*` | "Test node" | until swept | small |
+| `watchedNodes`, `discoveredNodes`, `fundingScan` | Watch / Find my nodes | until removed / per wallet | `fundingScan.fundings`: one row per funding tx of the wallet |
+| `staleLocalContainers` | removal while Docker is down | until deleted | small |
+| `sshVault` | remembered logins | until forgotten | small |
+| `nodeKeyNext` | node keys | per wallet, one number | tiny |
+| `logs` | nothing writes it any more (moved on adopt, deleted on removal) | legacy | empty |
+
+- **Fixed (62b1518):** a node check where nothing changed saved the whole store twice per node every 10 minutes
+  (read-at times of an unchanged balance and revenue), and each save made the window reload the node list. Now
+  those times stay in memory until the next real save; a removal still saves at once.
+- **Kept, and why:** the file is indented (19% of a full file, 1.78 against 1.45 MB): it is read by people when
+  helping with support. Events in the file: whether to move them to the database depends on the save rate left
+  after the fix (eff5 `storeWritesByCaller`).
+
 ## Still to fill
-- **`store.json`:** each field, its writer, and how often it is written (live: `storeWritesByCaller`).
 - **IPC channels and CLI commands:** payload size per call (live: `ipcBytes`, `broadcastBytes`), each against the
   50 KB / 1 MB/min limit.
 - **Caches:** freshness per value (`cache-freshness.test.ts`, live `fresh` phase).
