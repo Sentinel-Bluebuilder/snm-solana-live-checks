@@ -1,0 +1,24 @@
+name: API key check
+# Says whether the ANTHROPIC_API_KEY secret is accepted, and as what, without printing it: one free call
+# (GET /v1/models) with the key as an API key, then as a sign-in token. Prints only status codes and error types.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Try the key
+        env:
+          K: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          set -u
+          echo "key length ${#K}, prefix ${K:0:10}"
+          for mode in x-api-key bearer; do
+            if [ "$mode" = x-api-key ]; then h="x-api-key: $K"; else h="Authorization: Bearer $K"; fi
+            code=$(curl -s -o /tmp/r.json -w '%{http_code}' https://api.anthropic.com/v1/models -H "$h" -H 'anthropic-version: 2023-06-01')
+            echo "$mode -> HTTP $code $(jq -c '{type: .error.type, message: .error.message}' /tmp/r.json 2>/dev/null | cut -c1-200)"
+          done
