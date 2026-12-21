@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "Классика, работает почти везде.",
   "QUIC; built for lossy, long links.": "QUIC; для длинных каналов с потерями.",
   "Main protocol": "Основной протокол",
-  "Older client apps connect with this one.": "Старые клиенты подключаются через этот протокол.",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "Ваш узел предлагает каждый отмеченный протокол под одним залогом. Старые клиентские приложения читают только один протокол на узел и подключаются через основной. Выберите протокол, доступный большинству ваших пользователей. Если отмечен один протокол, он и есть основной.",
   "VPN protocols": "Протоколы VPN",
   "VPN protocol": "Протокол VPN",
   "one or more, one bond for all": "один или несколько, один залог на все",

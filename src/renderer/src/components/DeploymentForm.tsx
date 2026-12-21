@@ -6,6 +6,7 @@ import { fmtSpendable } from '../lib/format';
 import { priceFromUnit, priceToUnit, PRICING_QUOTE, type PricingUnit } from '../lib/price';
 import { useApp } from '../store/app';
 import { ProcessorIdentity } from './HardwareSnapshot';
+import { InfoTip } from './InfoTip';
 import { MIcon } from './MIcon';
 import '../screens/deploy-local.css';
 import './deployment-pricing.css';
@@ -84,6 +85,11 @@ export const PROTOCOL_OPTIONS: ProtocolOption[] = [
 ];
 
 /** Every protocol, WireGuard (the main one) first: what the deploy screens tick by default (owner 12-21). */
+/** Hover text for the "?" next to Main protocol (owner 12-21: no line of text beside the list). */
+const MAIN_PROTOCOL_TIP = msg(
+  'Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.',
+);
+
 export const ALL_PROTOCOLS: VpnServiceType[] = PROTOCOL_OPTIONS.map((option) => option.id);
 
 export function DeploymentProtocolPicker({ value, onChange, values, onChangeValues, compact = false, disabled = false }: {
@@ -112,12 +118,13 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
   const onlyOne = chosen.length === 1;
   const mainPicker = multi && (
     <label className="dl-main-pick">
-      <span className="field-label">{t('Main protocol')}</span>
+      <span className="field-label dl-main-title">
+        {t('Main protocol')}
+        <InfoTip text={t(MAIN_PROTOCOL_TIP)} align="left" />
+      </span>
       <select
         className="field-input"
         aria-label={t('Main protocol')}
-        aria-describedby={`${group}-main-hint`}
-        title={t('Older client apps connect with this one.')}
         value={chosen[0]}
         disabled={onlyOne}
         onChange={(e) => {
@@ -130,7 +137,6 @@ export function DeploymentProtocolPicker({ value, onChange, values, onChangeValu
           <option key={id} value={id}>{PROTOCOL_OPTIONS.find((o) => o.id === id)?.label ?? id}</option>
         ))}
       </select>
-      <small id={`${group}-main-hint`} className={compact ? 'sr-only' : undefined}>{t('Older client apps connect with this one.')}</small>
     </label>
   );
   return (

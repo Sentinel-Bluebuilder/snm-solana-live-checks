@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "定番。ほぼどこでも動きます。",
   "QUIC; built for lossy, long links.": "QUIC。損失が多く距離の長い回線向け。",
   "Main protocol": "メインプロトコル",
-  "Older client apps connect with this one.": "古いクライアントアプリはこれで接続します。",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "ノードはチェックしたすべてのプロトコルを、1つのボンドで提供します。古いクライアントアプリはノードごとに1つのプロトコルしか読めず、メインのプロトコルで接続します。多くのユーザーが届くプロトコルを選んでください。1つだけチェックした場合は、それがメインです。",
   "VPN protocols": "VPNプロトコル",
   "VPN protocol": "VPNプロトコル",
   "one or more, one bond for all": "1つ以上選択、保証金は共通で1つ",

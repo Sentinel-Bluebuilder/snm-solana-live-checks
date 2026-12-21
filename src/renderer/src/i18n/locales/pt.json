@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "O clássico, funciona em quase todo lugar.",
   "QUIC; built for lossy, long links.": "QUIC; feito para conexões longas e com perdas.",
   "Main protocol": "Protocolo principal",
-  "Older client apps connect with this one.": "Apps clientes antigos se conectam com este.",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "Seu nó oferece cada protocolo marcado, com uma única fiança. Apps cliente antigos leem só um protocolo por nó: conectam-se com o principal. Escolha o protocolo que a maioria dos seus usuários consegue alcançar. Com um só protocolo marcado, ele é o principal.",
   "VPN protocols": "Protocolos VPN",
   "VPN protocol": "Protocolo VPN",
   "one or more, one bond for all": "um ou mais, uma só caução para todos",

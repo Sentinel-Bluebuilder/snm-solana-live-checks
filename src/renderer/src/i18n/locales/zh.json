@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "经典方案，几乎处处可用。",
   "QUIC; built for lossy, long links.": "QUIC；为高丢包、长距离链路设计。",
   "Main protocol": "主协议",
-  "Older client apps connect with this one.": "旧版客户端使用此协议连接。",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "您的节点以一份保证金提供所有勾选的协议。旧版客户端每个节点只读取一个协议，会用主协议连接。请选择大多数用户能连通的协议。只勾选一个协议时，它就是主协议。",
   "VPN protocols": "VPN 协议",
   "VPN protocol": "VPN 协议",
   "one or more, one bond for all": "可选一个或多个，共用一份保证金",

@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "گزینه کلاسیک؛ تقریباً همه‌جا کار می‌کند.",
   "QUIC; built for lossy, long links.": "QUIC؛ مناسب خطوط طولانی و پراتلاف.",
   "Main protocol": "پروتکل اصلی",
-  "Older client apps connect with this one.": "برنامه‌های قدیمی با این پروتکل وصل می‌شوند.",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "گره شما هر پروتکلی را که تیک بزنید، با یک وثیقه ارائه می‌کند. برنامه‌های قدیمی فقط یک پروتکل برای هر گره می‌خوانند: با پروتکل اصلی وصل می‌شوند. پروتکلی را انتخاب کنید که بیشتر کاربرانتان به آن دسترسی دارند. با یک پروتکل تیک‌خورده، همان پروتکل اصلی است.",
   "VPN protocols": "پروتکل‌های VPN",
   "VPN protocol": "پروتکل VPN",
   "one or more, one bond for all": "یکی یا بیشتر، با یک وثیقه برای همه",

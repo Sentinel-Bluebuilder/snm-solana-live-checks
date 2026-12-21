@@ -113,7 +113,7 @@
   "The classic, works almost everywhere.": "전통적인 방식. 거의 어디서나 작동합니다.",
   "QUIC; built for lossy, long links.": "QUIC. 손실이 많고 먼 회선에 적합합니다.",
   "Main protocol": "기본 프로토콜",
-  "Older client apps connect with this one.": "이전 클라이언트 앱은 이 프로토콜로 연결합니다.",
+  "Your node offers every protocol you tick, under one bond. Older client apps read only one protocol per node: they connect with the main one. Pick the protocol most of your users can reach. With one protocol ticked, it is the main protocol.": "노드는 선택한 모든 프로토콜을 하나의 본드로 제공합니다. 이전 클라이언트 앱은 노드당 하나의 프로토콜만 읽으며, 기본 프로토콜로 연결합니다. 대부분의 사용자가 접속할 수 있는 프로토콜을 고르세요. 프로토콜을 하나만 선택하면 그것이 기본 프로토콜입니다.",
   "VPN protocols": "VPN 프로토콜",
   "VPN protocol": "VPN 프로토콜",
   "one or more, one bond for all": "하나 이상, 보증금은 하나로 공통",
