@@ -1,7 +1,7 @@
 # Windows twin of x11-close-window.py: sends a top-level window what Windows itself sends it.
 # Usage: win-close-window.ps1 -Title <exact title> [-How close|endsession] [-List]
 #   close      = the title bar's X: WM_SYSCOMMAND SC_CLOSE (DefWindowProc turns it into WM_CLOSE, Electron's 'close').
-#   endsession = a log-off or shutdown: WM_QUERYENDSESSION, then WM_ENDSESSION(TRUE, ENDSESSION_LOGOFF).
+#   endsession = a log-off or shutdown: WM_QUERYENDSESSION, then WM_ENDSESSION(TRUE, ENDSESSION_LOGOFF) if it agreed.
 # Exit 0 = sent to >= 1 window, 2 = no window with that title. Hidden windows count (a window in the tray is hidden).
 param(
   [Parameter(Mandatory = $true)][string]$Title,
@@ -45,7 +45,11 @@ foreach ($h in $wins) {
     $r = [IntPtr]::Zero
     [void][JourneyWin]::SendMessageTimeout($h, $WM_QUERYENDSESSION, [IntPtr]::Zero, [IntPtr][int64]$ENDSESSION_LOGOFF, $SMTO_ABORTIFHUNG, 5000, [ref]$r)
     Write-Output "WM_QUERYENDSESSION answered $r"
-    [void][JourneyWin]::SendMessageTimeout($h, $WM_ENDSESSION, [IntPtr]1, [IntPtr][int64]$ENDSESSION_LOGOFF, $SMTO_ABORTIFHUNG, 5000, [ref]$r)
+    # Like Windows: an app that answers 0 ("not yet", e.g. nodes still stopping) is not told the session ended; Windows
+    # waits on its "apps are preventing shutdown" screen and goes on when the app has exited by itself.
+    if ($r -ne [IntPtr]::Zero) {
+      [void][JourneyWin]::SendMessageTimeout($h, $WM_ENDSESSION, [IntPtr]1, [IntPtr][int64]$ENDSESSION_LOGOFF, $SMTO_ABORTIFHUNG, 5000, [ref]$r)
+    }
   }
 }
 Write-Output "$How sent to $($wins.Count) window(s) titled '$Title'"

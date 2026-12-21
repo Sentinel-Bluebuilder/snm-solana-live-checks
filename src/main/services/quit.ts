@@ -23,3 +23,27 @@ export async function stopNodesForQuit(maxMs = STOP_MAX_MS): Promise<void> {
   if ((await Promise.race([work, limit])) === 'late') log.warn('quit: gave up waiting for nodes to stop', { seconds: maxMs / 1000 });
   clearTimeout(timer);
 }
+
+/** What followSessionEnd needs of a BrowserWindow (its Windows-only session events). */
+export interface SessionWindow {
+  on(event: 'query-session-end' | 'session-end', listener: (e: { preventDefault(): void }) => void): unknown;
+}
+
+/**
+ * Windows log-off, restart or shutdown: Electron emits no 'before-quit' then, only the window's 'query-session-end'
+ * (Windows asks) and 'session-end' (Windows ends it). Both start the normal quit, so "Stop nodes when the app quits"
+ * holds there too. While nodes are to be stopped the ask is answered "not yet": Windows waits (its "apps are
+ * preventing shutdown" screen) and goes on by itself when the app has stopped them and exited.
+ */
+export function followSessionEnd(win: SessionWindow, opts: { quit: () => void; hold: () => boolean }): void {
+  win.on('query-session-end', (e) => {
+    const hold = opts.hold();
+    log.info('session ending: quitting', { holdForNodes: hold });
+    if (hold) e.preventDefault();
+    opts.quit();
+  });
+  win.on('session-end', () => {
+    log.info('session ended: quitting');
+    opts.quit();
+  });
+}

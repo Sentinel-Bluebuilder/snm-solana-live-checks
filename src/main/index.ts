@@ -11,7 +11,7 @@ import { attachGlobalHandlers, log, logDir } from './services/logger';
 import { applySavedLogins } from './services/node-manager';
 import { saveUsage, startBackground, stopBackground } from './services/background';
 import { closeScheduler, setHidden } from './services/scheduler';
-import { stopNodesForQuit } from './services/quit';
+import { followSessionEnd, stopNodesForQuit } from './services/quit';
 import { autoDiscover, nameEarlierNodes } from './services/adopt';
 import { readStore } from './services/store';
 import { replayPendingSpecs } from './services/node-specs';
@@ -162,6 +162,9 @@ function createWindow(startSample = false): BrowserWindow {
   win.on('focus', () => {
     lastInput = Date.now();
   });
+
+  // Windows log-off or shutdown sends no 'before-quit': this starts the same quit (nodes stopped first).
+  followSessionEnd(win, { quit: () => app.quit(), hold: () => quitStage !== 'done' && !!currentSettingsSnapshot?.stopNodesOnQuit });
 
   win.on('close', (e) => {
     if (isQuittingForReal()) return;
