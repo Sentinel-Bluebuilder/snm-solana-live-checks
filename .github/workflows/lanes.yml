@@ -150,7 +150,7 @@ jobs:
           cache: npm
       - run: |
           npm ci || { sleep 20; npm ci; }
-          npx --no-install install-electron --no
+          npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
           npm run build
       - name: SSH from this runner to itself
         run: |
