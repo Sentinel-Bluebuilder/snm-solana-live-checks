@@ -413,6 +413,114 @@ const ACTIONS = {
   async killOpened() {
     return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
   },
+  // A11 (memory/TEST-LIST.md): the server's Docker engine restarted (systemctl restart docker, over the lane's SSH login,
+  // so the Linux runner and the Windows WSL2 server run the same round) at a drawn point of a PAID deploy: in preflight,
+  // after the node key is funded, or while the container starts. The deploy must end (done or a plain error) within
+  // 20 min, never sit in a phase. Then the chain judges: node account present = the record says so and the node runs
+  // (Start if needed); absent = Remove gives the key's money back within fees. Every other live node is online again.
+  async engineDeploy() {
+    assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
+    const points = [
+      ['preflight', (st) => ['docker-check', 'image-build'].includes(st.phase)],
+      ['funded', (st) => st.phase === 'keygen' || (st.phase === 'fund' && st.percent >= 40)],
+      ['container start', (st) => st.phase === 'starting' || st.phase === 'verifying'],
+    ];
+    const [label, at] = pick(points);
+    const before = await money();
+    const port = BASE_PORT + 10 * portSlot++;
+    const moniker = `cl${LANE}-ed-${Date.now().toString(36).slice(-4)}`;
+    const started = await call(
+      `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+        `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+      120_000,
+    );
+    deploys += 1;
+    let st;
+    let restartedAt = '';
+    for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(300)) {
+      st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+      if (!st) continue;
+      if (['done', 'error', 'cancelled'].includes(st.phase)) break;
+      if (at(st)) {
+        restartedAt = `${st.phase} ${st.percent}% "${st.message}"`;
+        restartEngine();
+        break;
+      }
+    }
+    // A fast phase can be missed by the reads: the round then restarts the engine after the deploy, which still checks
+    // that the nodes come back, and says so.
+    if (!restartedAt) {
+      restartedAt = `after the deploy ended at "${st?.phase}" (the ${label} point passed between two reads)`;
+      restartEngine();
+    }
+    for (const until = Date.now() + 20 * 60_000; Date.now() < until && !['done', 'error', 'cancelled'].includes(st?.phase); await sleep(5_000)) {
+      st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+    }
+    assert(['done', 'error', 'cancelled'].includes(st?.phase), `engine restarted at ${restartedAt}: deploy still at "${st?.phase}" after 20 min`);
+    const said = st.phase === 'done' ? 'deploy done' : `deploy ${st.phase}: "${String(st.message ?? '').slice(0, 120)}"`;
+    assert(!/\bat [\w.<>]+ \(|ECONNREFUSED|\/var\/run\/docker\.sock|\[object /.test(String(st.message ?? '')), `engine restarted at ${restartedAt}: raw text in the answer: ${said}`);
+    let n;
+    for (const until = Date.now() + 6 * 60_000; Date.now() < until; await sleep(10_000)) {
+      n = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+      if (!n || !['loading', 'starting'].includes(n.status)) break;
+    }
+    const onChain = n?.nodePda ? !!(await accountInfo(n.nodePda)) : false;
+    if (!onChain) {
+      assert(!n?.registeredOnChain, `engine restarted at ${restartedAt}: record says opened on chain, the chain has no node account`);
+      if (n) await call(`nodes.remove ${started.nodeId}`, 180_000);
+      await gone(started.nodeId, `engine restarted at ${restartedAt}, then Remove`);
+      const after = await money();
+      assert(Math.abs(after.sol - before.sol) < 0.01 && Math.abs(after.dvpn - before.dvpn) < 0.5,
+        `engine restarted at ${restartedAt}: money not back after Remove: ${before.sol} SOL ${before.dvpn} tDVPN → ${after.sol} SOL ${after.dvpn} tDVPN`);
+      for (const l of live) await waitStatus(l, 'online', 300_000);
+      return `engine restarted at ${restartedAt}: ${said}; not opened, Remove gave the money back within fees; ${live.length} nodes online`;
+    }
+    assert(n, `engine restarted at ${restartedAt}: node on chain but its record vanished`);
+    assert(n.registeredOnChain, `engine restarted at ${restartedAt}: node is on chain but the record does not say so (status ${n.status})`);
+    if (n.status !== 'online') await call(`nodes.start ${started.nodeId}`, 180_000);
+    await waitStatus(started.nodeId, 'online', 300_000);
+    live.push(started.nodeId);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `engine restarted at ${restartedAt}: ${said}; on chain, online, kept; ${live.length} nodes online`;
+  },
+  // A11: the engine restarted at the first removal stage seen. Within 8 min the record must be gone or past close with the
+  // node account closed; a removal the restart broke may stop with a plain error, and Remove again must then finish it.
+  async engineRemove(id) {
+    const node = (await call('nodes.list')).find((x) => x.id === id);
+    const pending = call(`nodes.remove ${id}`, 300_000).then(() => 'answered', (err) => `remove answered: ${String(err.message).slice(0, 120)}`);
+    let stage;
+    for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(300)) {
+      stage = (await call('nodes.list')).find((x) => x.id === id)?.removalStage;
+      if (stage) break;
+    }
+    restartEngine();
+    const answer = await pending;
+    live.splice(live.indexOf(id), 1);
+    const at = stage ? `removal stage "${stage}"` : 'before any removal stage was saved';
+    const past = ['unbonding', 'withdraw-bond', 'sweep', 'done'];
+    const settle = async () => {
+      let n;
+      for (const until = Date.now() + 8 * 60_000; Date.now() < until; await sleep(10_000)) {
+        n = (await call('nodes.list')).find((x) => x.id === id);
+        if (!n || past.includes(n.removalStage) || n.status === 'error') break;
+      }
+      return n;
+    };
+    let n = await settle();
+    let again = '';
+    if (n && !past.includes(n.removalStage)) {
+      assert(n.status === 'error' || !n.removalStage, `engine restarted at ${at}: removal stuck at "${n.removalStage}" (${n.status}) 8 min later`);
+      await sleep(TX_GAP_MS);
+      await call(`nodes.remove ${id}`, 300_000);
+      again = '; Remove again';
+      n = await settle();
+    }
+    assert(!n || past.includes(n.removalStage), `engine restarted at ${at}${again}: removal at "${n?.removalStage}" (${n?.status}) after 8 min`);
+    if (node?.nodePda) assert(!(await accountInfo(node.nodePda)), `engine restarted at ${at}: the record moved on, the node account is still open on chain`);
+    removed.push(id);
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    return `engine restarted at ${at} (${answer})${again}: removal ${n ? `at "${n.removalStage}"` : 'done, record gone'}, node account closed; ${live.length} nodes online`;
+  },
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
@@ -507,6 +615,29 @@ async function killDeployAt(tag, at, want, { jitterMs = 0 } = {}) {
   live.push(started.nodeId);
   for (const l of live) await waitStatus(l, 'online', 300_000);
   return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;
+}
+// A11: restart the Docker engine of the node server through the lane's SSH login (the runner itself on Linux, the
+// WSL2 VM on Windows), then wait until it answers again. systemd's restart returns once dockerd is back up.
+function onServer(cmd, timeout = 120_000) {
+  return execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
+    '-i', SSH_KEY, `${SSH_USER}@127.0.0.1`, cmd], { stdio: 'pipe', timeout }).toString().trim();
+}
+function restartEngine() {
+  try {
+    onServer('sudo -n systemctl restart docker');
+  } catch (err) {
+    throw new Error(`could not restart the server's Docker engine: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`);
+  }
+  for (let i = 0; i < 30; i++) {
+    try {
+      onServer('sudo -n docker info --format "{{.ServerVersion}}"', 20_000);
+      return;
+    } catch (err) {
+      console.log(`        · engine not back yet: ${String(err.stderr ?? err.message).trim().slice(0, 80)}`);
+      execFileSync(process.execPath, ['-e', 'setTimeout(()=>{},2000)']);
+    }
+  }
+  throw new Error("the server's Docker engine did not come back within 60 s of a restart");
 }
 async function killAndRestart() {
   cli.close();
