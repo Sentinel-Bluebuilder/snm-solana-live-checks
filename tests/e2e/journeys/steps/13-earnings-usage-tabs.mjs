@@ -7,8 +7,46 @@
 // Not here (part 2, needs a funded wallet + paid sessions, i.e. the lanes): figures against the money check and
 // scripts/verify-numbers.mjs, filter chips, users table rows, payouts, and the files themselves (a native save
 // dialog CDP cannot fill).
+// Export CSV on Linux (earnings.exportCsv, usage.exportCsv): the click must open the native save dialog (seen as an X11
+// window titled "Export earnings" / "Export usage"); closing it like its X answers "cancelled", so the window stays
+// quiet (no "Could not export" toast) and the button works again.
 // No money: journey 0's throwaway key file is never funded.
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { sleep } from '../journey.mjs';
 import { run as firstStart } from './00-key-file-local-deploy.mjs';
+
+const HERE = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+/** Sends WM_DELETE_WINDOW to every X11 window titled `title`: true = one was there. */
+function closeX11(title) {
+  try {
+    execFileSync('python3', ['-I', path.join(HERE, 'x11-close-window.py'), title], { stdio: 'pipe', timeout: 15000 });
+    return true;
+  } catch (err) {
+    if (err.status === 2) return false;
+    throw err;
+  }
+}
+/** Linux only: after an Export click, the save dialog must open; it is closed like its X, then must be gone and
+ *  no export error toast may show (a cancel is silent: Earnings.tsx / Usage.tsx exportCsv). */
+async function saveDialogCancelled(t, title, step) {
+  let end = Date.now() + 20000;
+  while (!closeX11(title)) {
+    if (Date.now() > end) throw new Error(`${step}: no native save dialog "${title}" opened within 20 s`);
+    await sleep(250);
+  }
+  end = Date.now() + 15000;
+  while (closeX11(title)) {
+    if (Date.now() > end) throw new Error(`${step}: save dialog "${title}" still open 15 s after its close request`);
+    await sleep(500);
+  }
+  await sleep(1500);
+  await t.settle();
+  const toast = await t.page.js(`[...document.querySelectorAll('.toast')].map((e) => e.textContent.replace(/\\s+/g, ' ').trim()).find((x) => /export/i.test(x)) ?? ''`);
+  if (toast) throw new Error(`${step}: a cancelled save showed a toast: ${toast}`);
+  await t.check(`${step} after cancelled save`);
+}
 
 const q = JSON.stringify;
 const RANGES = ['24 hours', '7 days', '30 days', '90 days', 'All time'];
@@ -102,6 +140,12 @@ async function earnings(t) {
     await t.until(`!document.querySelector('dialog.er-receipt-check[open]')`, `receipt check closed by ${how}`, 10000);
   }
   await tab(t, 'Earnings', 'Overview');
+  if (process.platform === 'linux') {
+    for (const round of [1, 2]) {
+      await t.click('Export CSV', { within: 'main', sel: 'button', exact: true });
+      await saveDialogCancelled(t, 'Export earnings', `earnings export ${round}`);
+    }
+  }
 }
 
 async function usage(t) {
@@ -135,6 +179,13 @@ async function usage(t) {
   await t.check('usage export menu');
   await key(t, 'Escape', 'Escape', 27);
   await t.until(`!document.querySelector('.us-menu-list') && document.activeElement?.closest('.us-menu') !== null`, 'export menu closed, focus on its button', 10000);
+  if (process.platform === 'linux') {
+    for (const item of want) {
+      await t.click('Export CSV', { within: '.us-menu', sel: 'button' });
+      await t.click(item, { within: '.us-menu-list', sel: 'button', exact: true });
+      await saveDialogCancelled(t, 'Export usage', `usage export ${item}`);
+    }
+  }
 }
 
 export async function run(t, ctx) {
