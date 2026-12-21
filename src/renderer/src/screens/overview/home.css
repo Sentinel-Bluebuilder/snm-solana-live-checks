@@ -229,14 +229,11 @@
 }
 .hz-globe {
   position: absolute;
-  --globe-top: 2cqh;
   /* The disc fills the middle 80% of this square. */
   inset-inline-end: -4%;
-  top: var(--globe-top);
+  top: 2%;
   width: var(--globe-size);
 }
-/* Keep the layout square, but only rasterize the rows above the hero's clipping edge. */
-.hz-globe canvas { max-height: calc(100cqh - var(--globe-top)); }
 .hz-fade {
   position: absolute;
   inset: 0;

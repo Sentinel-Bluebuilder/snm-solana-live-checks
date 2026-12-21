@@ -3,7 +3,7 @@ import { sessionIsOpen } from '../../shared/usage';
 import { ATA_RENT_LAMPORTS } from '../../shared/sol-reserve';
 import { BrowserWindow, safeStorage } from 'electron';
 import { hostProbeMeansDown } from './ssh-failure';
-import { DEPLOY_VERIFICATION_MS, STARTING_GRACE_MS, keepDeployVerification, listingState, nodeHealth } from '../../shared/node-health';
+import { DEPLOY_VERIFICATION_MS, STARTING_GRACE_MS, keepDeployVerification, listingState, nodeHealth, pollChainAgeMs } from '../../shared/node-health';
 import { usersBlockedAt } from './network-check';
 import { readRelay, relayDownFor } from './relay-state';
 import { HOST_PROBE_TIMEOUT_MS, errorProvesInternet, hostDownNow, internetSeenRecently, noteHostDown, noteHostUp, nodePageLoads, noteInternetSeen, probeStatusPort, provesNotLive, runHostProbe, serverLooksGone, withTimeout } from './host-liveness';
@@ -2745,7 +2745,7 @@ export async function pollNodesNow(): Promise<void> {
         return;
       }
       if (!node.registeredOnChain) return await settleCutDeploy(node);
-      const status = await liveStatus(node.id, { chainAgeMs: chainAgeMs() + 60_000 });
+      const status = await liveStatus(node.id, { chainAgeMs: pollChainAgeMs(node.status, chainAgeMs()) });
       if (status.superseded || status.deploying) return;
       const reading = trafficReadings.get(status);
       const transfer = reading && observedTransfer(previousTraffic.get(node.id), reading, everyMs('nodes') * 3);

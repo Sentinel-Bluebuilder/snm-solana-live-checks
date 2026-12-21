@@ -16,6 +16,15 @@ const names = arg('journeys') ? arg('journeys').split(',') : all;
 const sizes = arg('sizes', '1024x640,1280x720').split(',');
 const outDir = path.resolve(arg('out', path.join(process.env.RUNNER_TEMP ?? '.', 'journeys-out')));
 fs.mkdirSync(outDir, { recursive: true });
+// Phase 4b-F: the same journeys in the light theme and in a right-to-left layout. The text stays English (steps click
+// by their English labels); dir=rtl mirrors the layout, which is where overlap and clipping hide.
+const THEME = arg('theme', 'dark');
+const DIR = arg('dir', 'ltr');
+if (!['dark', 'light'].includes(THEME) || !['ltr', 'rtl'].includes(DIR)) { console.error('--theme dark|light, --dir ltr|rtl'); process.exit(2); }
+async function look(page) {
+  if (THEME !== 'dark') await page.js(`window.__nmInspect.theme(${JSON.stringify(THEME)})`);
+  if (DIR !== 'ltr') await page.js(`(document.documentElement.dir = ${JSON.stringify(DIR)}, true)`);
+}
 
 const report = [];
 let port = 24900;
@@ -31,6 +40,7 @@ for (const name of names) {
     let app;
     try {
       app = await launch({ exe, profile, port: port++, width, height, log: path.join(outDir, `app-${name}-${size}.log`) });
+      await look(app.page);
       const t = journey({ page: app.page, outDir, size: `${name}-${size}` });
       entry.steps = t.results;
       try {
@@ -45,6 +55,7 @@ for (const name of names) {
             await between?.();
             app = await launch({ exe, profile, port: port++, width, height, log: path.join(outDir, `app-${name}-${size}.log`) });
             ctx.port = app.port;
+            await look(app.page);
             t.attach(app.page);
           },
         };

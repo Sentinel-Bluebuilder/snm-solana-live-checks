@@ -44,7 +44,7 @@ if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
   process.exit(2);
 }
 const TX_GAP_MS = 7_000;
-const VOID_RE = /\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
+const VOID_RE = /kill point missed|\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
 // The app rightly refuses a deploy once the lane's money sits in bonds that unlock an hour after removal, which the
 // campaign does not wait for (owner rule 12-21): that round is VOID with the reason, not a product FAIL (rc1 lane 9).
 const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to start a node/;
@@ -289,10 +289,15 @@ const ACTIONS = {
   async killOpen() {
     return killDeployAt('ko', (st) => st.phase === 'starting' || st.phase === 'verifying' || (st.phase === 'configure' && st.percent >= 74), 'opened on chain');
   },
+  // killOpened: exactly between "Node opened on chain" (74 %) and "Starting node daemon" (80 %), where A2 was found
+  // (run 50877583346). The window is short: a deploy that passes it is kept as a live node and the round is VOID.
+  async killOpened() {
+    return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 74, 'opened on chain, daemon not started', { strict: true });
+  },
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -326,7 +331,7 @@ async function startSpareDeploy(tag) {
 // Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
 // judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
 // money must come back through Remove; present means the node must come back through Start.
-async function killDeployAt(tag, at, want) {
+async function killDeployAt(tag, at, want, { strict = false } = {}) {
   if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
   const before = await money();
@@ -339,9 +344,16 @@ async function killDeployAt(tag, at, want) {
   );
   deploys += 1;
   let st;
-  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(500)) {
+  for (const until = Date.now() + 30 * 60_000; Date.now() < until; await sleep(strict ? 100 : 500)) {
     st = await call(`deploy.status ${started.jobId}`).catch(() => st);
     if (!st || at(st)) break;
+    if (strict && ['starting', 'verifying', 'done'].includes(st.phase)) {
+      // Passed the window: let the deploy finish, keep its node, and say so (VOID, not PASS).
+      for (const end = Date.now() + 20 * 60_000; st?.phase !== 'done' && Date.now() < end; await sleep(5_000)) st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+      await waitStatus(started.nodeId, 'online', 300_000);
+      live.push(started.nodeId);
+      throw new Error(`kill point missed (${want}): the deploy went from configure to ${st?.phase} between two reads; node kept live`);
+    }
     if (['done', 'error', 'cancelled'].includes(st.phase)) {
       throw new Error(`deploy reached "${st.phase}" before the kill point (${want}); last: ${(st.log ?? '').slice(-200)}`);
     }
@@ -372,8 +384,14 @@ async function killDeployAt(tag, at, want) {
     return `killed at ${killedAt}: not opened; record ${n.status}, Remove swept the key, wallet back within fees`;
   }
   assert(n.registeredOnChain, `killed at ${killedAt}: node is on chain but the record does not say so (status ${n.status})`);
+  // A2 (12-22, run 50877583346): killed at "Node opened on chain", Start left the record "loading" for 5 min, online on
+  // the next 5-min check. The round waits 10 min and reports how long it took, so the time is judged, not guessed.
+  const t0 = Date.now();
+  const was = n.status;
   if (n.status !== 'online') await call(`nodes.start ${started.nodeId}`, 180_000);
-  await waitStatus(started.nodeId, 'online', 300_000);
+  await waitStatus(started.nodeId, 'online', 600_000);
+  const tookS = Math.round((Date.now() - t0) / 1000);
+  assert(tookS <= 180, `killed at ${killedAt}: record said ${was}; online only ${tookS} s after Start (a stopped node takes under 70 s)`);
   live.push(started.nodeId);
   for (const l of live) await waitStatus(l, 'online', 300_000);
   return `killed at ${killedAt}: opened on chain; record said ${n.status}, Start brought it online, kept as a live node`;

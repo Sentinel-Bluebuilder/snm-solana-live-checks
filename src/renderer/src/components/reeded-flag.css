@@ -4,8 +4,7 @@
 
 .reeded-flag-band {
   position: absolute;
-  inset: 6% 0 auto;
-  height: 62%;
+  inset: 0;
   display: flex;
 }
 

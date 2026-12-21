@@ -7,7 +7,7 @@ import { TrustServerKey, serverKeyChanged } from '../components/TrustServerKey';
 import { useApp } from '../store/app';
 import { ProtocolTiles } from './DeployLocal';
 import { ALL_PROTOCOLS, DeploymentProtocolPicker, deployProtocols, nodePortCount, useMultiProtocol, PROTOCOL_OPTIONS } from '../components/DeploymentForm';
-import { batchFunding, DEFAULT_PARALLEL, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, PARALLEL_CHOICES, PUBLIC_RPC_BATCH_LIMIT, respacePorts, runHostPool, TEST_PARALLEL, usesOnlyPublicRpc } from '../lib/batch-pool';
+import { batchFunding, DEFAULT_PARALLEL, MAX_BATCH_ROWS, maxFirstPort, nextPortForHost, overlappingRowIds, parseBatchCsv, PARALLEL_CHOICES, PUBLIC_RPC_BATCH_LIMIT, respacePorts, runHostPool, serverBlocks, TEST_PARALLEL, usesOnlyPublicRpc } from '../lib/batch-pool';
 import { TablePager, usePager } from '../components/TablePager';
 import { InfoTip } from '../components/InfoTip';
 import './nodes.css';
@@ -51,7 +51,7 @@ function statusTone(s: RowStatus): { color: string; label: string } {
 }
 
 export function DeploySshBatch() {
-  const { navigate, pushToast, wallet, settings } = useApp();
+  const { navigate, pushToast, wallet, settings, nodes } = useApp();
 
   // Shared deploy params.
   const [service, setService] = useState<VpnServiceType>('wireguard');
@@ -108,7 +108,13 @@ export function DeploySshBatch() {
   // Nodes on the same server need separate port blocks; a new server starts again at 41000. The block grows with the
   // protocols (5 ports for one, 11 for all six), so the highest first port and the overlap check follow it.
   const blockSize = nodePortCount(multiProtocol ? services : [service]);
-  const overlapping = overlappingRowIds(rows, blockSize);
+  // Nodes already on these servers hold their ports too, each with its own block (phase 4b-D, D1). A node this batch
+  // deployed is its own row, not a neighbour: matched by server and first port.
+  const ownRows = new Set(rows.filter((r) => r.status === 'queued' || r.status === 'deploying' || r.status === 'done').map((r) => `${r.host.trim().toLowerCase()}:${r.nodePort}`));
+  const existing = serverBlocks(nodes).filter((b) => !ownRows.has(`${b.host}:${b.port}`));
+  const existingKey = existing.map((b) => `${b.host}:${b.port}:${b.size}`).join('|');
+  const onServer = (host: string) => existing.filter((b) => b.host === host.trim().toLowerCase());
+  const overlapping = overlappingRowIds(rows, blockSize, existing);
   const portOk = (r: Row) => Number.isInteger(r.nodePort) && r.nodePort >= 1024 && r.nodePort <= maxFirstPort(blockSize) && !overlapping.has(r.id);
   const validRows = rows.filter((r) => r.host.trim() && r.username.trim() && r.moniker.trim().length >= 3 && portOk(r));
   const credentialsValid = validRows.length > 0 && validRows.every(rowCredsValid);
@@ -126,7 +132,7 @@ export function DeploySshBatch() {
   // takes that server's next free block; the host can then be changed.
   const addRow = () => {
     const host = rows[rows.length - 1]?.host ?? '';
-    const next = newRow({ host, nodePort: nextPortForHost(host.trim() ? portsOnHost(rows, host) : [], blockSize) });
+    const next = newRow({ host, nodePort: nextPortForHost(host.trim() ? portsOnHost(rows, host) : [], blockSize, host.trim() ? onServer(host) : []) });
     setRows((prev) => [...prev, next]);
     pager.setPage(Math.floor(rows.length / pager.pageSize)); // show the page the new row lands on
   };
@@ -159,7 +165,7 @@ export function DeploySshBatch() {
         username,
         port: sshPort,
         moniker: moniker ?? `dvpn-${Math.random().toString(36).slice(2, 6)}`,
-        nodePort: nodePort ?? nextPortForHost(portsOnHost(parsed, host), blockSize),
+        nodePort: nodePort ?? nextPortForHost(portsOnHost(parsed, host), blockSize, onServer(host)),
       }));
     }
     if (lines.length > MAX_BATCH_ROWS) {
@@ -188,7 +194,7 @@ export function DeploySshBatch() {
     if (running) return;
     const fixed = new Set<RowStatus>(['queued', 'deploying', 'done']);
     const status = new Map(rows.map((r) => [r.id, r.status]));
-    const moved = respacePorts(rows, blockSize, (id) => !fixed.has(status.get(id) ?? 'idle'));
+    const moved = respacePorts(rows, blockSize, (id) => !fixed.has(status.get(id) ?? 'idle'), existing);
     if (moved.size === 0) return;
     setRows((prev) => prev.map((r) => {
       const port = moved.get(r.id);
@@ -198,7 +204,7 @@ export function DeploySshBatch() {
     }));
     // Only a change of block size or servers re-spaces; rows is read fresh inside.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [blockSize, hostsKey, running]);
+  }, [blockSize, hostsKey, existingKey, running]);
 
   const testAll = async () => {
     const targets = rows.filter((r) => r.host.trim() && r.username.trim() && r.status !== 'done');

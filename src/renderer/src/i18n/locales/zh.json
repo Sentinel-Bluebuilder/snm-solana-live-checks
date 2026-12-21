@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "经典方案，几乎处处可用。",
   "QUIC; built for lossy, long links.": "QUIC；为高丢包、长距离链路设计。",
   "Main protocol": "主协议",
-  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "您的节点以一份保证金提供所有勾选的协议，并全部发布到链上。主协议是节点报告为自身类型的那一种。只读取这一项的应用（旧版 dVPN 客户端）只能用主协议连接；新版应用可以使用任何已勾选的协议。只勾选一个协议时，它就是主协议。",
+  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "您的节点提供所有选择的协议。旧版应用只用主协议连接，请把大多数用户能连通的协议设为主协议。",
   "VPN protocols": "VPN 协议",
   "VPN protocol": "VPN 协议",
   "one or more, one bond for all": "可选一个或多个，共用一份保证金",
@@ -3467,5 +3467,7 @@
   "The node just started. It usually answers within two minutes.": "节点刚刚启动，通常在两分钟内响应。",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "这台电脑上的 Docker 没有运行，所以节点已停止。启动 Docker 后节点会自行恢复。",
   "{computer} Press Restart to run it again.": "{computer}点击“重启”即可重新运行。",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。"
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} 已开机，但此节点没有响应。请重启节点，或检查其端口是否已开放。",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} 上的 Docker 未运行。请在服务器上启动它（sudo systemctl start docker），然后重试。",
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} 正在安装系统更新，暂时无法安装 Docker。请等待几分钟后重试。"
 }

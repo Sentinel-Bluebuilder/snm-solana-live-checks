@@ -76,7 +76,8 @@ describe('a clean-up step the server refuses', () => {
   it('a container that cannot be deleted is an error', async () => {
     const rt = await open();
     s.answer = () => ({ err: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.', code: 1 });
-    await expect(rt.removeContainer()).rejects.toThrow(/Docker daemon/);
+    // Still an error (the container may still be there), now in words the user can act on (phase 4b-B, B1).
+    await expect(rt.removeContainer()).rejects.toThrow(/Docker is not running on .*systemctl start docker/);
   });
 
   it.each(['sudo: docker: command not found', 'sh: 1: docker: not found', 'bash: line 1: docker: command not found'])('a server without Docker runs no container: %s', async (err) => {

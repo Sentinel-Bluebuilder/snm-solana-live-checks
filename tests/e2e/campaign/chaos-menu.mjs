@@ -2,7 +2,7 @@
 // funds gate must pass first; once the lane's money sits in bonds (not waited for), they would only be refused for money
 // (rc3 run 50863618426: 48 VOID rounds, 8 lanes over 5 % void, 0 FAIL). Such a round is swapped for a free one.
 // killFund and killOpen (phase 4b-A) pay a full deploy before the kill.
-export const PAID_KINDS = new Set(['cancelDeploy', 'cutDeploy', 'killFund', 'killOpen']);
+export const PAID_KINDS = new Set(['cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened']);
 
 export async function pickRound(menu, pick, canPay) {
   const kind = pick(menu);
