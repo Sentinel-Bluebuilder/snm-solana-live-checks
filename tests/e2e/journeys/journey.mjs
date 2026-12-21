@@ -150,14 +150,14 @@ export function journey({ page, outDir, size }) {
       await page.send('DOM.setFileInputFiles', { nodeId, files: [file] });
       await t.settle();
     },
-    /** The screen as it is now: DOM checks; a screenshot only when something is flagged. */
-    async check(step) {
+    /** The screen as it is now: DOM checks; a screenshot only when something is flagged, or `keep` (for owner review). */
+    async check(step, { keep = false } = {}) {
       await t.settle();
       const problems = await page.js(CHECK_SOURCE, 20000);
       const errors = page.takeErrors().filter((e) => e.kind === 'exception');
       const id = String(++n).padStart(2, '0') + '-' + step.replace(/[^a-z0-9]+/gi, '-').toLowerCase();
       let shot = null;
-      if (problems.length || errors.length) {
+      if (problems.length || errors.length || keep) {
         shot = path.join(outDir, `${size}-${id}.png`);
         const r = await page.send('Page.captureScreenshot', { format: 'png' });
         fs.writeFileSync(shot, Buffer.from(r.data, 'base64'));
