@@ -100,12 +100,13 @@ const handlers = (globalThis as { __rpcLoadHandlers?: Map<string, Handler> }).__
 (globalThis as { __rpcLoadHandlers?: Map<string, Handler> }).__rpcLoadHandlers = handlers;
 
 const PAGE_READS: Array<[string, unknown[]]> = [
-  ['WALLET_GET', []], ['SETTINGS_GET', []], ['SECURITY_STATUS', []], ['EVENTS_LIST', [200]],
+  // Not WALLET_GET: it reads only the local vault, and this profile has no key, so it would sign the profile out.
+  ['SETTINGS_GET', []], ['SECURITY_STATUS', []], ['EVENTS_LIST', [200]],
   ['CHAIN_HEALTH', []], ['RPC_USAGE', []], ['RPC_OLD_NODES', []], ['PROGRAM_STATUS', []],
   ['NETWORK_STATUS', []], ['NETWORK_NODES', []], ['RELAY_STATUS', []], ['VERIFY_STATUS', []],
   ['NODES_LIST', []], ['NODES_DISCOVERED', []], ['NODES_OTHER_LOCAL', []], ['TEST_ESCROW_STATUS', []],
   ['EARNINGS_SUMMARY', [{ range: '7d' }, undefined]], ['EARNINGS_NODES', ['7d', undefined]], ['EARNINGS_PAYOUTS', ['7d']],
-  ['EARNINGS_MONTHS', []], ['EARNINGS_PAYMENTS', [{ range: '7d' }]], ['EARNINGS_FEES', [{ range: '7d' }, undefined]],
+  ['EARNINGS_MONTHS', []], ['EARNINGS_PAYMENTS', [{ range: '7d', type: 'p2p', limit: 50 }]], ['EARNINGS_PAYMENTS', [{ range: '7d', type: 'subscription', limit: 50 }]], ['EARNINGS_FEES', [{ range: '7d' }, undefined]],
   ['EARNINGS_SUBSCRIPTIONS', [false]],
   ['USAGE_SUMMARY', [{ range: '7d' }, undefined]], ['USAGE_NODES', [{ range: '7d' }, undefined]],
   ['USAGE_SESSIONS', [{ range: '7d' }, 0, undefined]], ['USAGE_USERS', [{ range: '7d' }, 0, undefined]], ['USAGE_MONTHS', [{}]],
