@@ -78,7 +78,8 @@ export async function run(t, { profile }) {
   await restoreOverCurrent(t, { probe: true });
   await t.until(`!!document.querySelector('[aria-labelledby=ws-restore-title] [role=alert]')`, 'bad phrase refused', 30000);
   const said = await restoreAlert(t);
-  if (!/not a valid recovery phrase/.test(said)) throw new Error('bad checksum: want "not a valid recovery phrase", got: ' + said);
+  // wallet.ts turns a failed checksum into the plain-language hint (keys.ts's raw "not a valid" is never shown).
+  if (!/recovery phrase doesn't look right/.test(said)) throw new Error('bad checksum: want "recovery phrase doesn\'t look right", got: ' + said);
   if ((await address(t)) !== keyAddr) throw new Error('a refused phrase must leave the key-file wallet signed in, got ' + (await address(t)));
   await t.check('bad phrase refused', { keep: true });
 

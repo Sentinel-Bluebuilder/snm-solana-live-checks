@@ -38,8 +38,10 @@ jobs:
           Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
           Add-MpPreference -ExclusionProcess 'node.exe' -ErrorAction Stop
 
-      # Diagnosis (windows agent 12-21): the first npm ci on a fresh Windows runner takes ~4 min, a second one on the
-      # same machine 43 s (cold start, not the packages). Show each install script with timestamps to find the slow one.
+      # Windows: --foreground-scripts runs the install scripts one at a time. Without it npm ci took 3-4.5 min (6 runs);
+      # with it 1m34-2m42 (5 runs, 12-21: 50775743162, 50780800215, 50781000309, 50781362486, 50782946022). The native
+      # builds (better-sqlite3, bigint-buffer, cpu-features, ssh2) take ~70 s in series; run in parallel on a cold
+      # runner they compete for the disk and MSBuild. Keep the flag; it also timestamps each script in the log.
       # One retry: run 50775743162 (Mac) failed in npm ci when node-gyp timed out fetching SHASUMS256.txt from nodejs.org.
       - shell: bash
         run: npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }} || { sleep 20; npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; }
