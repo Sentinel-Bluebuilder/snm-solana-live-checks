@@ -16,7 +16,7 @@ on:
         required: false
         default: '1024x640,1280x720'
       os:
-        description: 'Which packaged app: linux, windows or all'
+        description: 'Which packaged app: linux, windows, mac or all'
         required: false
         default: 'linux'
 
@@ -118,6 +118,47 @@ jobs:
         if: always()
         with:
           name: journeys-windows
+          path: |
+            ${{ runner.temp }}/journeys-out/*.png
+            ${{ runner.temp }}/journeys-out/results.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  journeys-mac:
+    name: journeys (mac)
+    if: inputs.os == 'mac' || inputs.os == 'all'
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and package (mac dir, fuses as shipped)
+        run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no
+          npm run build
+          npx --no-install electron-builder --mac dir --x64 --publish never
+          ls "release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana"
+      - name: Run the journeys
+        env:
+          JOURNEYS: ${{ inputs.journeys }}
+          SIZES: ${{ inputs.sizes }}
+        run: |
+          ARGS=(--app "$GITHUB_WORKSPACE/release/mac/Sentinel Node Manager Solana.app/Contents/MacOS/Sentinel Node Manager Solana" --sizes "${SIZES:-1024x640,1280x720}" --out "$RUNNER_TEMP/journeys-out")
+          [ -n "${JOURNEYS:-}" ] && ARGS+=(--journeys "$JOURNEYS")
+          node tests/e2e/journeys/run.mjs "${ARGS[@]}"
+      - name: App log tail
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP"/journeys-out/app-*.log 2>/dev/null || echo "no app log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: journeys-mac
           path: |
             ${{ runner.temp }}/journeys-out/*.png
             ${{ runner.temp }}/journeys-out/results.json

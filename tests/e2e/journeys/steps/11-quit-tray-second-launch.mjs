@@ -6,7 +6,8 @@
 // On Windows: SC_CLOSE for the X and WM_QUERYENDSESSION + WM_ENDSESSION for the system quit (win-close-window.ps1).
 //   Tray on + close: the window hides, the app runs on (5 s later still alive); a second launch of the program on the
 //     same profile exits at once and shows the hidden window again; then a system quit ends it.
-//   Tray off + close: the app ends by itself within 30 s.
+//   Tray off + close: the app ends by itself within 30 s (macOS: it stays in the Dock, as Mac apps do; then a system
+//     quit ends it). On macOS the X is the red button pressed through System Events (osascript, Accessibility).
 //   System quit with the window open: the app ends within 30 s, whatever the tray setting.
 //   Stop nodes on: the app log has "stopping nodes before quitting" for that quit; off: it does not.
 // After each quit the app starts again on the same profile: both settings kept, the same wallet, no onboarding.
@@ -32,10 +33,18 @@ function winSend(how) {
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(HERE, 'win-close-window.ps1'),
     '-Title', TITLE, '-How', how], { stdio: 'pipe', timeout: 30000 });
 }
+/** macOS: System Events presses the window's red close button (AXCloseButton) in that very process (osascript has
+ * the Accessibility grant on GitHub's macOS runners; elsewhere it fails and says so). */
+function macClose(child) {
+  const script = `tell application "System Events" to tell (first process whose unix id is ${child.pid}) to `
+    + 'click (first button of window 1 whose subrole is "AXCloseButton")';
+  execFileSync('osascript', ['-e', script], { stdio: 'pipe', timeout: 15000 });
+}
 /** The title bar's X: the window manager's close request, sent straight to the app's window (no window manager on xvfb). */
-function closeLikeTheX() {
+function closeLikeTheX(child) {
   if (process.platform === 'win32') return winSend('close');
-  if (process.platform !== 'linux') throw new Error('journey 11 closes the window over X11 or Win32: Linux and Windows only');
+  if (process.platform === 'darwin') return macClose(child);
+  if (process.platform !== 'linux') throw new Error('journey 11 closes the window over X11, Win32 or macOS Accessibility only');
   execFileSync('python3', ['-I', path.join(HERE, 'x11-close-window.py'), TITLE], { stdio: 'pipe', timeout: 15000 });
 }
 /** A system quit: SIGTERM on Linux (log-out, shutdown); on Windows a log-off's WM_QUERYENDSESSION + WM_ENDSESSION
@@ -121,8 +130,14 @@ export async function run(t, ctx) {
         const before = count(appLog(ctx.profile), STOP_LINE);
 
         if (how === 'close') {
-          closeLikeTheX();
-          if (tray) {
+          closeLikeTheX(child);
+          if (!tray && process.platform === 'darwin') {
+            // macOS: closing the last window leaves the app running in the Dock (index.ts window-all-closed), as Mac
+            // apps do; the user quits with Cmd+Q, the Dock or the tray, which is the system quit below.
+            await sleep(5000);
+            if (exited(child)) throw new Error(`${combo}: the app quit on macOS; with the window closed it stays in the Dock`);
+            systemQuit(child);
+          } else if (tray) {
             await t.until(`document.visibilityState === 'hidden'`, `${combo}: window hidden`, 15000).catch((err) => {
               // Say why: the app quit (no tray), or it runs on but the page never heard it was hidden.
               const lines = appLog(ctx.profile).split('\n').filter((l) => /tray|quit|window|close/i.test(l)).slice(-12);

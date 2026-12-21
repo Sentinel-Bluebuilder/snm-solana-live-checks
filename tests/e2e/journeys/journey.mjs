@@ -115,8 +115,10 @@ export async function pages(port, probe) {
   return out;
 }
 
-/** Waits for a page target whose `probe` is truthy (the simulation's own view, say) and opens it. */
-export async function attachWhere(port, probe, { width, height, ms = 60000, what = probe } = {}) {
+/** Waits for a page target whose `probe` is truthy (the simulation's own view, say) and opens it. The default covers
+ * a first simulation open on a fresh profile: its worker seeds 131k sample sessions first, 42-70 s on macos-15-intel
+ * (Linux runners stay under 60 s), while the live window says "Loading...". */
+export async function attachWhere(port, probe, { width, height, ms = 150000, what = probe } = {}) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     const hit = (await pages(port, probe).catch(() => [])).find((p) => p.value);
