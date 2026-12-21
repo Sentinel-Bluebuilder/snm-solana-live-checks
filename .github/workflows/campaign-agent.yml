@@ -135,6 +135,19 @@ jobs:
             ${{ steps.budget.outputs.cap }} USD spent.
             This session was started by: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
             Extra instruction: ${{ inputs.note }}
+      - name: Why the session failed
+        # Only the error text of a session that failed (the agent's own output stays hidden on this public repo).
+        if: failure() && steps.budget.outputs.go == 'true'
+        env:
+          EXEC_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const f = process.env.EXEC_FILE || '/home/runner/work/_temp/claude-execution-output.json';
+            const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+            const r = (Array.isArray(j) ? j : [j]).filter((m) => m.type === 'result').pop() ?? {};
+            console.log(JSON.stringify({ subtype: r.subtype, turns: r.num_turns, error: String(r.result ?? r.error ?? '').slice(0, 400), errors: r.errors }));
+          " || echo "no execution file"
       - name: Record spend
         if: always() && steps.budget.outputs.go == 'true'
         env:
