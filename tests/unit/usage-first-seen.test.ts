@@ -59,16 +59,19 @@ const restart = async (): Promise<Usage> => {
   return load();
 };
 
+// Opening and removing the ledger took over 10 s (vitest's hook default) on a busy Windows runner (run 50750084206).
+// Nothing here measures speed.
+const HOOK_LIMIT = 60_000;
 beforeEach(async () => {
   tmp = await fs.mkdtemp(path.join(os.tmpdir(), 'sentinel-first-'));
   process.env['SENTINEL_TEST_USERDATA'] = tmp;
   store.nodes = [A, B].map((id) => ({ id, moniker: id[0], name: id[0], country: 'FR', target: 'remote', host: `h${id[0]}` }));
   vi.resetModules();
-});
+}, HOOK_LIMIT);
 afterEach(async () => {
   (await metrics()).closeMetrics();
   await fs.rm(tmp, { recursive: true, force: true });
-});
+}, HOOK_LIMIT);
 
 /** What the app says, which goes through the kept map. */
 function kept(u: Usage): { first: Record<string, number>; fresh: number; returning: number } {
