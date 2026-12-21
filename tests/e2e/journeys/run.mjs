@@ -36,7 +36,9 @@ for (const name of names) {
       try {
         await t.selfTest();
         const ctx = {
-          profile, width, height, port: app.port,
+          profile, width, height, port: app.port, exe,
+          /** The running app: its child process (journey 11 watches it quit). */
+          app: () => app,
           /** Closes the app, runs `between` (e.g. damage a file in the profile), starts it again on the same profile. */
           async relaunch(between) {
             await app.close();
