@@ -20,6 +20,7 @@ const s = vi.hoisted(() => ({
   verdict: 'ports',
   relay: undefined as undefined | { publicIp: string; working: boolean },
   finishDeployment: vi.fn(),
+  saveLogin: vi.fn(async () => undefined),
 }));
 const KEY = '42tTD4uQeZ1PAeq4bUCCfPUzsZFRWnW4knCbyp9F1gBh';
 
@@ -72,6 +73,7 @@ vi.mock('../../src/main/services/node-runtime', () => {
   return { openRuntime: async () => rt, isRemoteRuntime: () => false };
 });
 const nodes = () => s.store.nodes as DeployedNode[];
+vi.mock('../../src/main/services/ssh-vault', () => ({ saveLogin: s.saveLogin }));
 vi.mock('../../src/main/services/node-manager', () => ({
   ensureNodePersisted: async (n: DeployedNode) => void s.store.nodes.push(n),
   rememberSSH: () => undefined, markDeploying: () => undefined, finishDeployment: s.finishDeployment, mayBeThere: async () => true, portsToClose: async () => [],
@@ -268,5 +270,31 @@ describe('a local deploy on a connection that lets nobody in', () => {
   it('another address typed in is not judged by this connection', async () => {
     await run({ remoteUrl: '9.9.9.9' });
     expect(s.send).toHaveBeenCalledTimes(1);
+  });
+});
+
+// A server deployed to lost its login at every app restart: deploy never saved it, only Reconnect did (rc1 chaos).
+describe('remote deploy keeps the login when asked', () => {
+  const ssh = { host: '203.0.113.9', port: 22, username: 'root', password: 'pw' };
+  const start = async (rememberLogin?: boolean) => {
+    const d = await import('../../src/main/services/deploy');
+    const { jobId } = await d.startDeploy({ target: 'remote', ssh, moniker: 'alpha', serviceType: 'wireguard', port: 20000,
+      gigabytePriceDVPN: 1, hourlyPriceDVPN: 1, ...(rememberLogin === undefined ? {} : { rememberLogin }) } as never, () => undefined);
+    d.cancelDeploy(jobId);
+  };
+  beforeEach(() => { s.saveLogin.mockClear(); });
+
+  it('saves the login, encrypted, before the deploy runs', async () => {
+    await start(true);
+    expect(s.saveLogin).toHaveBeenCalledWith(ssh);
+  });
+  it('saves nothing without the tick', async () => {
+    await start(false);
+    await start(undefined);
+    expect(s.saveLogin).not.toHaveBeenCalled();
+  });
+  it('a login that cannot be saved does not stop the deploy', async () => {
+    s.saveLogin.mockRejectedValueOnce(new Error('no OS keychain'));
+    await expect(start(true)).resolves.toBeUndefined();
   });
 });

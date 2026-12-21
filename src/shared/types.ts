@@ -729,6 +729,11 @@ export interface DeployRequest {
   skipPortCheck?: boolean;
   /** 'separate' (default): a new key with its own 24 words. 'wallet': the next key of the app wallet's phrase. */
   nodeKey?: 'separate' | 'wallet';
+  /**
+   * Remote: keep the SSH login on this computer, encrypted by the OS keychain (ssh-vault.ts), so the node stays
+   * manageable after the app restarts. Before this a deployed server lost its login at every restart until Reconnect.
+   */
+  rememberLogin?: boolean;
 }
 
 export type EventKind =

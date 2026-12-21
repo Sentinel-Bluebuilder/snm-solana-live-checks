@@ -1170,6 +1170,7 @@ Usage: `deploy.start --target local --moniker my-node --gb 0.002 --hr 0.001 --se
 | `--ssh-key-file` | no | Path of a private key file |
 | `--ssh-password` | no | Password |
 | `--skip-port-check` | no | Deploy although users cannot get in yet: closed ports on a server, or a blocked connection on this computer |
+| `--remember` | no | Remote: keep the SSH login on this computer, encrypted, so the node can be managed after the app restarts. Without it the node needs `nodes.reconnect` after every restart |
 | `--ssh` | no | The whole login as JSON instead of the `--ssh-…` flags |
 
 Returns `{ jobId, nodeId }`. On a server the ports are checked first (`network.checkServer`): closed ports stop the deploy, and nothing is paid. On this computer the connection is checked first (`network.status`): a working relay is used by itself when the connection is blocked, and without one the deploy stops before it pays. Refused, before any money moves, when: no wallet, not enough funds, ports outside the range or used by another

@@ -41,6 +41,8 @@ export function DeploySsh() {
   const [leasePrice, setLeasePrice] = useState('0.001');
   const [remoteUrl, setRemoteUrl] = useState('');
   const [handshakeDns, setHandshakeDns] = useState(false);
+  // Ticked by default, as in Reconnect: without it the server loses its login at every app restart.
+  const [rememberLogin, setRememberLogin] = useState(true);
 
   const [testing, setTesting] = useState(false);
   const [result, setResult] = useState<SSHTestResult | null>(null);
@@ -130,6 +132,7 @@ export function DeploySsh() {
         skipPortCheck: anyway,
         ssh: creds(),
         handshakeDns,
+        rememberLogin,
       });
       navigate({ name: 'progress', jobId, moniker: moniker.trim(), origin: 'ssh' });
     } catch (e) {
@@ -190,6 +193,10 @@ export function DeploySsh() {
                   </label>
                 </div>
                 <SshSecret value={secret} onChange={setSecret} />
+                <label className="flex items-start gap-2 text-[13px]" style={{ color: 'var(--text)', lineHeight: 1.4 }}>
+                  <input type="checkbox" checked={rememberLogin} onChange={(e) => setRememberLogin(e.target.checked)} className="mt-0.5" />
+                  <span>{t('Remember login on this computer')}</span>
+                </label>
               </fieldset>
               <hr className="dl-form-divider" />
               <div className="dl-fields">

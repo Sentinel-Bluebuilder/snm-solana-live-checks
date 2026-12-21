@@ -38,6 +38,7 @@ import { failedDeployVerdict, isPublicIPv4, nodeUri, publicHostProblem, recoverF
 import { captureLocalSpecs, publishNodeSpecs } from './node-specs';
 import { resolveCountry, resolveOwnCountry, resolveOwnPublicIp } from './geoip';
 import { log } from './logger';
+import { saveLogin } from './ssh-vault';
 import { nodePageLoads } from './host-liveness';
 import { checkOwnPort, networkStatus } from './network-check';
 import { checkFromOutside } from './outside-check';
@@ -350,6 +351,14 @@ async function startDeployHeld(
   }
   markDeploying(nodeId, true);
   if (req.target === 'remote' && req.ssh) rememberSSH(nodeId, req.ssh);
+  // Saved before the deploy runs: an app closed mid-deploy then still has the login its cleanup needs after restart.
+  if (req.target === 'remote' && req.ssh && req.rememberLogin) {
+    try {
+      await saveLogin(req.ssh);
+    } catch (err) {
+      log.warn('could not save server login; it is used for this session only', { host: req.ssh.host, err: (err as Error).message });
+    }
+  }
 
   await addEvent({
     kind: 'deploy-started',

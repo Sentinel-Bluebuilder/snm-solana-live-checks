@@ -1068,7 +1068,7 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     group: 'deploy',
     summary: 'Kick off a deploy. Returns {jobId, nodeId} immediately.',
     usage:
-      `deploy.start --target local|remote --moniker foo --gb 0.002 --hr 0.001 [--lease 0.001] (--service ${SERVICE_LIST} | --protocols wireguard,v2ray) --port 20000 [--host 1.2.3.4] [--country US] [--hns] [--node-key separate|wallet] [--skip-port-check] [--ssh '{...}']`,
+      `deploy.start --target local|remote --moniker foo --gb 0.002 --hr 0.001 [--lease 0.001] (--service ${SERVICE_LIST} | --protocols wireguard,v2ray) --port 20000 [--host 1.2.3.4] [--country US] [--hns] [--node-key separate|wallet] [--skip-port-check] [--remember] [--ssh '{...}']`,
     args: [
       { name: 'target', kind: 'flag', required: true, describe: '"local" or "remote".' },
       { name: 'moniker', kind: 'flag', required: true, describe: 'Public node name.' },
@@ -1084,6 +1084,7 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
       { name: 'hns', kind: 'bool', describe: 'Run the HNS resolver (hnsd) with the node.' },
       { name: 'node-key', kind: 'flag', describe: '"separate" (default): a new key with its own 24 words. "wallet": the next key of the wallet phrase.' },
       { name: 'skip-port-check', kind: 'bool', describe: 'Deploy although users cannot get in yet: closed ports on a server, or a blocked connection here.' },
+      { name: 'remember', kind: 'bool', describe: 'Remote: keep the SSH login on this computer, encrypted, so the node is manageable after a restart.' },
       { name: 'ssh', kind: 'flag', describe: 'JSON SSHCredentials (remote target; no multi-line keys — use --ssh-key-file).' },
       { name: 'ssh-host', kind: 'flag', describe: 'Remote host (alternative to --ssh).' },
       { name: 'ssh-user', kind: 'flag', describe: 'Remote user (default root).' },
@@ -1138,6 +1139,7 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
         ssh,
         handshakeDns: boolFlag(p, 'hns'),
         skipPortCheck: boolFlag(p, 'skip-port-check'),
+        rememberLogin: boolFlag(p, 'remember'),
         ...(nodeKey ? { nodeKey } : {}),
       };
       await primeDeploySettings();
