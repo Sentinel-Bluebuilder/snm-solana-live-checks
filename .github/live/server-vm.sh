@@ -13,12 +13,21 @@ LOGIN="${2:-snm}"
 case "$LOGIN" in snm|sudopw|root) ;; *) echo "::error::unknown login $LOGIN (snm, sudopw, root)"; exit 1 ;; esac
 DIR="$RUNNER_TEMP/vm"
 mkdir -p "$DIR"
+# Run again on a runner that has a VM: that VM is destroyed and a fresh one boots at the same address, with new SSH host
+# keys (B7: a server rebuilt at the same address). The downloaded image is kept.
+if [ -f "$DIR/qemu.pid" ]; then
+  sudo kill "$(cat "$DIR/qemu.pid")" 2>/dev/null || kill "$(cat "$DIR/qemu.pid")" 2>/dev/null || true
+  for _ in $(seq 1 20); do [ -e "/proc/$(cat "$DIR/qemu.pid")" ] || break; sleep 1; done
+  rm -f "$DIR/qemu.pid" "$DIR/disk.qcow2" "$DIR/seed.iso" "$DIR/console.log"
+  echo "previous VM destroyed; booting a fresh one at the same address"
+fi
 
 # ─── Image ───
 # The newest file in a directory listing that matches a pattern (versions move; a fixed name would go stale).
 newest() {
   local url="$1" pat="$2" name
-  name=$(curl -fsSL --retry 3 "$url" | grep -oE "$pat" | sort -V | uniq | tail -1)
+  # grep finding nothing would end the script here (pipefail + set -e), before the message below.
+  name=$(curl -fsSL --retry 3 "$url" | { grep -oE "$pat" || true; } | sort -V | uniq | tail -1)
   # stderr: this runs inside $(...), where a message on stdout is swallowed (lane 10 alpine, run 50905035629, died silently).
   [ -n "$name" ] || { echo "::error::no image matching $pat at $url" >&2; exit 1; }
   echo "$url$name"
@@ -55,7 +64,7 @@ sudo udevadm settle --timeout=30 || echo "udevadm settle timed out; setting /dev
 test -w /dev/kvm || sudo chmod 0666 /dev/kvm
 test -w /dev/kvm || { echo "::error::no usable /dev/kvm on this runner ($(ls -l /dev/kvm))"; exit 1; }
 
-curl -fsSL --retry 3 -o "$DIR/base.img" "$IMG"
+[ -s "$DIR/base.img" ] || curl -fsSL --retry 3 -o "$DIR/base.img" "$IMG"
 qemu-img create -q -f qcow2 -F "$(qemu-img info --output=json "$DIR/base.img" | python3 -c 'import json,sys; print(json.load(sys.stdin)["format"])')" \
   -b "$DIR/base.img" "$DIR/disk.qcow2" 24G
 
@@ -85,14 +94,18 @@ if login == 'root':
 # JSON is YAML: no quoting traps.
 open(out, 'w').write('#cloud-config\n' + json.dumps(cfg, indent=1) + '\n')
 PY
-echo "instance-id: snm-$DISTRO-$$" > "$DIR/meta-data"
+# A new instance id each boot: cloud-init then makes new SSH host keys.
+echo "instance-id: snm-$DISTRO-$$-$(date +%s)" > "$DIR/meta-data"
 cloud-localds "$DIR/seed.iso" "$DIR/user-data" "$DIR/meta-data"
 
 # ─── Boot ───
 FWD="hostfwd=tcp:127.0.0.1:2222-:22"
 for p in $(seq 47000 47009); do FWD="$FWD,hostfwd=tcp::$p-:$p,hostfwd=udp::$p-:$p"; done
-qemu-system-x86_64 -enable-kvm -cpu host -smp 2 -m 4096 -nographic \
-  -drive "file=$DIR/disk.qcow2,if=virtio" -drive "file=$DIR/seed.iso,if=virtio,media=cdrom" \
+# B8: VM_MEM / VM_CPUS / VM_DISK_BPS make a small, slow server (default 4 GB, 2 CPUs, no disk limit).
+DISK="file=$DIR/disk.qcow2,if=virtio"
+[ -n "${VM_DISK_BPS:-}" ] && DISK="$DISK,throttling.bps-total=$VM_DISK_BPS"
+qemu-system-x86_64 -enable-kvm -cpu host -smp "${VM_CPUS:-2}" -m "${VM_MEM:-4096}" -nographic \
+  -drive "$DISK" -drive "file=$DIR/seed.iso,if=virtio,media=cdrom" \
   -netdev "user,id=n0,$FWD" -device virtio-net-pci,netdev=n0 \
   -serial "file:$DIR/console.log" -monitor none -daemonize -pidfile "$DIR/qemu.pid"
 
@@ -106,6 +119,11 @@ for i in $(seq 1 90); do
 done
 # Let cloud-init finish (package installs, first-boot units) so the app does not race it.
 "${SSH[@]}" 'command -v cloud-init >/dev/null && cloud-init status --wait >/dev/null 2>&1; true'
+# B9: VM_SETUP runs once as the VM's user before the app sees it (a held update lock, Docker installed but stopped).
+if [ -n "${VM_SETUP:-}" ]; then
+  echo "server setup: $VM_SETUP"
+  "${SSH[@]}" "$VM_SETUP" || { echo "::error::server setup failed: $VM_SETUP"; exit 1; }
+fi
 echo "$DISTRO VM up: $("${SSH[@]}" '. /etc/os-release; echo "$PRETTY_NAME, kernel $(uname -r)"')"
 {
   echo "SNM_VM_SSH_USER=snm"

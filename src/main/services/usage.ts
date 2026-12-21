@@ -1070,15 +1070,19 @@ export function usageUsers(q: Pick<UsageQuery, 'range' | 'filter'>, page: UsageU
     first, last: 'CASE WHEN user IN (SELECT value FROM json_each(?)) THEN 9007199254740991 ELSE MAX(time_to) END',
   };
   const direction = page.up ? 'ASC' : 'DESC';
+  // A bounded range reads only its own sessions, through the time index. Grouping by wallet made SQLite walk the wallet
+  // index instead, which reads every session on record: 240-290 ms for a 24 h page at 182,000 sessions
+  // (db-growth.test.ts), on the main process. All of history reads every session either way; it keeps that plan.
+  const by = q.range === 'all' ? '' : ' INDEXED BY idx_use_sessions_to';
   // Only calculate the sort metric for every wallet. The other aggregates are
   // calculated for the wallets on this page, via the user index.
   const result = sql(handle, `WITH page AS MATERIALIZED (
     SELECT user, ${order[sort]} rank_value, COUNT(*) OVER () total
-      FROM use_sessions s WHERE ${named} GROUP BY user ORDER BY rank_value ${direction}, user LIMIT ? OFFSET ?
+      FROM use_sessions s${by} WHERE ${named} GROUP BY user ORDER BY rank_value ${direction}, user LIMIT ? OFFSET ?
   ), details AS (
     SELECT user, COUNT(*) sessions, COUNT(DISTINCT node_id) nodes, SUM(rx) rx, SUM(tx) tx,
       SUM(time_to-started) seconds, GROUP_CONCAT(DISTINCT paid_by) paid, MAX(time_to) last, ${first} first
-      FROM use_sessions s WHERE user IN (SELECT user FROM page) AND ${predicates} GROUP BY user
+      FROM use_sessions s${by} WHERE user IN (SELECT user FROM page) AND ${predicates} GROUP BY user
   )
   SELECT details.*, page.total FROM page JOIN details USING (user) ORDER BY rank_value ${direction}, user`)
     .all(...(sort === 'last' ? [JSON.stringify([...open])] : []), ...namedArgs, page.limit, page.offset, ...args) as Array<{

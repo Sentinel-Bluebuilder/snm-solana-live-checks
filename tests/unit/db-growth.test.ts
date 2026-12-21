@@ -68,7 +68,7 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     let db = (await import('../../src/main/services/metrics')).getDB()!;
     const node = db.prepare('INSERT INTO earn_nodes (node_id, moniker, country, target, host, first_ts) VALUES (?, ?, ?, ?, ?, ?)');
     const slot = db.prepare('INSERT INTO earn_slots (node_id, slot_ts, earned, bytes, gap) VALUES (?, ?, ?, ?, 0)');
-    const useSlot = db.prepare("INSERT INTO use_slots (node_id, slot_ts, paid_by, protocol, rx, tx) VALUES (?, ?, 'p2p', 'wireguard', ?, ?)");
+    const useSlot = db.prepare("INSERT INTO use_slots (node_id, slot_ts, paid_by, protocol, rx, tx) VALUES (?, ?, 'gb', 'wireguard', ?, ?)");
     const sample = db.prepare('INSERT INTO node_samples (node_id, ts, peers, bytes_in, bytes_out, earnings_udvpn, chain_height, reachable) VALUES (?, ?, ?, ?, ?, ?, 0, 1)');
     const first = Math.floor((NOW - DAYS * DAY) / SLOT) * SLOT;
     db.transaction(() => {
@@ -138,6 +138,39 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     console.log(`[db-growth] first earnings read after open: ${ms.toFixed(0)} ms`);
     expect(ms).toBeLessThan(250 * SLOW);
   });
+
+  it('the Usage lists answer within 300 ms with 182,000 sessions on record (first page, deep page, each sort)', async () => {
+    const u = await import('../../src/main/services/usage');
+    const { SESSION_SORTS, USER_SORTS } = await import('../../src/shared/usage');
+    const slow: string[] = [];
+    const time = (what: string, run: () => unknown): void => {
+      const ms: number[] = [];
+      for (let k = 0; k < 3; k++) {
+        const t0 = performance.now();
+        run();
+        ms.push(performance.now() - t0);
+      }
+      const mid = ms.sort((a, b) => a - b)[1];
+      if (mid > 300 * SLOW) slow.push(`${what} ${mid.toFixed(0)} ms`);
+      console.log(`[db-growth] ${what}: ${mid.toFixed(0)} ms`);
+    };
+    for (const range of ['24h', '30d', 'all'] as const) {
+      time(`summary ${range}`, () => u.usageSummary({ range, split: 'payment', measure: 'data', filter: {} }, NOW));
+      time(`by node ${range}`, () => u.usageByNode({ range, measure: 'data', filter: {} }, NOW));
+      for (const sort of SESSION_SORTS) {
+        time(`sessions ${range} ${sort}`, () => u.usageSessions({ range, filter: {} }, { limit: 50, offset: 0, sort }, NOW));
+      }
+      for (const sort of USER_SORTS) time(`users ${range} ${sort}`, () => u.usageUsers({ range, filter: {} }, { limit: 50, offset: 0, sort }, NOW));
+    }
+    time('sessions all, page 1,000', () => u.usageSessions({ range: 'all', filter: {} }, { limit: 50, offset: 50_000 }, NOW));
+    time('sessions all, search', () => u.usageSessions({ range: 'all', filter: {} }, { limit: 50, offset: 0, search: 'user3' }, NOW));
+    time('months', () => u.usageMonths({}));
+    expect(slow).toEqual([]);
+    // A day's users read only that day's sessions (before: every session on record, 240-290 ms).
+    const t0 = performance.now();
+    u.usageUsers({ range: '24h', filter: {} }, { limit: 50, offset: 0, sort: 'data' }, NOW);
+    expect(performance.now() - t0).toBeLessThan(50 * SLOW);
+  }, 300_000);
 
   it('the work of each minute finds its rows by index, never reading a growing table end to end', async () => {
     const Database = require('better-sqlite3');

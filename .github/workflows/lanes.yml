@@ -55,6 +55,10 @@ on:
         type: choice
         options: [linux, mac, windows]
         default: linux
+      local_docker:
+        description: 'windows chaos only (TEST-LIST C3): no SSH server; nodes deploy LOCALLY on a Docker Desktop stand-in (.github/live/docker-desktop-wsl.sh) and engineDeploy/engineRemove quit Docker Desktop or stop its engine mid-action'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -200,7 +204,8 @@ jobs:
         run: |
           case "$LANE_OS" in
             mac) bash .github/live/ssh-self-mac.sh ;;
-            windows) bash .github/live/ssh-self-windows.sh ;;
+            # Never both on one runner: the stand-in and the SSH server would share one dockerd in WSL2.
+            windows) if [ "${{ inputs.local_docker }}" = true ]; then bash .github/live/docker-desktop-wsl.sh up; else bash .github/live/ssh-self-windows.sh; fi ;;
             *) bash .github/live/ssh-self.sh ;;
           esac
       - name: Host for WireGuard nodes and their test client (Mac / Windows, docker in the VM, checked over SSH above)
@@ -375,18 +380,26 @@ jobs:
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/cli-rest.log"
           elif [ "${{ inputs.driver }}" = servers ]; then
             # B1 (memory/TEST-LIST.md): lane n deploys to a fresh VM of the n-th distribution, over SSH to 127.0.0.1:2222.
-            # distro[:login]: lanes 11 and 12 are B6, a root login and a sudo that asks a password (server-vm.sh).
+            # distro[:variant]: lanes 11 and 12 are B6, a root login and a sudo that asks a password (server-vm.sh); lane 13
+            # is B7, the server rebuilt at the same address with new host keys after a first deploy; lane 14 is B8, a small
+            # slow server (1 GB, 1 CPU, disk at 10 MB/s); lanes 15 and 16 are B9, the package lock held for 15 min by another
+            # update, and Docker installed but stopped and disabled.
             DISTROS=(ubuntu-24.04 ubuntu-22.04 ubuntu-20.04 debian-12 debian-11 fedora alma-9 rocky-9 opensuse-leap arch alpine
-              ubuntu-24.04:root ubuntu-24.04:sudopw)
+              ubuntu-24.04:root ubuntu-24.04:sudopw ubuntu-24.04:rekey ubuntu-24.04:slow ubuntu-24.04:aptlock
+              ubuntu-24.04:dockerstopped)
             ENTRY="${DISTROS[${{ matrix.lane }}]:-}"
             [ -n "$ENTRY" ] || { echo "::error::no distribution for lane ${{ matrix.lane }} (lanes 0-$(( ${#DISTROS[@]} - 1 )))"; exit 1; }
             DISTRO="${ENTRY%%:*}"; LOGIN=snm; [ "$ENTRY" = "$DISTRO" ] || LOGIN="${ENTRY#*:}"
+            REKEY=""; [ "$LOGIN" = rekey ] && { LOGIN=snm; REKEY="bash .github/live/server-vm.sh $DISTRO snm"; }
+            [ "$LOGIN" = slow ] && { LOGIN=snm; export VM_MEM=1024 VM_CPUS=1 VM_DISK_BPS=10485760; }
+            [ "$LOGIN" = aptlock ] && { LOGIN=snm; export VM_SETUP='sudo -n systemd-run --unit=hold-apt-lock flock /var/lib/dpkg/lock-frontend sleep 900'; }
+            [ "$LOGIN" = dockerstopped ] && { LOGIN=snm; export VM_SETUP='curl -fsSL https://get.docker.com | sudo -n sh >/dev/null 2>&1 && sudo -n systemctl disable --now docker.service docker.socket'; }
             VM_USER=snm; [ "$LOGIN" = root ] && VM_USER=root
             bash .github/live/server-vm.sh "$DISTRO" "$LOGIN" || exit 1
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
             node tests/e2e/campaign/server-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --distro "$ENTRY" --ssh-port 2222 \
               --ssh-user "$VM_USER" --ssh-key "$RUNNER_TEMP/id_vm" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" \
-              --out "$RUNNER_TEMP/server-lane-${{ matrix.lane }}.json" > "$RUNNER_TEMP/server-lane.log" 2>&1
+              --rekey "$REKEY" --out "$RUNNER_TEMP/server-lane-${{ matrix.lane }}.json" > "$RUNNER_TEMP/server-lane.log" 2>&1
             RC=$?
             node tests/e2e/campaign/scrub-phrases.mjs < "$RUNNER_TEMP/server-lane.log"
             [ -f "$RUNNER_TEMP/vm/console.log" ] && tail -c 4000 "$RUNNER_TEMP/vm/console.log" > "$RUNNER_TEMP/vm-console-tail.log"
@@ -406,12 +419,14 @@ jobs:
             # endpoint under .live-profile after 180 s); macOS in ~/Library/Application Support. Driver only.
             CPROF="$XDG_CONFIG_HOME"; [ "$LANE_OS" != windows ] || CPROF="$(cygpath -w "$APPDATA")"
             [ "$LANE_OS" != mac ] || CPROF="$HOME/Library/Application Support"
+            LOCAL_DOCKER_ARG=""
+            if [ "$LANE_OS" = windows ] && [ "${{ inputs.local_docker }}" = true ]; then LOCAL_DOCKER_ARG="--local-docker $PWD/.github/live/docker-desktop-wsl.sh"; fi
             XDG_CONFIG_HOME="$CPROF" node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
               --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
               --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" \
               --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
-              --menu "${{ inputs.menu }}" --proxy "$CHAOS_PROXY"
+              --menu "${{ inputs.menu }}" --proxy "$CHAOS_PROXY" $LOCAL_DOCKER_ARG
             RC=$?
           fi
           # Plan B3: removals are left at "unbonding" (never waited for); keep every node key the app still holds,

@@ -157,9 +157,15 @@ function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/** A refused value as the message shows it: short ones as typed, a long one by its length (H5: 5,000 characters echoed). */
+function shownValue(value: unknown): string {
+  const text = JSON.stringify(value) ?? String(value);
+  return text.length <= 60 ? text : `a value of ${text.length} characters`;
+}
+
 function wholeNumberIn(key: string, value: unknown, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`The setting ${key} must be a whole number from ${min} to ${max} (got ${JSON.stringify(value)}).`);
+    throw new Error(`The setting ${key} must be a whole number from ${min} to ${max} (got ${shownValue(value)}).`);
   }
   return value;
 }
@@ -212,7 +218,7 @@ async function checkSettingsPatch(raw: unknown, current: AppSettings): Promise<P
       throw new Error(`Unknown setting "${key}". Known settings: ${[...ALLOWED_SETTINGS_KEYS].join(', ')}.`);
     }
     if (BOOLEAN_KEYS.includes(k)) {
-      if (typeof value !== 'boolean') throw new Error(`The setting ${key} must be true or false (got ${JSON.stringify(value)}).`);
+      if (typeof value !== 'boolean') throw new Error(`The setting ${key} must be true or false (got ${shownValue(value)}).`);
       out[k] = value;
     } else if (k === 'rpcUrls') {
       if (!Array.isArray(value) || value.some((u) => typeof u !== 'string')) {
@@ -235,7 +241,7 @@ async function checkSettingsPatch(raw: unknown, current: AppSettings): Promise<P
       out[k] = wholeNumberIn(key, value, min, max);
     } else if (k === 'nodeImageSource') {
       if (!NODE_IMAGE_SOURCES.includes(value as NodeImageSource)) {
-        throw new Error(`nodeImageSource must be one of ${NODE_IMAGE_SOURCES.join(', ')} (got ${JSON.stringify(value)}).`);
+        throw new Error(`nodeImageSource must be one of ${NODE_IMAGE_SOURCES.join(', ')} (got ${shownValue(value)}).`);
       }
       out[k] = value;
     } else if (k === 'upstreamDir') {

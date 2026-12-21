@@ -117,12 +117,14 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 
 | # | Check | How | Status |
 |---|-------|-----|--------|
-| 1 | 1,100 nodes on the program (Network page, globe, node list) | `tools/report-simulation/seed.ts` + `network-e2e.mjs`: calls, bytes, screen time, memory | S, re-run with the new counters |
-| 2 | 50 of the operator's servers down at once | simulated SSH hosts refusing: retry pace, SSH sessions/min, no storm | A |
+| 1 | 1,100 nodes on the program (Network page, globe, node list) | `tools/report-simulation/seed.ts` + `network-e2e.mjs`: calls, bytes, screen time, memory | S. Fixed: the snapshot reads 71 of 337 bytes per account (53ca970, ~600 -> ~220 KB a read at 1,100). Open: the window gets every row (~165 KB per call at 1,100, over the 50 KB limit); it uses only counts per country and which are mine - step 4, with eff5's `ipcBytes` |
+| 2 | 50 of the operator's servers down at once | simulated SSH hosts refusing: retry pace, SSH sessions/min, no storm | S: `live-status.test.ts` - one try per server per round, no storm; fixed: while hidden, a server silent 3 rounds is tried at the hidden pace (be7b179) |
 | 3 | Screen timings (each screen: first paint, data shown) | CDP per screen in the `screens` phase, 1024x640 and 1280x720 | A |
 | 4 | Memory and CPU over time per process | 30 s samples through every phase of the normal lanes (about 1 h each); growth per hour = leak check | M (per phase), A (time series) |
 | 5 | Idle RPC budget | a fixed number of calls per hour per node while away, failing the lane when exceeded | A |
 | 6 | Starting node reads the chain each round (A2 fix 344bc56) | counted as its own caller in eff5 | A |
+| 7 | Long history: 6 months x 20 busy nodes, 182,000 sessions (lists, open, sizes) | `db-growth.test.ts`: every Usage list and sort timed; fixed the Users list (2a1d054) | S |
+| 8 | Earnings with 1,000 nodes x 90 days | `earnings-scale.test.ts` | S |
 
 ## 6. How connections are used (A)
 
@@ -144,7 +146,7 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | Size after a seeded 6 months | **S**: `db-growth.test.ts`, 20 busy nodes = 244 MB (327 before the duplicate `node_samples` index was dropped, 10909bf); open 27 ms |
 | Every query on a timer uses an index (`EXPLAIN QUERY PLAN`, no full scan of a growing table) | **S**: `db-growth.test.ts`; fixed: the daily sample trim (10909bf) |
 | WAL stays small (checkpoints) | live |
-| `store.json` size and writes per hour; number of backups kept | live |
+| `store.json` size and writes per hour; number of backups kept | live; fixed: quiet checks saved it twice per node per 10 min (62b1518); fields and caps in `docs/DATA-INVENTORY.md` |
 | `userData` by file: database, WAL, store, backups, logs (capped at 5 files), crash dumps (local only) | live |
 | Node container: log size (capped 20 MB x 3), disk, image download on an update | live |
 

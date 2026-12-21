@@ -44,9 +44,15 @@ const START_APP = opt('start-app');
 const OUT = opt('out', 'chaos-report.json');
 // Comma list of round kinds to draw from instead of the full MENU (e.g. killFund,killOpen to prove phase 4b-A).
 const ONLY = (opt('menu', '') || '').split(',').map((x) => x.trim()).filter(Boolean);
+// C3 (memory/TEST-LIST.md): a Windows lane with no SSH server but a Docker Desktop stand-in (.github/live/docker-desktop-wsl.sh,
+// passed here): every node is LOCAL, and the engine rounds quit Docker Desktop or stop its engine instead of restarting a
+// server's dockerd. dockerKill (sudo docker on the runner) is not for this mode.
+const LOCAL_DOCKER = opt('local-docker', '');
+const WHERE = LOCAL_DOCKER ? '--target local'
+  : `--target remote --ssh-host 127.0.0.1 --ssh-user ${opt('ssh-user')} --ssh-port 22 --ssh-key-file "${opt('ssh-key')}"`;
 const DEADLINE = Date.now() + Number(process.env.SNM_CI_DEADLINE_MIN ?? 330) * 60_000;
-if (!KEYFILE || !SSH_USER || !SSH_KEY || !PUBLIC_IP) {
-  console.error('usage: chaos-lane.mjs --keyfile K --ssh-user U --ssh-key PATH --public-ip IP --lane N --rounds 46');
+if (!KEYFILE || !PUBLIC_IP || (!LOCAL_DOCKER && (!SSH_USER || !SSH_KEY))) {
+  console.error('usage: chaos-lane.mjs --keyfile K (--ssh-user U --ssh-key PATH | --local-docker docker-desktop-wsl.sh) --public-ip IP --lane N --rounds 46');
   process.exit(2);
 }
 const TX_GAP_MS = 7_000;
@@ -124,8 +130,8 @@ async function deployOne({ protocols = '', port = 0 } = {}) {
   port ||= BASE_PORT + 10 * portSlot++;
   const moniker = `cl${LANE}-${deploys}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
-    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ${protocols ? `--protocols ${protocols}` : '--service wireguard'} --port ${port} ` +
-      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    `deploy.start --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 ${protocols ? `--protocols ${protocols}` : '--service wireguard'} --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --remember ${WHERE}`,
     120_000,
   );
   deploys += 1;
@@ -204,6 +210,7 @@ const ACTIONS = {
     return `${cmds.length} reads, all ${live.length} live nodes listed`;
   },
   async dockerKill(id) {
+    assert(!LOCAL_DOCKER, 'dockerKill kills through sudo docker on a Linux host; a --local-docker lane uses engineDeploy/engineRemove');
     const name = `sentinel-sol-${id.slice(0, 12)}`;
     // Docker's own view, not the app's record: the record said "online" while the container was not running, and the
     // next kill failed on it (rc1 lane 9, rounds 5 and 20).
@@ -519,6 +526,93 @@ const ACTIONS = {
     assert(!slow.length, `RPC ${fault}: the app fell back, but slowly (${slow.join(', ')})`);
     return `first RPC ${fault}: reads and a send went through the next RPC, landed once`;
   },
+  // G2 (memory/TEST-LIST.md): two withdraws of the same node's earnings sent at once (as the window and the CLI would).
+  // Earnings leave once: wallet + node revenue + node key are conserved, the wallet gains the revenue once, and the
+  // second answer is a success with nothing left or a plain refusal.
+  async twinWithdraw(id) {
+    if (!(Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0) > 0)) await ACTIONS.session(id);
+    const key = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    const total = async () => {
+      const [w, st, k] = [await money(), await call(`nodes.status ${id}`, 120_000), await tokenBalance(key)];
+      return { wallet: w.dvpn, revenue: Number(st?.revenueDVPN ?? 0), key: k };
+    };
+    const before = await total();
+    assert(before.revenue > 0, 'no revenue to withdraw after a paid session');
+    const one = () => cli.run(`nodes.withdraw --nodeId ${id}`, 300_000).catch((err) => ({ ok: false, error: err.message }));
+    const answers = await Promise.all([one(), one()]);
+    await sleep(20_000);
+    const after = await total();
+    const sum = (x) => x.wallet + x.revenue + x.key;
+    assert(Math.abs(sum(after) - sum(before)) < 1e-6, `two withdraws at once: tDVPN not conserved ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+    assert(after.wallet - before.wallet <= before.revenue + before.key + 1e-6, `two withdraws at once paid ${after.wallet - before.wallet}, more than the ${before.revenue} earned`);
+    const said = answers.map((a) => (a.ok ? 'ok' : `refused "${String(a.error).slice(0, 100)}"`));
+    const bad = answers.filter((a) => !a.ok).map((a) => String(a.error)).filter((e) => /\n|^\s*at\s|Error: [A-Z][a-zA-Z]+Error/.test(e));
+    assert(!bad.length, `a refusal is not plain: ${bad[0]?.slice(0, 200)}`);
+    assert(answers.some((a) => a.ok), `both withdraws refused: ${said.join(' / ')}`);
+    return `two withdraws at once: ${said.join(' / ')}; +${(after.wallet - before.wallet).toFixed(6)} tDVPN once`;
+  },
+  // G4: two deploys to the same server sent at once (deploy.ts locks per host). Both must finish, or the second is
+  // refused in a plain sentence before money moves; every node the chain has is in the list and runs.
+  async twinDeploy() {
+    assert(deploys + 2 <= MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
+    const before = await money();
+    const results = await Promise.all([deployOne().catch((err) => ({ err })), deployOne().catch((err) => ({ err }))]);
+    const errs = results.filter((r) => r?.err).map((r) => String(r.err.message));
+    const list = await call('nodes.list');
+    for (const n of list ?? []) {
+      if (n.nodePda && !n.removalStage && (await accountInfo(n.nodePda))) {
+        assert(live.includes(n.id) || n.status === 'online', `node ${n.id.slice(0, 8)} is on chain but neither live nor online (${n.status})`);
+      }
+    }
+    if (errs.length === 2) throw new Error(`both deploys failed: ${errs.map((e) => e.slice(0, 150)).join(' | ')}`);
+    if (errs.length === 1) {
+      assert(!/\n|^\s*at\s/.test(errs[0]), `second deploy refused with a raw message: ${errs[0].slice(0, 200)}`);
+      const after = await money();
+      // One node paid: 0.06 SOL seed + 1 tDVPN bond, plus fees. A second payment would show twice that.
+      assert(before.dvpn - after.dvpn < 1.5, `one deploy refused, yet ${before.dvpn - after.dvpn} tDVPN left the wallet`);
+      return `two deploys at once: one done, the other refused: "${errs[0].slice(0, 160)}"`;
+    }
+    return `two deploys at once to the same server: both done (${results.join('; ')})`;
+  },
+  // L2 (memory/TEST-LIST.md): crash the app (SIGSEGV, so Crashpad writes a real dump) while a new node's key is being
+  // made (keygen; the CLI shows the phrase only as redacted). Every dump written since must hold neither the lane
+  // wallet's secret key nor the new node's: a local dump in clear would bypass the app password's sealing. Keys are
+  // compared as bytes and never printed; the dumps are deleted. The node is then judged as killFund judges it.
+  async crashDump() {
+    const crash = {};
+    const verdict = await killDeployAt('cd', (st) => st.phase === 'keygen' && !!st.mnemonicForBackup, 'keygen, phrase in memory', { fast: true, crash });
+    const secrets = [Buffer.from(JSON.parse(readFileSync(KEYFILE, 'utf8')).slice(0, 32))];
+    const dumps = [];
+    const walk = (d, pick) => {
+      for (const e of existsSync(d) ? readdirSync(d, { withFileTypes: true }) : []) {
+        const f = path.join(d, e.name);
+        if (e.isDirectory()) walk(f, pick);
+        else pick(f, e.name);
+      }
+    };
+    walk(path.join(profileDir(), 'nodes'), (f, name) => {
+      if (!/\.json$/.test(name) || !/keys/.test(f) || statSync(f).mtimeMs < crash.since - 15 * 60_000) return;
+      try {
+        const a = JSON.parse(readFileSync(f, 'utf8'));
+        if (Array.isArray(a) && a.length === 64) secrets.push(Buffer.from(a.slice(0, 32)));
+      } catch (err) {
+        console.log(`        · ${name}: not a key file (${err.message.slice(0, 60)})`);
+      }
+    });
+    walk(path.join(profileDir(), 'Crashpad'), (f, name) => {
+      if (/\.dmp$/.test(name) && statSync(f).mtimeMs >= crash.since - 60_000) dumps.push(f);
+    });
+    if (!dumps.length) return `${verdict}; the crash left no dump: nothing to leak (checked)`;
+    const hits = [];
+    for (const f of dumps) {
+      const raw = readFileSync(f);
+      const n = secrets.filter((k) => raw.indexOf(k) >= 0).length;
+      if (n) hits.push(`${path.basename(f)}: ${n} key(s)`);
+      rmSync(f, { force: true }); // never left on the runner
+    }
+    assert(!hits.length, `a crash dump holds a secret key in clear (${hits.join(', ')}; ${secrets.length} keys looked for)`);
+    return `${verdict}; ${dumps.length} crash dump(s) hold none of ${secrets.length} secret keys`;
+  },
   async killOpened() {
     return killDeployAt('kx', (st) => st.phase === 'configure' && st.percent >= 64, 'open_node in flight', { jitterMs: 2500 });
   },
@@ -551,8 +645,8 @@ const ACTIONS = {
     const port = BASE_PORT + 10 * portSlot++;
     const moniker = `cl${LANE}-ed-${Date.now().toString(36).slice(-4)}`;
     const started = await call(
-      `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
-        `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+      `deploy.start --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+        `--host ${PUBLIC_IP} --skip-port-check --remember ${WHERE}`,
       120_000,
     );
     deploys += 1;
@@ -645,7 +739,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
@@ -666,8 +760,8 @@ async function startSpareDeploy(tag) {
   const port = BASE_PORT + 10 * portSlot++;
   const moniker = `cl${LANE}-${tag}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
-    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
-      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    `deploy.start --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --remember ${WHERE}`,
     120_000,
   );
   const st = await call(`deploy.status ${started.jobId}`).catch(() => null);
@@ -679,15 +773,15 @@ async function startSpareDeploy(tag) {
 // Starts a paid deploy, follows deploy.status and kill -9s the app on the first frame `at` accepts, restarts it, then
 // judges by what the CHAIN says happened (the kill may land a step later than asked): node account missing means the
 // money must come back through Remove; present means the node must come back through Start.
-async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false } = {}) {
+async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false, crash = null } = {}) {
   if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
   assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
   const before = await money();
   const port = BASE_PORT + 10 * portSlot++;
   const moniker = `cl${LANE}-${tag}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
-    `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
-      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+    `deploy.start --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
+      `--host ${PUBLIC_IP} --skip-port-check --remember ${WHERE}`,
     120_000,
   );
   deploys += 1;
@@ -705,7 +799,15 @@ async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false } = {}) 
   if (lateMs) await sleep(lateMs);
   const killedAt = `${st.phase} ${st.percent}% "${st.message}"${lateMs ? ` +${lateMs} ms` : ''}`;
   cli.close();
-  execFileSync('bash', [RESTART_APP], { stdio: 'inherit' });
+  if (crash) {
+    // L2: a real crash (SIGSEGV on the main process) so Crashpad writes a dump; the caller searches it.
+    crash.since = Date.now();
+    execSync("pkill -SEGV -f '[Ee]lectron (-r [^ ]+ )?\\. --no-sandbox' || true");
+    await sleep(5_000);
+    execFileSync('bash', [RESTART_APP], { stdio: 'inherit' });
+  } else {
+    execFileSync('bash', [RESTART_APP], { stdio: 'inherit' });
+  }
   await connectCli();
   // The record must settle within 6 min: never "Starting"/"loading" for good.
   let n;
@@ -742,11 +844,29 @@ async function killDeployAt(tag, at, want, { jitterMs = 0, fast = false } = {}) 
 }
 // A11: restart the Docker engine of the node server through the lane's SSH login (the runner itself on Linux, the
 // WSL2 VM on Windows), then wait until it answers again. systemd's restart returns once dockerd is back up.
+// C3: Docker Desktop quit (pipe gone, engine stopped) or its engine stopped (pipe up, 502), held for a drawn 5-60 s,
+// then started again; the stand-in script waits until the engine answers. Synchronous, like the server restart.
+function outageLocal() {
+  const [down, up] = pick([['quit', 'start'], ['engine-stop', 'engine-start']]);
+  const holdMs = 5_000 + Math.floor(rand() * 55_000);
+  const step = (what) => {
+    try {
+      execFileSync('bash', [LOCAL_DOCKER, what], { stdio: 'inherit', timeout: 180_000 });
+    } catch (err) {
+      throw new Error(`Docker Desktop stand-in ${what} failed: ${String(err.stderr ?? err.message).trim().slice(0, 200)}`);
+    }
+  };
+  step(down);
+  console.log(`        · Docker Desktop ${down === 'quit' ? 'quit' : 'engine stopped'} for ${Math.round(holdMs / 1000)} s`);
+  execFileSync(process.execPath, ['-e', `setTimeout(()=>{},${holdMs})`]);
+  step(up);
+}
 function onServer(cmd, timeout = 120_000) {
   return execFileSync('ssh', ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=10',
     '-i', SSH_KEY, `${SSH_USER}@127.0.0.1`, cmd], { stdio: 'pipe', timeout }).toString().trim();
 }
 function restartEngine() {
+  if (LOCAL_DOCKER) return outageLocal();
   try {
     onServer('sudo -n systemctl restart docker');
   } catch (err) {

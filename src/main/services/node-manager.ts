@@ -85,8 +85,8 @@ import { forgetAccounts, readAccount, readAccounts } from './account-cache';
 import { noteLanded } from './rpc-gateway';
 import { openLeaseCount } from './lease-guard';
 import { bondLockedAt, configUsable, steadyFromWall, steadyNow } from './node-checks';
-import { chainClockOffset, chainSecondsAsLocal, readAllNodeAccounts, readChainTime, readLease, readNodeAccount, readProgramParams, readUnbonding } from './chain-read';
-import { chainAgeMs, everyMs, registerJob, stopScheduler, viewAgeMs } from './scheduler';
+import { chainClockOffset, chainSecondsAsLocal, readAllNodeAccounts, readNetworkNodeAccounts, readChainTime, readLease, readNodeAccount, readProgramParams, readUnbonding } from './chain-read';
+import { chainAgeMs, everyMs, isHidden, paceMs, registerJob, stopScheduler, viewAgeMs } from './scheduler';
 import { noticeLeases } from './subscriptions';
 import { sendTx, connection, withRetry, withRpcTimeout, pickRPC, RPC_QUERY_TIMEOUT_MS } from './solana-client';
 import { getSettings } from './settings';
@@ -802,7 +802,7 @@ export async function networkNodes(opts: { force?: boolean } = {}): Promise<Netw
   const age = networkCache ? Date.now() - networkCache.fetchedAt : Infinity;
   if (networkCache && age < (opts.force ? NETWORK_MIN_GAP_MS : everyMs('network'))) return networkCache;
   networkInFlight ??= (async () => {
-    const [{ nodes: rows, unreadable }, params] = await Promise.all([readAllNodeAccounts(), readProgramParams()]);
+    const [{ nodes: rows, unreadable }, params] = await Promise.all([readNetworkNodeAccounts(), readProgramParams()]);
     // A dead node keeps its 'listed' flag on chain; clients drop it once the listing is older than this.
     const now = Date.now() / 1000;
     const nodes: NetworkNode[] = rows.map((n) => ({
@@ -2066,6 +2066,14 @@ export async function clearNodeError(id: string, what: string): Promise<void> {
 }
 
 const pollFailures = new Map<string, number>();
+/**
+ * Node → rounds in a row its server did not answer (neither SSH nor the public port), and the last try. While the
+ * window is hidden, such a node is tried at the hidden pace after 3 of them, not each round: 50 dead servers were
+ * 50 SSH attempts and 50 port probes a minute while nobody looked. Shown again, or asked by a page or the command
+ * line (liveStatus), it is tried at once. A dead server saves no sample, so nothing recorded changes.
+ */
+const silentRounds = new Map<string, { n: number; at: number }>();
+const SILENT_ROUNDS_BEFORE_SLOWING = 3;
 /** Last "remote host cleanup pending" warning per node (once per hour or on a new reason, T4). */
 const hostCleanupLogged = new Map<string, { message: string; at: number }>();
 
@@ -2759,8 +2767,12 @@ export async function pollNodesNow(): Promise<void> {
         return;
       }
       if (!node.registeredOnChain) return await settleCutDeploy(node);
+      const silent = silentRounds.get(node.id);
+      if (silent && silent.n >= SILENT_ROUNDS_BEFORE_SLOWING && isHidden() && Date.now() - silent.at < paceMs('hidden')) return;
       const status = await liveStatus(node.id, { chainAgeMs: pollChainAgeMs(node.status, chainAgeMs()) });
       if (status.superseded || status.deploying) return;
+      if (node.target === 'remote' && status.answers === undefined && status.error) silentRounds.set(node.id, { n: (silent?.n ?? 0) + 1, at: Date.now() });
+      else silentRounds.delete(node.id);
       const reading = trafficReadings.get(status);
       const transfer = reading && observedTransfer(previousTraffic.get(node.id), reading, everyMs('nodes') * 3);
       if (reading) previousTraffic.set(node.id, reading);

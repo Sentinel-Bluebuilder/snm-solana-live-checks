@@ -351,3 +351,39 @@ describeMaybe('a check where nothing changed', () => {
     expect(fake.writes).toBeGreaterThan(0);
   });
 });
+
+// ─── Dead servers while nobody looks (data efficiency pass 3, scale: 50 servers down) ───
+
+describeMaybe('a server that does not answer, while the window is hidden', () => {
+  it('is tried at the hidden pace after 3 rounds without an answer, and every round again once the window shows', async () => {
+    const { manager } = await load();
+    const scheduler = await import('../../src/main/services/scheduler');
+    for (const id of [A, B]) fake.hosts.set(id, { running: true, login: false, sessions: [] });
+    fake.ports = 'unknown';
+    const round = async (): Promise<number> => {
+      const before = fake.hostOpens;
+      await manager.pollNodesNow();
+      return fake.hostOpens - before;
+    };
+    scheduler.setHidden(true);
+    try {
+      // Every round dialled every dead server, at the node pace, day and night: 50 dead servers were 50 SSH attempts
+      // and 50 port probes a minute while nobody looked.
+      const hidden = [await round(), await round(), await round(), await round(), await round()];
+      expect(hidden).toEqual([2, 2, 2, 0, 0]);
+    } finally {
+      scheduler.setHidden(false);
+    }
+    expect(await round()).toBe(2); // shown again: every round
+    // Control: a server that answers is never held back. A comes back; a round while shown finds it.
+    serve(A, [{ id: 'a1', status: 'active' }]);
+    expect(await round()).toBe(2);
+    scheduler.setHidden(true);
+    try {
+      // A answers each round; B, tried just before while shown and still silent, is held back.
+      expect([await round(), await round()]).toEqual([1, 1]);
+    } finally {
+      scheduler.setHidden(false);
+    }
+  });
+});

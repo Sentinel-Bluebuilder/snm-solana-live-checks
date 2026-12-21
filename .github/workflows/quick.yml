@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       checks:
-        description: 'speed, screens or all'
+        description: 'speed, screens, long (J5: long and right-to-left names) or all'
         required: false
         default: 'all'
       langs:
@@ -37,6 +37,8 @@ jobs:
           - { check: speed, theme: 'dark' }
           - { check: screens, theme: 'dark' }
           - { check: screens, theme: 'light' }
+          # J5: the long data set (long, right-to-left, mixed and CJK names; no flag; unknown country) on every screen.
+          - { check: long, theme: 'dark' }
     steps:
       - name: Skip unasked check
         id: want
@@ -77,7 +79,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/inspect-data"
           ARGS=(--app "$GITHUB_WORKSPACE/release/linux-unpacked/sentinel-node-manager-solana" --user-data-dir "$RUNNER_TEMP/inspect-data" --sizes 1024x640,1280x720 --themes "$THEME" --mask)
-          if [ "$CHECK" = speed ]; then ARGS+=(--data normal,large --max-ms "${MAX_MS:-2000}"); else ARGS+=(--data normal --langs "${LANGS:-all}"); fi
+          if [ "$CHECK" = speed ]; then ARGS+=(--data normal,large --max-ms "${MAX_MS:-2000}")
+          elif [ "$CHECK" = long ]; then ARGS+=(--data long --langs en,ar,fa,ja)
+          else ARGS+=(--data normal --langs "${LANGS:-all}"); fi
           cat > "$RUNNER_TEMP/run.sh" <<SH
           eval "\$(printf 'ci' | gnome-keyring-daemon --daemonize --unlock --components=secrets)"
           xvfb-run -a -s "-screen 0 1400x900x24" node tools/inspect/run.mjs $(printf '%q ' "${ARGS[@]}")

@@ -61,6 +61,13 @@ const VARIANTS: Record<SeedVariant, { nodes: number; sessions: number; scale: nu
   long: { nodes: 24, sessions: 64, scale: 1, ports: 5 },
 };
 const LONG_NAME = 'Extraordinarily long operator node name that keeps going past any column width';
+// J5 (memory/TEST-LIST.md): long names in other scripts too: right-to-left, mixed direction with digits, CJK with emoji.
+const LONG_NAMES = [
+  LONG_NAME,
+  'عقدة المشغل ذات الاسم الطويل جدا التي تتجاوز عرض أي عمود في الجدول',
+  'צומת 42 של המפעיל עם שם ארוך מאוד node-west 7',
+  '非常に長いオペレーターノード名前が列の幅を超えて続きます 🚀🌏',
+];
 
 export function seedVariant(value: string | undefined): SeedVariant {
   return value && Object.hasOwn(VARIANTS, value) ? value as SeedVariant : 'normal';
@@ -101,7 +108,7 @@ export async function seed(variant: SeedVariant = 'normal'): Promise<{
     // `long`: long names, no flag, an unknown country.
     const country = variant === 'long' ? (i % 3 === 0 ? '' : i % 3 === 1 ? 'XX' : placeCountry) : placeCountry;
     const name = variant === 'long'
-      ? `${LONG_NAME} ${city} ${String(i + 1).padStart(3, '0')}`
+      ? `${LONG_NAMES[i % LONG_NAMES.length]} ${city} ${String(i + 1).padStart(3, '0')}`
       : city + (i % 11 === 0 ? ', Regional transit ' : ' ') + String(i + 1).padStart(3, '0');
     return {
       id: String(i + 1).padStart(8, '0') + '-0000-4000-8000-000000000000',

@@ -55,7 +55,7 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 - `node-manager.ts`:
   - `sshKeyring`, `startedAt`, `noCredsLogged`, `waitReconnectLogged`, `chainHosts`;
   - `waitingOnChain`, `deploying`, `verifiedDeployments`, `gasTurns`, `onlyChange`;
-  - `removalsInFlight`, `redeemFailingSince`, `pollFailures`, `hostCleanupLogged`;
+  - `removalsInFlight`, `redeemFailingSince`, `pollFailures`, `silentRounds` (deleted when the server answers), `hostCleanupLogged`;
   - `trafficReadings` (WeakMap), `previousTraffic`, `verdictBusy`, `removingOn`.
 - `node-network.ts`: `readings`
 - `node-records.ts`: `kept`, `unreadable`
@@ -111,7 +111,26 @@ grows only with gaps, which are rare, and resets on restart.
   helping with support. Events in the file: whether to move them to the database depends on the save rate left
   after the fix (eff5 `storeWritesByCaller`).
 
+## Caches (how old a value may be when used, and what renews it)
+
+| Cache | Holds | Age when used | Renewed by | Bound |
+|-------|-------|---------------|------------|-------|
+| `account-cache.ts` `kept` | chain accounts, with slot and time read | 0 (read now) unless the caller passes `maxAgeMs`; each such caller is listed in `cache-freshness.test.ts` | any read; a transaction marks its accounts changed (`changedAt`) and the next read goes to the chain | 20,000 accounts (`KEEP_MAX`) |
+| Node check (`chainAgeMs`) | node account, balances, unbonding | half the node pace (30 s at 60 s) while shown; the hidden pace minus 5 s when away | the node job | per node |
+| Screens and CLI (`viewAgeMs`) | the same values for anyone who looks | 1.25 x the job pace + 5 s | the same reads | per node |
+| `chain-read.ts` program settings | fee rate, listing time | 1 h | expiry | one |
+| `node-manager.ts` `paramsCache` | program settings read with `dvpnctl` | 10 min | expiry | one |
+| `chain-read.ts` providers | a subscription provider | 10 min | expiry | per provider |
+| Chain clock offset | seconds between this computer and the chain | 10 min | expiry | one |
+| `solana-client.ts` `healthAll` | how each RPC server answers | 0 unless asked (Settings page at its pace) | the `rpc` job | one per server list |
+| `geoip.ts` `cache` | country of this computer and of each server | while the app runs | restart | this computer + the operator's servers |
+| `cli-probe.ts` `layoutCache` | the CLI layout of a node image | while the app runs | a new image | per image |
+| `host-liveness.ts` `hostsDown` | a server found not answering | 60 s | expiry, or an answer | per server |
+| `github-verify.ts` `tagged` | a verified image source tag | while the app runs | restart | per tag |
+
+Money decisions (payment size, top-up, token account, withdrawal, removal) read fresh: `cache-freshness.test.ts`.
+
 ## Still to fill
 - **IPC channels and CLI commands:** payload size per call (live: `ipcBytes`, `broadcastBytes`), each against the
   50 KB / 1 MB/min limit.
-- **Caches:** freshness per value (`cache-freshness.test.ts`, live `fresh` phase).
+- **Caches, live:** the oldest age each screen shows, from the `fresh` phase of eff5.

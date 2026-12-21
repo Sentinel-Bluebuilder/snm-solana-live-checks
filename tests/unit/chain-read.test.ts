@@ -6,14 +6,15 @@ import { MINT, PROGRAM_ID } from '../../src/main/services/chain';
 const getMultipleAccountsInfoAndContext = vi.fn();
 const getTransaction = vi.fn();
 const alternateTransaction = vi.fn();
+const getProgramAccounts = vi.fn();
 vi.mock('../../src/main/services/solana-client', () => ({
-  connection: async () => ({ getMultipleAccountsInfoAndContext, getTransaction }),
+  connection: async () => ({ getMultipleAccountsInfoAndContext, getTransaction, getProgramAccounts }),
   otherConnections: async () => [{ getTransaction: alternateTransaction }],
   withRetry: (fn: () => unknown) => fn(),
   withRpcTimeout: (fn: () => unknown) => fn(),
   RPC_QUERY_TIMEOUT_MS: 1000,
 }));
-const { decodeConfigAccount, decodeNodeAccount, LayoutError, readNodeAccount, readTransactionLogs } = await import('../../src/main/services/chain-read');
+const { decodeConfigAccount, decodeNodeAccount, LayoutError, readNetworkNodeAccounts, readNodeAccount, readTransactionLogs } = await import('../../src/main/services/chain-read');
 
 const nodeData = () => Buffer.from(fixture.node.data, 'base64');
 
@@ -58,5 +59,28 @@ describe('chain-read, on real devnet accounts', () => {
     expect(getMultipleAccountsInfoAndContext).toHaveBeenCalledTimes(1);
     expect(a.node?.revenue).toBe(61_810);
     expect(b).toMatchObject({ node: null, slot: 7 });
+  });
+
+  it('the network snapshot reads only the bytes it shows (data efficiency pass 3): same values, a quarter of the data', async () => {
+    const full = decodeNodeAccount(fixture.node.address, nodeData());
+    getProgramAccounts.mockImplementationOnce(async (_program: PublicKey, opts: { dataSlice?: { offset: number; length: number } }) => [{
+      pubkey: new PublicKey(fixture.node.address),
+      account: { data: opts.dataSlice ? nodeData().subarray(opts.dataSlice.offset, opts.dataSlice.offset + opts.dataSlice.length) : nodeData() },
+    }]);
+    const { nodes, unreadable } = await readNetworkNodeAccounts();
+    expect(unreadable).toBe(0);
+    expect(nodes).toEqual([{ address: fixture.node.address, owner: full.owner, status: full.status, listedAt: full.listedAt, protocols: full.protocols, country: full.country }]);
+    const opts = getProgramAccounts.mock.calls[0]![1] as { dataSlice: { offset: number; length: number }; filters: unknown[] };
+    // The account type and size are still checked, by the server, before it slices.
+    expect(opts.filters).toContainEqual({ dataSize: 337 });
+    expect(opts.filters).toContainEqual(expect.objectContaining({ memcmp: expect.objectContaining({ offset: 0 }) }));
+    expect(opts.dataSlice.length).toBeLessThanOrEqual(337 / 4);
+    // An impossible status is refused, as in the full read.
+    getProgramAccounts.mockImplementationOnce(async (_p: PublicKey, o: { dataSlice: { offset: number; length: number } }) => {
+      const odd = nodeData();
+      odd[72] = 9;
+      return [{ pubkey: new PublicKey(fixture.node.address), account: { data: odd.subarray(o.dataSlice.offset, o.dataSlice.offset + o.dataSlice.length) } }];
+    });
+    await expect(readNetworkNodeAccounts()).rejects.toThrow(LayoutError);
   });
 });

@@ -249,6 +249,34 @@ const wholeNumber = (text: string, min: number, max: number): number | undefined
 };
 
 /**
+ * One CSV line into trimmed cells, as spreadsheets write it: a cell in double quotes may hold commas, and "" inside
+ * it is one quote (H4: a quoted export imported nothing, "22" was read with its quotes).
+ */
+function csvCells(line: string): string[] {
+  const cells: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (c === '"') quoted = false;
+      else cell += c;
+    } else if (c === '"' && !cell.trim()) {
+      cell = '';
+      quoted = true;
+    } else if (c === ',') {
+      cells.push(cell.trim());
+      cell = '';
+    } else cell += c;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+/**
  * Read pasted lines of "host, user, sshPort, moniker, nodePort". Only the host is required. A value
  * that is there but cannot be used is reported, never replaced by a default.
  */
@@ -258,7 +286,7 @@ export function parseBatchCsv(text: string, maxNodePort: number): { lines: Batch
   let first = true;
   text.split(/\r?\n/).forEach((raw, index) => {
     if (!raw.trim()) return;
-    const [host = '', username = '', ssh = '', moniker = '', port = ''] = raw.replace(/^\uFEFF/, '').split(',').map((s) => s.trim());
+    const [host = '', username = '', ssh = '', moniker = '', port = ''] = csvCells(raw.replace(/^\uFEFF/, ''));
     const header = first && host.toLowerCase() === 'host' && (username === '' || /^user(name)?$/i.test(username));
     first = false;
     if (header) return;

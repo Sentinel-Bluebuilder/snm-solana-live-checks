@@ -6,7 +6,7 @@ import { Keypair } from '@solana/web3.js';
 // @ts-expect-error plain .mjs script, no types
 import { deriveLane } from '../../scripts/campaign/lib.mjs';
 // @ts-expect-error plain .mjs script, no types
-import { campaignLaneOf, knownLaneAddresses } from '../../scripts/campaign/money-check.mjs';
+import { campaignLaneOf, isTopUp, knownLaneAddresses } from '../../scripts/campaign/money-check.mjs';
 
 const campaign = Keypair.fromSeed(new Uint8Array(32).fill(7));
 const addr = (rc: string, n: number) => deriveLane(campaign, rc, n).publicKey.toBase58();
@@ -66,5 +66,28 @@ describe('a campaign transfer vouched for by its memo', () => {
     expect(campaignLaneOf(null, campaign, [lane('rc1', 0)])).toBeNull();
     expect(campaignLaneOf('snm-campaign gather', campaign, [lane('rc1', 0)])).toBeNull();
     expect(campaignLaneOf('snm-campaign rc1 lane-0 sol', null, [lane('rc1', 0)])).toBeNull();
+  });
+});
+
+// Efficiency run 50885717713 (rc eff4m, 12-21): the owner topped the campaign wallet up from old test wallets with
+// gather-sol.mjs (memo "snm-campaign gather") while the run was going; its check called all 13 top-ups UNEXPLAINED.
+// Money that only came IN to the campaign wallet, paid for by the sender, cannot be a loss.
+describe('an owner top-up into the campaign wallet', () => {
+  const camp = Keypair.generate().publicKey.toBase58();
+  const sender = Keypair.generate().publicKey.toBase58();
+  const base = { memo: 'snm-campaign gather', wallet: camp, campaign: camp, feePayer: sender, solDelta: 125_423_480, dvpnDelta: 0n };
+
+  it('a gather transfer that only adds SOL to the campaign wallet is a top-up', () => {
+    expect(isTopUp(base)).toBe(true);
+  });
+  it('money leaving, a fee paid by the wallet, tDVPN leaving, another memo or another wallet: not a top-up', () => {
+    expect(isTopUp({ ...base, solDelta: -5000 })).toBe(false);
+    expect(isTopUp({ ...base, solDelta: 0 })).toBe(false);
+    expect(isTopUp({ ...base, feePayer: camp })).toBe(false);
+    expect(isTopUp({ ...base, dvpnDelta: -1n })).toBe(false);
+    expect(isTopUp({ ...base, memo: 'snm-campaign gather extra' })).toBe(false);
+    expect(isTopUp({ ...base, memo: null })).toBe(false);
+    expect(isTopUp({ ...base, wallet: sender })).toBe(false);
+    expect(isTopUp({ ...base, campaign: null })).toBe(false);
   });
 });

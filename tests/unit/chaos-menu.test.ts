@@ -20,7 +20,7 @@ const seq = (...draws: string[]) => {
 
 describe('chaos lane: rounds that need deploy money', () => {
   it('names the deploy rounds as paid', () => {
-    expect([...PAID_KINDS].sort()).toEqual(['cancelDeploy', 'cutDeploy', 'engineDeploy', 'killEarly', 'killFund', 'killOpen', 'killOpened', 'sixProtocols']);
+    expect([...PAID_KINDS].sort()).toEqual(['cancelDeploy', 'crashDump', 'cutDeploy', 'engineDeploy', 'killEarly', 'killFund', 'killOpen', 'killOpened', 'sixProtocols', 'twinDeploy']);
   });
 
   it('keeps a paid round when the lane can pay for a deploy', async () => {

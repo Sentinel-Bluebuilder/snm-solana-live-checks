@@ -26,8 +26,9 @@ const NODE_DISC = discriminator('Node');
 const CONFIG_DISC = discriminator('Config');
 
 /** Cursor over account data; amounts fit a JS number (tDVPN supply is far below 2^53 base units). */
-function reader(data: Buffer) {
-  let at = 8;
+/** Reads fields in order, from `start` (8 = after the discriminator; 0 for a slice without it). */
+function reader(data: Buffer, start = 8) {
+  let at = start;
   const step = (n: number): number => (at += n) - n;
   return {
     bytes: (n: number) => { const o = step(n); return data.subarray(o, o + n); },
@@ -154,6 +155,42 @@ function fromInfo(address: string, info: AccountInfo<Buffer> | null | undefined)
 export async function readNodeAccount(address: string, age: ReadAge = {}): Promise<NodeRead> {
   const { info, slot, readAt } = await readAccount(address, age);
   return { node: fromInfo(address, info), slot, readAt };
+}
+
+/** What the network snapshot shows of a node: bytes 40-111 of its account (owner .. country). */
+export interface NetworkNodeAccount { address: string; owner: string; status: number; listedAt: number; protocols: number; country: string }
+const NETWORK_SLICE = { offset: 40, length: 71 };
+
+/**
+ * Every node account of the program, only the part the network snapshot shows (data efficiency pass 3): 71 of 337
+ * bytes, so a fleet of 1,100 nodes is about 220 KB a read instead of 600 KB. The server still checks the account type
+ * (discriminator) and size before it slices; the values are checked here as in decodeNodeAccount. Display only.
+ */
+export async function readNetworkNodeAccounts(): Promise<{ nodes: NetworkNodeAccount[]; unreadable: number }> {
+  const rows = await rpc('getProgramAccounts(nodes, sliced)', (c) => c.getProgramAccounts(PROGRAM, {
+    commitment: 'confirmed',
+    dataSlice: NETWORK_SLICE,
+    filters: [{ dataSize: NODE_SIZE }, { memcmp: { offset: 0, bytes: NODE_DISC.toString('base64'), encoding: 'base64' } }],
+  }));
+  const nodes: NetworkNodeAccount[] = [];
+  let unreadable = 0;
+  for (const { pubkey, account } of rows) {
+    const data = Buffer.from(account.data);
+    if (data.length !== NETWORK_SLICE.length) {
+      unreadable += 1;
+      continue;
+    }
+    const r = reader(data, 0);
+    const owner = r.key();
+    const status = r.u8();
+    const listedAt = r.i64();
+    r.bytes(24); // prices
+    const protocols = r.u32();
+    const country = r.bytes(2).toString('latin1').replace(/\0/g, '');
+    if (status > 1) throw new LayoutError('The node account on chain has values this version cannot read. Update the app.');
+    nodes.push({ address: pubkey.toBase58(), owner, status, listedAt, protocols, country });
+  }
+  return { nodes, unreadable };
 }
 
 /** Every node account of the program. */

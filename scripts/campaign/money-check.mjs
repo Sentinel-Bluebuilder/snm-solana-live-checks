@@ -86,6 +86,16 @@ export function campaignLaneOf(memoText, campaign, others) {
   return others.includes(lane) ? { rc: m[1], lane: Number(m[2]), address: lane } : null;
 }
 
+/**
+ * The owner tops the campaign wallet up from old test wallets with gather-sol.mjs (memo "snm-campaign gather").
+ * Explained only when money came IN to the campaign wallet and the sender paid the fee: that cannot be a loss.
+ * Efficiency run 50885717713 (12-21) called 13 such top-ups UNEXPLAINED (MONEY BAD) though the wallet gained 1.8 SOL.
+ */
+export function isTopUp({ memo, wallet, campaign, feePayer, solDelta, dvpnDelta }) {
+  return memo === 'snm-campaign gather' && !!campaign && wallet === campaign && feePayer !== wallet
+    && solDelta > 0 && dvpnDelta >= 0n;
+}
+
 /** The memo text of a parsed transaction, if it carries one. */
 function memoOf(tx) {
   for (const ix of tx.transaction.message.instructions ?? []) {
@@ -120,6 +130,7 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
     let kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
     const others = keys.filter((k) => k !== wallet && !k.startsWith('11111111') && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute') && !k.startsWith('Sysvar'));
     if (kind === 'UNEXPLAINED' && campaignLaneOf(memoOf(tx), campaign, others)) kind = 'known';
+    if (kind === 'UNEXPLAINED' && isTopUp({ memo: memoOf(tx), wallet, campaign: campaign?.publicKey.toBase58() ?? null, feePayer: keys[0], solDelta, dvpnDelta: postTok - preTok })) kind = 'topup';
     rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0, others });
   }
   // A transfer to an address that itself signs dvpn program transactions is the app funding a node's own key
@@ -163,6 +174,7 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
     known: { sol: lamportsToSol(sum('known', 'solDelta')), tdvpn: baseToDvpn(sum('known', 'dvpnDelta')) },
     nodeKeys: { sol: lamportsToSol(sum('node-key', 'solDelta')), tdvpn: baseToDvpn(sum('node-key', 'dvpnDelta')), keys: [...nodeKeys] },
     returned: { sol: lamportsToSol(sum('returned', 'solDelta')), tdvpn: baseToDvpn(sum('returned', 'dvpnDelta')), via: [...returned] },
+    topUps: { sol: lamportsToSol(sum('topup', 'solDelta')), tdvpn: baseToDvpn(sum('topup', 'dvpnDelta')) },
     unexplained: rows.filter((r) => r.kind === 'UNEXPLAINED').map((r) => r.sig),
     complete: startSol + sumSol === now.lamports && startDvpn + sumDvpn === now.base,
   };
