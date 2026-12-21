@@ -57,7 +57,8 @@ async function pickMain(t, id) {
   await t.settle();
 }
 
-const tile = (t, label) => t.click(label, { sel: '.dl-protocols .dl-choice', exact: true });
+// Not exact: the main tile also holds its screen-reader label "Main protocol".
+const tile = (t, label) => t.click(label, { sel: '.dl-protocols .dl-choice' });
 
 export async function run(t, ctx) {
   await firstStart(t, ctx); // ends on Deploy locally
