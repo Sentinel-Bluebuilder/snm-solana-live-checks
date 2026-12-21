@@ -42,7 +42,7 @@ if (!BOOL.has('dry-run') || !BOOL.has('fresh')) throw new Error(`yes/no options 
 const VALUE = {
   nodeId: NO_NODE, node: NO_NODE, nodeAddress: ADDR, jobId: 'no-such-job', state: 'on', id: 'no-such-session',
   json: "'{}'", mnemonic: '"not a phrase"', file: `"${tmp}/missing.json"`, to: ADDR, amount: '1', text: 'x', target: 'local',
-  ports: '41000-41001', moniker: 'args-test', gb: '0.002', hr: '0.001', port: '20000', host: '192.0.2.1', username: 'nobody', 'ssh-host': '192.0.2.1',
+  ports: '41000-41001', password: 'not-the-password', moniker: 'args-test', gb: '0.002', hr: '0.001', port: '20000', host: '192.0.2.1', username: 'nobody', 'ssh-host': '192.0.2.1',
   'node-key': 'separate', job: 'wallet=60', seconds: '10', service: 'wireguard', protocols: 'wireguard,v2ray', format: 'txt', window: '24h',
 };
 

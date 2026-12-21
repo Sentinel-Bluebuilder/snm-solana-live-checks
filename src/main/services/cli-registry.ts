@@ -372,7 +372,11 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
       { name: 'id', kind: 'positional', required: true, describe: 'Node id.' },
       { name: 'fresh', kind: 'bool', describe: 'Read again instead of the reading kept for ten minutes.' },
     ],
-    exec: async (p) => nodeNetwork(await requireWalletNode(requirePositional(p, 0, 'id')), boolFlag(p, 'fresh')),
+    // Options are checked before the node is looked up: a wrong --fresh value is named, not hidden behind "no such node".
+    exec: async (p) => {
+      const fresh = boolFlag(p, 'fresh');
+      return nodeNetwork(await requireWalletNode(requirePositional(p, 0, 'id')), fresh);
+    },
   },
   {
     name: 'network.openPorts',
@@ -419,7 +423,10 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
       { name: 'remember', kind: 'bool', describe: 'Keep the login, encrypted by the operating system.' },
       { name: 'replace', kind: 'bool', describe: 'Take over a server that relays for another computer.' },
     ],
-    exec: async (p) => setupRelay(await relayLoginFlags(p), { ranges: relayPorts(p), remember: boolFlag(p, 'remember'), replace: boolFlag(p, 'replace') }),
+    exec: async (p) => {
+      const opts = { ranges: relayPorts(p), remember: boolFlag(p, 'remember'), replace: boolFlag(p, 'replace') }; // options first
+      return setupRelay(await relayLoginFlags(p), opts);
+    },
   },
   {
     name: 'relay.recheck',
@@ -435,7 +442,10 @@ export const MAIN_COMMANDS: MainCliCommand[] = [
     summary: 'Run the relay setup again with the same server and ports.',
     usage: 'relay.repair [--ssh-host 203.0.113.7 [--ssh-user root] [--ssh-port 22] (--ssh-key-file <path> | --ssh-password <pw>)] [--replace]',
     args: [...RELAY_LOGIN_ARGS.map((a) => ({ ...a, required: false })), { name: 'replace', kind: 'bool', describe: 'Take the server over when it relays for another computer, or this computer lost its relay key.' }],
-    exec: async (p) => repairRelay(await optionalRelayLogin(p), { replace: boolFlag(p, 'replace') }),
+    exec: async (p) => {
+      const opts = { replace: boolFlag(p, 'replace') }; // options first
+      return repairRelay(await optionalRelayLogin(p), opts);
+    },
   },
   {
     name: 'relay.useFor',
