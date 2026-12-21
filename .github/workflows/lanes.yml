@@ -143,6 +143,7 @@ jobs:
           sparse-checkout: |
             tools/rpc-load
             tests/e2e/campaign/measure-lane.mjs
+            tests/e2e/campaign/save-lane-nodes.mjs
             .github/live/ssh-self-mac.sh
           sparse-checkout-cone-mode: false
       - name: Measuring tools from this commit
@@ -160,6 +161,8 @@ jobs:
           cp .measure-tools/tests/e2e/campaign/measure-lane.mjs tests/e2e/campaign/measure-lane.mjs
           # An older app commit (rc1) has no Mac SSH script: the lane's own runner setup comes from this commit too.
           mkdir -p .github/live && cp .measure-tools/.github/live/ssh-self-mac.sh .github/live/
+          # rc1 also lacks the node-key saver the lane runs at its end (eff3 lane 0: MODULE_NOT_FOUND).
+          [ -f tests/e2e/campaign/save-lane-nodes.mjs ] || cp .measure-tools/tests/e2e/campaign/save-lane-nodes.mjs tests/e2e/campaign/
           rm -rf .measure-tools
           echo "app commit $(git rev-parse --short HEAD), tools commit ${GITHUB_SHA::7}"
       # better-sqlite3 falls back to a source build without its prebuilt binary; node-gyp needs a Python it supports.
@@ -422,8 +425,12 @@ jobs:
               [ -d "$(cygpath -u "$APPDATA")/$d" ] && parts+=(-C "$(cygpath -u "$APPDATA")" "$d")
             done
           fi
+
+          # A local deploy (driver=measure) leaves its node folders in the profile, written by the node container as
+          # root: plain tar could not read them (eff3 lane 1). The runner's user has passwordless sudo off Windows.
+          TAR=(tar); [ "$LANE_OS" = windows ] || TAR=(sudo -n tar)
           if [ ${#parts[@]} -gt 0 ]; then
-            tar -czf - --exclude='*Cache*' --exclude='*.log' "${parts[@]}" \
+            "${TAR[@]}" -czf - --exclude='*Cache*' --exclude='*.log' "${parts[@]}" \
               | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$RUNNER_TEMP/keep.pass" \
               -out "$RUNNER_TEMP/lane-save/lane-keep-${{ matrix.lane }}.tar.gz.enc"
             ls -l "$RUNNER_TEMP/lane-save"

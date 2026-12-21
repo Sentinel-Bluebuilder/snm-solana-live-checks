@@ -395,7 +395,12 @@ async function deployNode(i) {
 
 /** Revenue held for the node on chain now (tDVPN): nodes.status reads it live; nodes.get has no such field. */
 /** nodes.status health is { state, label, tone, detail }: the state (online, stopped, ...). */
-const healthOf = (st) => st?.health?.state ?? st?.health?.label ?? (typeof st?.health === 'string' ? st.health : '?');
+/** A word for the node's health, whatever shape this app version answers with (a string, or nested objects). */
+const healthOf = (st) => {
+  let v = st?.health;
+  for (let i = 0; i < 3 && v && typeof v === 'object'; i++) v = v.state ?? v.kind ?? v.level ?? v.label ?? v.status ?? JSON.stringify(v).slice(0, 60);
+  return typeof v === 'string' ? v : '?';
+};
 const revenueOf = async (id) => Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
 async function withdrawAll() {
   const done = [];
