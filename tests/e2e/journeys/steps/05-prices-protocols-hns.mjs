@@ -5,7 +5,8 @@
 // - Pricing (Overview): Edit pricing opens "Update node pricing" with the node's three prices; a price of 0 holds
 //   Update prices back and says why; Cancel closes with no toast and the prices unchanged. Confirmed in the
 //   simulation: "Pricing update failed" with "This action is unavailable in simulation.", prices unchanged.
-// - Protocols (Overview): Apply protocols held back until the selection differs; Cancel puts the saved selection
+// - Protocols (Overview): Apply protocols held back until the selection differs (one added, or one taken off a node
+//   serving all six); Cancel puts the saved selection
 //   back. Apply asks "Change VPN protocols?" (the node restarts, sessions drop); Cancel does nothing. Confirmed in the
 //   simulation: "Action failed" with the simulation text, saved protocols unchanged.
 // - HNS resolver (Settings > General): the switch asks first (restart, sessions drop); Cancel leaves it as it was.
@@ -123,8 +124,11 @@ export async function run(t, ctx) {
   const saved = await chosen(t);
   if (!saved) throw new Error('no protocol is selected on Overview');
   if ((await button(t, 'Apply protocols', '.workspace-protocols'))?.disabled !== true) throw new Error('Apply protocols must be held back while nothing changed');
-  const other = await t.page.js(`[...document.querySelectorAll('.workspace-protocols .dl-choice')].find((l) => !l.querySelector('input').checked && !l.querySelector('input').disabled)?.querySelector('input').value ?? ''`);
-  if (!other) throw new Error('no other protocol to choose on Overview');
+  // Add a protocol the node does not serve; a node that serves all six gets one taken off (not the main one).
+  const other = await t.page.js(`(() => { const ls = [...document.querySelectorAll('.workspace-protocols .dl-choice')];
+    const free = (l) => !l.querySelector('input').disabled;
+    return (ls.find((l) => free(l) && !l.querySelector('input').checked) ?? ls.find((l) => free(l) && !l.dataset.primary))?.querySelector('input').value ?? ''; })()`);
+  if (!other) throw new Error(`no protocol to add or take off on Overview (saved: ${saved})`);
   const pick = async () => {
     await t.page.js(`(() => { const l = [...document.querySelectorAll('.workspace-protocols .dl-choice')].find((e) => e.querySelector('input').value === ${q(other)});
       l.scrollIntoView({ block: 'nearest' }); return true; })()`);
