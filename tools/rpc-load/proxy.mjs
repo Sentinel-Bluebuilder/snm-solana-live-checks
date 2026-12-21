@@ -80,7 +80,10 @@ const methodsOf = (text) => {
 };
 
 /** A fault with scope=app hits only the app: the containers (172.17.0.2 and up) keep their server. */
-const hit = (source) => fault !== 'none' && (faultScope !== 'app' || !/^172\.17\.0\.(?!1$)\d+$/.test(source));
+// APP_SOURCE (Mac lanes): the app is the caller from that one address; the containers come from the VM's.
+const appSource = process.env.APP_SOURCE || '';
+const isApp = (source) => (appSource ? source === appSource : !/^172\.17\.0\.(?!1$)\d+$/.test(source));
+const hit = (source) => fault !== 'none' && (faultScope !== 'app' || isApp(source));
 
 async function forward(req, res, body) {
   const source = sourceOf(req.socket);
