@@ -112,6 +112,15 @@ export async function run(t, ctx) {
   await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.includes('Stop server') && b.getClientRects().length)
     && document.querySelector('main')?.textContent.includes('Active in app')`, 'CLI server on (Stop server shown, Active in app)', 20000);
   await t.check('cli server started');
+  // Off Windows, "Copy terminal command" (cli.openPowerShell) hands back the client command for the person's own
+  // terminal: a success toast shows it, and it names the bundled client script. Windows opens PowerShell (CLI lane).
+  if (process.platform !== 'win32') {
+    await t.click('Copy terminal command', { within: 'main', sel: 'button' });
+    await t.until(`[...document.querySelectorAll('.toast-title')].some((e) => e.textContent.includes('Copied. Paste it into your terminal.')
+      && /^node '.*sentinel-node-manager\\.js'$/.test(e.nextElementSibling?.textContent.trim() ?? ''))`,
+    'terminal command copied (toast shows node <client script>)', 15000);
+    await t.check('cli terminal command copied');
+  }
   const linesBefore = await t.page.js(`document.querySelectorAll('.cli-terminal-line[data-kind="ok"]').length`);
   await t.type('.cli-console-prompt input', 'settings.get');
   await t.click('Run', { within: '.cli-console-prompt', sel: 'button' });
