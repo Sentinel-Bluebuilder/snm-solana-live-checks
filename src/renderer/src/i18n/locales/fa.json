@@ -3235,6 +3235,7 @@
   "Test session failed on {moniker}": "نشست آزمایشی {moniker} ناموفق بود",
   "Window unavailable": "پنجره در دسترس نیست",
   "Simulation closed": "شبیه‌سازی بسته شد",
+  "Simulation could not start. Details are in the app log.": "شبیه‌سازی شروع نشد. جزئیات در گزارش برنامه است.",
   "This computer could not save its encryption key. Check the free disk space and try again.": "این رایانه نتوانست کلید رمزنگاری خود را ذخیره کند. فضای آزاد دیسک را بررسی کنید و دوباره تلاش کنید.",
   "Globalping answered {status}": "Globalping پاسخ داد {status}",
   "Globalping did not finish in 20 s": "Globalping در ۲۰ ثانیه تمام نشد",

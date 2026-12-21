@@ -13,6 +13,7 @@ const sampleEvents = new Set<string>([IPC.SYSTEM_LIVE_STATS, IPC.DEPLOY_PROGRESS
 let opening: Promise<void> | undefined;
 let stopping: Promise<void> | undefined;
 /** The open simulation, for screen inspection: its page, its data set and how to close it. */
+const STDERR_TAIL = 4096;
 let current: { contents: WebContents; dataset: string; close(): void } | undefined;
 
 /** When each live page last finished loading. Simulation always loads the newest build; the live page may not. */
@@ -55,9 +56,13 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
   // A Linux host without a usable sandbox runs the app with --no-sandbox; the worker dies at start-up without it.
   if (app.commandLine.hasSwitch('no-sandbox')) lean.push('--no-sandbox');
   const worker = spawn(process.execPath, [...args, ...lean, '--node-manager-simulation', '--user-data-dir=' + profile], {
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true, serialization: 'advanced',
+    stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true, serialization: 'advanced',
     env: { ...process.env, SNM_SIM_DATASET: dataset },
   });
+  // The worker's last stderr text, for the log when it dies before it is ready (journey 12 saw only silence).
+  let stderrTail = '';
+  worker.stderr?.setEncoding('utf8');
+  worker.stderr?.on('data', (chunk: string) => { stderrTail = (stderrTail + chunk).slice(-STDERR_TAIL); });
   const finished = new Promise<void>(resolve => {
     worker.once('exit', () => resolve());
     worker.once('error', () => { if (!worker.pid) resolve(); });
@@ -80,6 +85,7 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
   const requests = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
   let serial = 0;
   let closed = false;
+  let shown = false;
   const resize = () => {
     const [width, height] = win.getContentSize();
     view.setBounds({ x: 0, y: 0, width, height });
@@ -121,7 +127,14 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
     app.once('before-quit', onClosed);
     contents.once('render-process-gone', onClosed);
     worker.once('error', close);
-    worker.once('exit', onClosed);
+    worker.once('exit', (code: number | null, signal: NodeJS.Signals | null) => {
+      if (!shown && !closed) {
+        log.warn('simulation worker exited before it was ready', { code, signal, stderr: stderrTail.trim() });
+        close(new Error('Simulation could not start. Details are in the app log.'));
+        return;
+      }
+      onClosed();
+    });
     worker.on('message', async (message: Reply | SampleEvent | { channels: string[] }) => {
       if (closed) return;
       if ('event' in message) {
@@ -150,6 +163,7 @@ export function openSimulation(sender: WebContents, dataset = 'normal'): Promise
           resize();
           win.on('resize', resize);
           contents.focus();
+          shown = true;
           ready();
         } catch (error) { close(error instanceof Error ? error : new Error(String(error))); }
         return;

@@ -3235,6 +3235,7 @@
   "Test session failed on {moniker}": "{moniker} 的测试会话失败",
   "Window unavailable": "窗口不可用",
   "Simulation closed": "模拟已关闭",
+  "Simulation could not start. Details are in the app log.": "无法启动模拟。详细信息见应用日志。",
   "This computer could not save its encryption key. Check the free disk space and try again.": "这台电脑无法保存其加密密钥。请检查可用磁盘空间，然后重试。",
   "Globalping answered {status}": "Globalping 返回 {status}",
   "Globalping did not finish in 20 s": "Globalping 未在 20 秒内完成",

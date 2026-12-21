@@ -3235,6 +3235,7 @@
   "Test session failed on {moniker}": "Échec de la session de test sur {moniker}",
   "Window unavailable": "Fenêtre indisponible",
   "Simulation closed": "Simulation fermée",
+  "Simulation could not start. Details are in the app log.": "La simulation n'a pas pu démarrer. Les détails sont dans le journal de l'application.",
   "This computer could not save its encryption key. Check the free disk space and try again.": "Cet ordinateur n’a pas pu enregistrer sa clé de chiffrement. Vérifiez l’espace disque libre et réessayez.",
   "Globalping answered {status}": "Globalping a répondu {status}",
   "Globalping did not finish in 20 s": "Globalping n’a pas terminé en 20 s",

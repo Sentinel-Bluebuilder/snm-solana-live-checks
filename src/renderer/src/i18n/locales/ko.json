@@ -3235,6 +3235,7 @@
   "Test session failed on {moniker}": "{moniker} 테스트 세션 실패",
   "Window unavailable": "창을 사용할 수 없음",
   "Simulation closed": "시뮬레이션이 닫혔습니다",
+  "Simulation could not start. Details are in the app log.": "시뮬레이션을 시작할 수 없습니다. 자세한 내용은 앱 로그에 있습니다.",
   "This computer could not save its encryption key. Check the free disk space and try again.": "이 컴퓨터가 암호화 키를 저장하지 못했습니다. 디스크 여유 공간을 확인하고 다시 시도하세요.",
   "Globalping answered {status}": "Globalping 응답: {status}",
   "Globalping did not finish in 20 s": "Globalping이 20초 안에 끝나지 않았습니다",

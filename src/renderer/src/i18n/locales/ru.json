@@ -3235,6 +3235,7 @@
   "Test session failed on {moniker}": "Тестовая сессия не удалась: {moniker}",
   "Window unavailable": "Окно недоступно",
   "Simulation closed": "Симуляция закрыта",
+  "Simulation could not start. Details are in the app log.": "Не удалось запустить симуляцию. Подробности в журнале приложения.",
   "This computer could not save its encryption key. Check the free disk space and try again.": "Этот компьютер не смог сохранить ключ шифрования. Проверьте свободное место на диске и попробуйте снова.",
   "Globalping answered {status}": "Globalping ответил {status}",
   "Globalping did not finish in 20 s": "Globalping не закончил за 20 с",
