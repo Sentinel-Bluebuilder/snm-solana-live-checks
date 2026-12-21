@@ -110,30 +110,38 @@ jobs:
       - name: Session
         id: claude
         if: steps.budget.outputs.go == 'true'
-        uses: anthropics/claude-code-action@v1
+        # Claude Code run directly: claude-code-action@v1 answered "Credit balance is too low" on a key that Claude
+        # Code itself and the API accept (api-key-check.yml, 12-21). Output goes to a file, never to this public log.
         env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GH_TOKEN: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
           AGENT_SPENT: ${{ steps.budget.outputs.spent }}
-          AGENT_CAP: ${{ steps.budget.outputs.cap }}
+          OS_NAME: ${{ needs.pick.outputs.os }}
           TRIGGER: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
-        with:
-          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
-          github_token: ${{ github.token }}
-          show_full_output: 'false'
-          display_report: 'false'
-          claude_args: >-
-            --model claude-opus-5-5 --max-turns 80
-            --disallowedTools Task,Agent
-            --allowedTools Bash,Read,Edit,Write,Grep,Glob
-          prompt: |
-            You are the ${{ needs.pick.outputs.os }} agent of the Node Manager (Solana devnet) test campaign.
-            You are one of exactly three agents (linux, windows, mac). Never start subagents.
-            Read memory/campaign/AGENT-BRIEF.md first, then memory/campaign/state-${{ needs.pick.outputs.os }}.md
-            and memory/CAMPAIGN.md. Do ONE unit of work, as the brief says, then update your state file, commit to main
-            (pull --rebase first, never force) and exit. Spent so far by this agent: ${{ steps.budget.outputs.spent }} USD
-            (no cap; still never waste turns).
-            This session was started by: ${{ github.event_name }} ${{ github.event.workflow_run.name }} ${{ github.event.workflow_run.conclusion }} ${{ github.event.workflow_run.html_url }}
-            Extra instruction: ${{ inputs.note }}
+          NOTE: ${{ inputs.note }}
+        run: |
+          npm i -g @anthropic-ai/claude-code >/dev/null 2>&1 || { sleep 20; npm i -g @anthropic-ai/claude-code >/dev/null; }
+          claude --version
+          OUT="$RUNNER_TEMP/claude-execution-output.json"
+          echo "execution_file=$OUT" >> "$GITHUB_OUTPUT"
+          PROMPT="You are the $OS_NAME agent of the Node Manager (Solana devnet) test campaign.
+          You are one of exactly three agents (linux, windows, mac). Never start subagents: the Task and Agent tools are off.
+          Read memory/campaign/AGENT-BRIEF.md first, then memory/campaign/state-$OS_NAME.md and memory/CAMPAIGN.md.
+          Do ONE unit of work, as the brief says, then update your state file, commit to main (pull --rebase first,
+          never force) and exit. Spent so far by this agent: $AGENT_SPENT USD (no cap; still never waste turns).
+          This session was started by: $TRIGGER
+          Extra instruction: $NOTE"
+          set +e
+          claude -p "$PROMPT" --model claude-opus-5-5 --max-turns 80 \
+            --disallowedTools Task,Agent --allowedTools Bash,Read,Edit,Write,Grep,Glob \
+            --output-format json > "$OUT" 2> "$RUNNER_TEMP/claude.err"
+          rc=$?
+          set -e
+          node -e "
+            const r = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8'));
+            console.log(JSON.stringify({ is_error: r.is_error, subtype: r.subtype, turns: r.num_turns, cost: r.total_cost_usd }));
+            if (r.is_error) process.exit(1);
+          " "$OUT" || { echo "::error::session failed (exit $rc)"; exit 1; }
       - name: Why the session failed
         # Only the error text of a session that failed (the agent's own output stays hidden on this public repo).
         if: failure() && steps.budget.outputs.go == 'true'
