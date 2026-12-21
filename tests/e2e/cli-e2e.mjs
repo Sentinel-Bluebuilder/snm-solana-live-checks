@@ -52,6 +52,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import process from 'node:process';
+import { discoverEndpoint as sharedEndpoint } from '../../scripts/e2e/nm032/nm032-cli.mjs';
 
 // ─── config ───
 
@@ -443,16 +444,10 @@ async function saveState(state) {
 
 // ─── endpoint discovery ───
 
+// One discovery for every test script (nm032-cli.mjs): XDG_CONFIG_HOME and the packaged folder name included, so a CI
+// profile is found (lanes.yml 12-21: a fixed ~/.config path aborted the run before P0).
 async function discoverEndpoint() {
-  if (process.env.SENTINEL_NODE_MANAGER_CLI_ENDPOINT) return process.env.SENTINEL_NODE_MANAGER_CLI_ENDPOINT;
-  const dir =
-    process.platform === 'win32'
-      ? path.join(process.env.APPDATA || os.homedir(), 'sentinel-node-manager-solana')
-      : process.platform === 'darwin'
-        ? path.join(os.homedir(), 'Library', 'Application Support', 'sentinel-node-manager-solana')
-        : path.join(os.homedir(), '.config', 'sentinel-node-manager-solana');
-  const d = JSON.parse(await fs.readFile(path.join(dir, 'cli-endpoint.json'), 'utf8'));
-  return d.endpoint;
+  return sharedEndpoint();
 }
 
 // ─── phases ───
@@ -1364,7 +1359,8 @@ async function finish(state, wallet) {
 
 async function report() {
   phase('P14 report');
-  await check('system.exportDiagnostics', async () => {
+  // A run that never reached the app still writes its report (the abort is the result), without a second error.
+  if (cli) await check('system.exportDiagnostics', async () => {
     const r = await call('system.exportDiagnostics', 60_000);
     assert(r.ok, r.error);
     return r.path;
@@ -1391,7 +1387,7 @@ async function report() {
   await fs.writeFile(`${base}.md`, md);
   console.log(`\n\x1b[1mRESULT: ${pass} pass · ${fail} fail · ${skip} skip\x1b[0m   report: ${base}.md`);
   console.log(rpcLine);
-  cli.close();
+  cli?.close();
   process.exitCode = fail ? 1 : 0;
 }
 
