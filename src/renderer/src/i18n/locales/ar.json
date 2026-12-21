@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "الخيار التقليدي، يعمل في كل مكان تقريبًا.",
   "QUIC; built for lossy, long links.": "QUIC؛ مصمم للروابط الطويلة كثيرة الفقد.",
   "Main protocol": "البروتوكول الرئيسي",
-  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "تقدّم عقدتك كل بروتوكول تختاره. التطبيقات القديمة تتصل بالبروتوكول الرئيسي فقط، فاجعله الذي يصل إليه معظم مستخدميك.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "تقدّم عقدتك كل بروتوكول تختاره بضمان واحد، وتنشرها كلها على السلسلة. البروتوكول الرئيسي هو الذي تعلنه العقدة نوعًا لها. التطبيقات التي تقرأ هذا النوع فقط (عملاء dVPN القديمة) تتصل به وحده، والتطبيقات الأحدث تستطيع استخدام أي بروتوكول اخترته. إذا اخترت بروتوكولًا واحدًا، فهو البروتوكول الرئيسي.",
   "VPN protocols": "بروتوكولات VPN",
   "VPN protocol": "بروتوكول VPN",
   "one or more, one bond for all": "واحد أو أكثر، بضمان واحد للجميع",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "بدأت العقدة للتو. تستجيب عادة خلال دقيقتين.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker لا يعمل على هذا الحاسوب، لذلك العقدة متوقفة. شغّل Docker وستعود العقدة تلقائيًا.",
   "{computer} Press Restart to run it again.": "{computer} اضغط «إعادة تشغيل» لتعمل مجددًا.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker لا يعمل على {label}. شغّله على الخادم (sudo systemctl start docker) ثم حاول مرة أخرى.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "يقوم {label} بتثبيت تحديثات النظام، لذا لا يمكن تثبيت Docker بعد. انتظر بضع دقائق ثم حاول مرة أخرى."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة."
 }

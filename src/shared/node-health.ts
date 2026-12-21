@@ -69,15 +69,6 @@ export function keepDeployVerification(status: NodeLiveStatus, verification?: De
 /** A node answers within about two minutes of starting; past five, "Starting" would mislead. */
 export const STARTING_GRACE_MS = 5 * 60_000;
 
-/**
- * How old a chain read the background node check may use. A node that is starting waits for its own listing, which the
- * daemon sends within seconds: a reused read still says "not listed" and kept it "loading" for one hidden period, 5 min
- * (phase 4b-A, A2). Those nodes are few and read the chain every round; the rest at the round pace plus a minute.
- */
-export function pollChainAgeMs(status: string, roundAgeMs: number): number {
-  return status === 'loading' ? 0 : roundAgeMs + 60_000;
-}
-
 function justStarted(startedAt: string | undefined, now: number): boolean {
   const t = startedAt ? Date.parse(startedAt) : NaN;
   return Number.isFinite(t) && now >= t && now - t < STARTING_GRACE_MS;

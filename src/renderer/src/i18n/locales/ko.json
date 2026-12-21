@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "전통적인 방식. 거의 어디서나 작동합니다.",
   "QUIC; built for lossy, long links.": "QUIC. 손실이 많고 먼 회선에 적합합니다.",
   "Main protocol": "기본 프로토콜",
-  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "노드는 선택한 모든 프로토콜을 제공합니다. 이전 앱은 기본 프로토콜로만 연결하므로, 대부분의 사용자가 접속할 수 있는 것을 기본으로 하세요.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "노드는 선택한 모든 프로토콜을 하나의 본드로 제공하고 모두 체인에 게시합니다. 기본 프로토콜은 노드가 자신의 유형으로 알리는 프로토콜입니다. 그것만 읽는 앱(이전 dVPN 클라이언트)은 기본 프로토콜로만 연결하고, 최신 앱은 선택한 어떤 프로토콜이든 쓸 수 있습니다. 프로토콜을 하나만 선택하면 그것이 기본 프로토콜입니다.",
   "VPN protocols": "VPN 프로토콜",
   "VPN protocol": "VPN 프로토콜",
   "one or more, one bond for all": "하나 이상, 보증금은 하나로 공통",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "노드가 방금 시작되었습니다. 보통 2분 안에 응답합니다.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "이 컴퓨터에서 Docker가 실행되고 있지 않아 노드가 꺼져 있습니다. Docker를 시작하면 노드가 스스로 돌아옵니다.",
   "{computer} Press Restart to run it again.": "{computer} 다시 실행하려면 다시 시작을 누르세요.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label}에서 Docker가 실행되고 있지 않습니다. 서버에서 시작한 후(sudo systemctl start docker) 다시 시도하세요.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label}에서 시스템 업데이트를 설치하는 중이라 아직 Docker를 설치할 수 없습니다. 몇 분 기다린 후 다시 시도하세요."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}은(는) 켜져 있지만 이 노드가 응답하지 않습니다. 노드를 다시 시작하거나 포트가 열려 있는지 확인하세요."
 }

@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "Классика, работает почти везде.",
   "QUIC; built for lossy, long links.": "QUIC; для длинных каналов с потерями.",
   "Main protocol": "Основной протокол",
-  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "Ваш узел предлагает каждый выбранный протокол. Старые приложения подключаются только через основной: сделайте основным тот, что доступен большинству ваших пользователей.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "Ваш узел предлагает каждый отмеченный протокол под одним залогом и публикует их все в блокчейне. Основной протокол — тот, который узел сообщает как свой тип. Приложения, читающие только его (старые клиенты dVPN), подключаются только через него; новые приложения могут использовать любой отмеченный протокол. Если отмечен один протокол, он и есть основной.",
   "VPN protocols": "Протоколы VPN",
   "VPN protocol": "Протокол VPN",
   "one or more, one bond for all": "один или несколько, один залог на все",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "Нода только что запущена. Обычно она отвечает в течение двух минут.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker на этом компьютере не запущен, поэтому нода выключена. Запустите Docker, и нода вернётся сама.",
   "{computer} Press Restart to run it again.": "{computer} Нажмите «Перезапустить», чтобы включить её снова.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker не запущен на {label}. Запустите его на сервере (sudo systemctl start docker) и повторите попытку.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} устанавливает системные обновления, поэтому Docker пока нельзя установить. Подождите несколько минут и повторите попытку."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} работает, но эта нода не отвечает. Перезапустите ноду или проверьте, открыты ли её порты."
 }

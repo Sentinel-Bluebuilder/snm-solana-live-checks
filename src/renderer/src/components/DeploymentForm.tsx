@@ -87,7 +87,7 @@ export const PROTOCOL_OPTIONS: ProtocolOption[] = [
 /** Every protocol, WireGuard (the main one) first: what the deploy screens tick by default (owner 12-21). */
 /** Hover text for the "?" next to Main protocol (owner 12-21: no line of text beside the list). */
 const MAIN_PROTOCOL_TIP = msg(
-  'Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.',
+  'Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.',
 );
 
 export const ALL_PROTOCOLS: VpnServiceType[] = PROTOCOL_OPTIONS.map((option) => option.id);

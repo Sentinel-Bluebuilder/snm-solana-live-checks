@@ -372,7 +372,6 @@ function udpFree(port: number): Promise<boolean> {
 
 /** The shell of a server without Docker (reinstalled, say): no node container can run there. */
 const NO_DOCKER = /docker: (command )?not found/i;
-const DOCKER_STOPPED = /Cannot connect to the Docker daemon|Is the docker daemon running\?/i;
 
 class RemoteRuntime implements NodeRuntime {
   readonly kind = 'remote' as const;
@@ -440,12 +439,6 @@ class RemoteRuntime implements NodeRuntime {
       log.warn('server disk full', { host: this.label, command: command.slice(0, 200), output: `${r.stdout}${r.stderr}`.slice(-300) });
       throw new Error(`${this.label} is out of disk space. Free some space on the server (old Docker images, logs) and try again.`);
     }
-    // Docker installed but stopped: every docker command says so in Docker's words, which name a socket and not what
-    // to do (phase 4b-B, B1). Said once here, for Stop, Restart, Remove, status and deploy alike.
-    if (r.code !== 0 && DOCKER_STOPPED.test(`${r.stdout}${r.stderr}`)) {
-      log.warn('server docker stopped', { host: this.label, command: command.slice(0, 200) });
-      throw new Error(`Docker is not running on ${this.label}. Start it on the server (sudo systemctl start docker) and try again.`);
-    }
     return { exitCode: r.code, output: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr };
   }
 
@@ -490,11 +483,6 @@ class RemoteRuntime implements NodeRuntime {
       900_000,
       { onLog },
     );
-    // A fresh server runs its automatic updates for the first minutes and holds the package lock (phase 4b-B, B5).
-    if (r.exitCode !== 0 && /Could not get lock|Unable to acquire the dpkg|dpkg was interrupted/i.test(r.output)) {
-      log.warn('server package manager busy', { host: this.label, output: r.output.trim().slice(-300) });
-      throw new Error(`${this.label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.`);
-    }
     if (r.exitCode !== 0) throw new Error(`Docker install failed: ${r.output.trim().slice(-400)}`);
   }
 

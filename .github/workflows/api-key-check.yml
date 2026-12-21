@@ -1,11 +1,19 @@
 name: API key check
 # Says whether the ANTHROPIC_API_KEY secret is accepted, and as what, without printing it: one free call
 # (GET /v1/models) with the key as an API key, then as a sign-in token. Prints only status codes and error types.
+# resume=true (after a new key or credit): if the key works, clear memory/campaign/PAUSED.md in the private repo and
+# start one session per agent whose last NEXT: is continue or run. Nothing else is needed to resume.
 on:
   workflow_dispatch:
+    inputs:
+      resume:
+        description: Clear the agents' pause and start the waiting ones, if the key works
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   check:
@@ -43,4 +51,37 @@ jobs:
           for m in claude-opus-5-5 claude-sonnet-5-5; do
             claude -p "Say ok." --model "$m" --max-turns 1 --output-format json > /tmp/c.json 2>/tmp/c.err; rc=$?
             echo "claude -p $m -> exit $rc $(jq -c '{is_error, result: (.result|tostring|.[0:200]), cost: .total_cost_usd}' /tmp/c.json 2>/dev/null) $(head -c 300 /tmp/c.err)"
+          done
+      - name: Resume the agents
+        if: inputs.resume
+        env:
+          K: ${{ secrets.ANTHROPIC_API_KEY }}
+          BOT: ${{ secrets.CAMPAIGN_BOT_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=$(curl -s -o /tmp/p.json -w '%{http_code}' https://api.anthropic.com/v1/messages -H "x-api-key: $K" \
+            -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+            -d '{"model":"claude-opus-5-5","max_tokens":4,"messages":[{"role":"user","content":"ok"}]}')
+          if [ "$code" != 200 ]; then
+            echo "::error::the key still fails (HTTP $code $(jq -c '.error.type' /tmp/p.json 2>/dev/null)): agents stay paused"; exit 1
+          fi
+          git clone -q --depth 20 "https://x-access-token:$BOT@github.com/Sentinel-Bluebuilder/sentinel-node-manager-solana.git" priv
+          cd priv
+          git config user.name Sentinel-Bluebuilder
+          git config user.email Sentinel-Bluebuilder@users.noreply.github.com
+          if [ -f memory/campaign/PAUSED.md ]; then
+            git rm -q memory/campaign/PAUSED.md
+            git commit -q -m "campaign: agents resumed (key works)"
+            for i in 1 2 3; do git pull -q --rebase origin main && git push -q origin HEAD:main && break; sleep 5; done
+            echo "pause cleared"
+          else
+            echo "no pause was set"
+          fi
+          for o in linux windows mac; do
+            s="memory/campaign/state-$o.md"
+            if [ -f "$s" ] && grep -E '^NEXT:' "$s" | tail -1 | grep -qE '^NEXT: (continue|run)'; then
+              gh workflow run campaign-agent.yml --repo "$GITHUB_REPOSITORY" -f os="$o"; echo "started $o"
+            else
+              echo "$o rests (its last NEXT is not continue or run)"
+            fi
           done

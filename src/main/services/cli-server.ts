@@ -36,7 +36,6 @@ import path from 'node:path';
 import os from 'node:os';
 import { IPC, type CliClientKind, type CliServerState, type CliStreamEvent, type WalletState } from '../../shared/types';
 import { log } from './logger';
-import { writeWholeFile } from './atomic-file';
 import { redactPhrases, redactUrlKeys } from './redact-phrase';
 import { runCommand, type RunResult } from './cli-registry';
 import { readStore } from './store';
@@ -134,8 +133,8 @@ function discoveryFile(): string {
 async function writeDiscovery(): Promise<void> {
   if (!endpoint) return;
   const file = discoveryFile();
-  // Whole or not at all: a client that read it mid-write got half a file (macOS CLI run 50877795029, phase 4b).
-  await writeWholeFile(
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(
     file,
     JSON.stringify(
       {
@@ -147,7 +146,7 @@ async function writeDiscovery(): Promise<void> {
       null,
       2,
     ),
-    { mode: 0o600 },
+    { encoding: 'utf8', mode: 0o600 },
   );
   // writeFile mode is only honoured on file *create*; tighten unconditionally.
   if (process.platform !== 'win32') {

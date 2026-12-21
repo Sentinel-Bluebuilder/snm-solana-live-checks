@@ -399,6 +399,11 @@ jobs:
             if [ "$LANE_OS" = windows ]; then base="$(cygpath -u "$APPDATA")"; elif [ "$LANE_OS" = mac ]; then base="$HOME/Library/Application Support"; else base=""; fi
             [ -n "$base" ] && [ -d "$base/$d" ] && dirs+=("$base/$d")
           done
+          # Node containers write root-owned folders under the profile (nodes/<id>/amneziawg): the scan must read them,
+          # or it stops with EACCES and exit 1, read as "a secret found" (eff4 lane 5, run 50877733722). Throwaway runner.
+          if [ "$LANE_OS" != windows ]; then
+            for d in "${dirs[@]}"; do sudo -n chmod -R a+rX "$d" 2>&1 | head -3; done
+          fi
           set +e
           node tools/secrets-scan.mjs "${dirs[@]}" --json "$RUNNER_TEMP/secrets-scan.json" \
             --exclude '(^|/)nodes/[^/]+/((ctl|node)/)?keys/[^/]+\.json$' --exclude '(^|/)nodes/[^/]+/([a-z0-9]+/)?tls\.key$' --exclude '(^|/)[^/]*[Cc]ache[^/]*/' --exclude '(^|/)Crashpad/' \

@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "O clássico, funciona em quase todo lugar.",
   "QUIC; built for lossy, long links.": "QUIC; feito para conexões longas e com perdas.",
   "Main protocol": "Protocolo principal",
-  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "Seu nó oferece cada protocolo escolhido. Apps antigos só se conectam com o principal: use o que a maioria dos seus usuários consegue alcançar.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "Seu nó oferece cada protocolo marcado, com uma única fiança, e publica todos na blockchain. O protocolo principal é o que o nó informa como seu tipo. Apps que leem só esse dado (clientes dVPN antigos) conectam-se apenas com ele; apps mais novos podem usar qualquer protocolo marcado. Com um só protocolo marcado, ele é o principal.",
   "VPN protocols": "Protocolos VPN",
   "VPN protocol": "Protocolo VPN",
   "one or more, one bond for all": "um ou mais, uma só caução para todos",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "O nó acabou de iniciar. Ele costuma responder em até dois minutos.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "O Docker não está em execução neste computador, então o nó está desligado. Inicie o Docker e o nó volta sozinho.",
   "{computer} Press Restart to run it again.": "{computer} Clique em Reiniciar para rodá-lo de novo.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está ligado, mas este nó não responde. Reinicie o nó ou verifique se as portas dele estão abertas.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "O Docker não está em execução em {label}. Inicie-o no servidor (sudo systemctl start docker) e tente novamente.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} está instalando atualizações do sistema, então o Docker ainda não pode ser instalado. Aguarde alguns minutos e tente novamente."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} está ligado, mas este nó não responde. Reinicie o nó ou verifique se as portas dele estão abertas."
 }

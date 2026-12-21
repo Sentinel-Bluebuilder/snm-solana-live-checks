@@ -110,7 +110,7 @@
   "The classic, works almost everywhere.": "گزینه کلاسیک؛ تقریباً همه‌جا کار می‌کند.",
   "QUIC; built for lossy, long links.": "QUIC؛ مناسب خطوط طولانی و پراتلاف.",
   "Main protocol": "پروتکل اصلی",
-  "Your node offers every protocol you choose. Older apps connect only with the main one, so make it the one most of your users can reach.": "گره شما هر پروتکلی را که انتخاب کنید ارائه می‌کند. برنامه‌های قدیمی فقط با پروتکل اصلی وصل می‌شوند، پس پروتکلی را اصلی کنید که بیشتر کاربرانتان به آن دسترسی دارند.",
+  "Your node offers every protocol you tick, on one bond, and lists them all on chain. The main protocol is the one the node reports as its type. Apps that read only that (older dVPN clients) connect with it alone; newer apps can use any protocol you ticked. With one protocol ticked, that one is the main protocol.": "گره شما هر پروتکلی را که تیک بزنید با یک وثیقه ارائه می‌کند و همه را روی زنجیره منتشر می‌کند. پروتکل اصلی همانی است که گره به‌عنوان نوع خود اعلام می‌کند. برنامه‌هایی که فقط همین را می‌خوانند (کلاینت‌های قدیمی dVPN) فقط با آن وصل می‌شوند؛ برنامه‌های جدیدتر می‌توانند از هر پروتکل تیک‌خورده استفاده کنند. با یک پروتکل تیک‌خورده، همان پروتکل اصلی است.",
   "VPN protocols": "پروتکل‌های VPN",
   "VPN protocol": "پروتکل VPN",
   "one or more, one bond for all": "یکی یا بیشتر، با یک وثیقه برای همه",
@@ -3467,7 +3467,5 @@
   "The node just started. It usually answers within two minutes.": "نود تازه شروع شده است. معمولاً ظرف دو دقیقه پاسخ می‌دهد.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker روی این رایانه اجرا نمی‌شود، پس نود خاموش است. Docker را راه‌اندازی کنید تا نود خودش برگردد.",
   "{computer} Press Restart to run it again.": "{computer} برای اجرای دوباره «راه‌اندازی مجدد» را بزنید.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید.",
-  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker روی {label} اجرا نمی‌شود. آن را روی سرور اجرا کنید (sudo systemctl start docker) و دوباره تلاش کنید.",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} در حال نصب به‌روزرسانی‌های سیستم است، بنابراین هنوز نمی‌توان Docker را نصب کرد. چند دقیقه صبر کنید و دوباره تلاش کنید."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید."
 }

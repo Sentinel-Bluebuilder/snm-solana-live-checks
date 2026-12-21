@@ -2,7 +2,7 @@
 // Every request goes through here, so the count does not depend on the app's own counter.
 //   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
 // GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
-// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|none[&scope=app][&times=N] sets a fault (scope=app: the
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|none[&scope=app] sets a fault (scope=app: the
 // Docker containers keep their server). /stats okAt: per source, the time of its last good answer.
 // WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
 // the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
@@ -21,7 +21,6 @@ const credits = (method) => (method === 'getProgramAccounts' || method === 'ws:g
 let stats;
 let fault = 'none';
 let faultScope = 'all';
-let dropSendsLeft = 0;
 let phase = 'start';
 const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
 function reset() {
@@ -121,14 +120,6 @@ async function forward(req, res, body) {
       b.bytes = (b.bytes ?? 0) + text.length;
       b.bytesByMethod ??= {};
       for (const m of methods) b.bytesByMethod[m] = (b.bytesByMethod[m] ?? 0) + Math.round(text.length / methods.length);
-    }
-    if (hit(source) && fault === 'drop-send' && methods.includes('sendTransaction')) {
-      // The transaction reached the chain, but its answer is lost: the caller must find out by itself, never send twice.
-      dropSendsLeft -= 1;
-      console.log(`drop-send: answer of a sent transaction cut (${dropSendsLeft} left)`);
-      if (dropSendsLeft <= 0) fault = 'none';
-      req.socket.destroy();
-      return;
     }
     res.writeHead(r.status, headers);
     res.end(text);
@@ -233,8 +224,6 @@ const server = http.createServer((req, res) => {
   if (url.pathname === '/mode') {
     fault = url.searchParams.get('fail') ?? 'none';
     faultScope = url.searchParams.get('scope') ?? 'all';
-    // drop-send: only the next N sends lose their answer (default 1); then the fault clears itself.
-    dropSendsLeft = Number(url.searchParams.get('times') ?? 1) || 1;
     console.log(`fault ${fault} (${faultScope})`);
     res.end(fault);
     return;
