@@ -41,6 +41,8 @@ async function toastAfter(t, before, title, what, ms = 30000) {
 }
 
 const q = JSON.stringify;
+// The name inside the row's open button: the button's own text starts with its icon ligature ("dns").
+const NAME = '.nd-node-open .node-name-label';
 const button = (t, label) => t.page.js(`(() => { const b = [...document.querySelectorAll('main button')]
   .filter((e) => e.getClientRects().length).find((e) => e.textContent.replace(/\\s+/g, ' ').trim().endsWith(${q(label)}));
   return b ? { disabled: b.disabled } : null; })()`);
@@ -50,8 +52,8 @@ async function openNode(t, node) {
   await t.click('My Nodes', { sel: '.nav-item' });
   await t.until(`[...document.querySelectorAll('main button')].some((b) => b.textContent.trim() === 'Refresh' && !b.disabled)`, 'My Nodes Refresh', 30000);
   await t.click('Refresh', { within: 'main', exact: true });
-  await t.until(`[...document.querySelectorAll('.nd-node-open')].some((b) => b.textContent.trim() === ${q(node.moniker)})`, `${node.moniker} on My Nodes`, 30000);
-  await t.click(node.moniker, { sel: '.nd-node-open', exact: true });
+  await t.until(`[...document.querySelectorAll(${q(NAME)})].some((b) => b.textContent.trim() === ${q(node.moniker)})`, `${node.moniker} on My Nodes`, 30000);
+  await t.click(node.moniker, { sel: NAME, exact: true });
   await t.until(`!!document.querySelector('.workspace-head')`, `the node page of ${node.moniker}`, 20000);
 }
 
@@ -73,7 +75,7 @@ export async function run(t, ctx) {
   // Sample nodes the user can see on My Nodes page 1, by unique name, none being removed.
   await t.click('My Nodes', { sel: '.nav-item' });
   await t.until(`document.querySelectorAll('.nd-node-open').length > 0`, 'sample nodes on My Nodes', 30000);
-  const shown = await t.page.js(`[...document.querySelectorAll('.nd-node-open')].map((b) => b.textContent.trim())`);
+  const shown = await t.page.js(`[...document.querySelectorAll(${q(NAME)})].map((b) => b.textContent.trim())`);
   const all = await t.page.js('window.api.nodes.list()', 15000);
   const unique = all.filter((n) => !n.removalStage && shown.includes(n.moniker) && all.filter((m) => m.moniker === n.moniker).length === 1);
   const remote = unique.filter((n) => n.target === 'remote' && n.host);

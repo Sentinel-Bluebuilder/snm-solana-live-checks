@@ -116,7 +116,7 @@ async function deployOne() {
   const moniker = `cl${LANE}-${deploys}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
     `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
-      `--host ${PUBLIC_IP} --skip-port-check --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
     120_000,
   );
   deploys += 1;
@@ -290,12 +290,14 @@ async function sameMoney(before, what) {
   assert(Math.abs(after.sol - before.sol) < 0.001 && Math.abs(after.dvpn - before.dvpn) < 0.5,
     `${what} moved money: ${before.sol} SOL ${before.dvpn} tDVPN → ${after.sol} SOL ${after.dvpn} tDVPN`);
 }
+// --remember as the deploy screens do by default (8ca2df7): without it every app kill left each node waiting for a
+// Reconnect, and every later restart/stop/session/price round on it failed (rc2 lanes 2 and 9).
 async function startSpareDeploy(tag) {
   const port = BASE_PORT + 10 * portSlot++;
   const moniker = `cl${LANE}-${tag}-${Date.now().toString(36).slice(-4)}`;
   const started = await call(
     `deploy.start --target remote --moniker ${moniker} --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard --port ${port} ` +
-      `--host ${PUBLIC_IP} --skip-port-check --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
+      `--host ${PUBLIC_IP} --skip-port-check --remember --ssh-host 127.0.0.1 --ssh-user ${SSH_USER} --ssh-port 22 --ssh-key-file "${SSH_KEY}"`,
     120_000,
   );
   const st = await call(`deploy.status ${started.jobId}`).catch(() => null);
