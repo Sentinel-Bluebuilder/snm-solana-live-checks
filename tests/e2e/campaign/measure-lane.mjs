@@ -65,6 +65,8 @@ const PROFILE = opt('profile');
 const WINDOW_CMD = opt('window-cmd');
 const APP_LOG = opt('app-log');
 const SOAK_MIN = Number(opt('soak-min', '240'));
+/** Mac: the proxy sees the app from this address and every container from the VM's (node and client together). */
+const APP_SOURCE = opt('app-source', '');
 const HIDDEN_MIN = Number(opt('hidden-min', '20'));
 const HISTORY_SESSIONS = Number(opt('history-sessions', '15'));
 if (!['one', 'full', 'history', 'upgrade', 'soak'].includes(VARIANT)) {
@@ -308,10 +310,10 @@ async function crash(err) {
 
 // ─── Run ───
 const container = (ip) => /^172\.17\.0\.(?!1$)\d+$/.test(ip);
-/** app / node / client, from the proxy's source address. */
-const kindOf = (ip) => (!container(ip) ? 'app' : /^sentinel-sol-/.test(who[ip] ?? '') ? 'node' : 'client');
+/** app / node / client from the proxy's source address; on a Mac, vm (node and client behind the VM's address). */
+const kindOf = (ip) => (APP_SOURCE ? (ip === APP_SOURCE ? 'app' : 'vm') : !container(ip) ? 'app' : /^sentinel-sol-/.test(who[ip] ?? '') ? 'node' : 'client');
 function bySourceKind(bySource = {}) {
-  const out = { app: { calls: 0, refused: 0 }, node: { calls: 0, refused: 0 }, client: { calls: 0, refused: 0 } };
+  const out = { app: { calls: 0, refused: 0 }, node: { calls: 0, refused: 0 }, client: { calls: 0, refused: 0 }, vm: { calls: 0, refused: 0 } };
   for (const [ip, c] of Object.entries(bySource)) {
     out[kindOf(ip)].calls += c.calls;
     out[kindOf(ip)].refused += c.refused;

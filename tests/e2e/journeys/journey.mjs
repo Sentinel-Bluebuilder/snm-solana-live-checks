@@ -67,6 +67,27 @@ const CHECK_SOURCE = `(() => {
     // Past the window edge inside a box the user can scroll sideways (a wide table): reachable, not lost.
     else if ((r.right > vw + 1 || r.left < -1) && !scrollsX(e)) out.push({ rule: 'TEXT-OFF-SCREEN', el: name(e), text: text(e), detail: 'x ' + Math.round(r.left) + '..' + Math.round(r.right) + ' of ' + vw });
   }
+  // 4. Every control a user can see must be on top at its centre: a click there must reach it, not a toast,
+  //    overlay or stray box (12-21: toasts covered the header buttons). With a dialog open only its controls count
+  //    (its backdrop covers the rest on purpose). Allowed on top: an open tooltip, a sticky header the user scrolled
+  //    the control under, a label that wraps the control.
+  const CONTROLS = 'button, input, select, textarea, a[href], [role=button], [role=tab], [role=checkbox], [role=switch]';
+  const scope = dialogs.length ? root : document.body;
+  const inView = (e, x, y) => { if (x < 0 || y < 0 || x >= vw || y >= vh) return false;
+    for (let a = e.parentElement; a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a); if (!clips(cs, 'y') && !['auto', 'scroll', 'overlay'].includes(cs.overflowY)) continue;
+      const ar = a.getBoundingClientRect(); if (x < ar.left || x > ar.right || y < ar.top || y > ar.bottom) return false; }
+    return true; };
+  const allowedOnTop = (top, c) => c.contains(top) || (top.tagName === 'LABEL' && top.contains(c)) ||
+    !!top.closest('[role=tooltip], .info-tip-bubble') ||
+    (() => { for (let a = top; a && a !== document.body; a = a.parentElement) if (getComputedStyle(a).position === 'sticky') return true; return false; })();
+  for (const c of scope.querySelectorAll(CONTROLS)) {
+    if (!shown(c) || c.disabled || c.closest('[aria-hidden=true], [inert]')) continue;
+    const r = c.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (!inView(c, x, y)) continue;
+    const top = document.elementFromPoint(x, y);
+    if (top && !allowedOnTop(top, c)) out.push({ rule: 'COVERED', el: name(c), text: text(c), detail: 'under ' + name(top) + (text(top) ? ' "' + text(top).slice(0, 30) + '"' : '') });
+  }
   const seen = new Set();
   return out.filter((p) => { const k = p.rule + p.el + p.text; if (seen.has(k)) return false; seen.add(k); return true; });
 })()`;
@@ -257,12 +278,14 @@ export function journey({ page, outDir, size }) {
       const plant = `(() => { const d = document.createElement('div'); d.id = 'journey-control'; d.setAttribute('role', 'dialog');
         d.style.cssText = 'position:fixed;left:10px;top:10px;width:200px;height:120px;overflow:hidden;z-index:99999;background:#000';
         d.innerHTML = '<p style="white-space:nowrap;overflow:hidden;width:60px">a long unbroken name that does not fit</p>'
+          + '<button id="journey-covered" class="btn" style="position:absolute;left:4px;top:40px">Covered</button>'
+          + '<div style="position:absolute;left:0;top:30px;width:150px;height:40px;background:#300"></div>'
           + '<div style="height:300px"></div><button class="btn btn-primary">Confirm</button>';
         document.body.appendChild(d); })()`;
       await page.js(plant);
       try {
         const got = new Set((await page.js(CHECK_SOURCE, 20000)).map((p) => p.rule));
-        const want = ['PRIMARY-CLIPPED', 'CONTENT-CUT', 'TEXT-CLIPPED'];
+        const want = ['PRIMARY-CLIPPED', 'CONTENT-CUT', 'TEXT-CLIPPED', 'COVERED'];
         const missing = want.filter((r) => !got.has(r));
         console.log(`${missing.length ? 'FAIL' : 'ok  '}  ${size}  self-test: planted defects ${missing.length ? 'missed ' + missing.join(', ') : 'all flagged'}`);
         if (missing.length) throw new Error('DOM checks missed planted ' + missing.join(', '));
