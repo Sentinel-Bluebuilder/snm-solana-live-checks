@@ -91,6 +91,122 @@ jobs:
           tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
           tail -n 60 "$APPDATA/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"
 
+  # Mac leg: the released v0.3.x dmg dragged to /Applications, then this tree's dmg replacing it (what a person does;
+  # the app is unsigned, so there is no in-place updater). The new build's code differs, so macOS asks once for the
+  # keychain password before the app may open its key (safeStorage): the job answers "Always Allow" like a person
+  # would, in a throwaway keychain with a known password (the runner's login password is not known), and checks that
+  # the prompt came once and not again on the next start. Then the app goes to the Trash: data kept.
+  mac:
+    name: update from ${{ matrix.from }} (mac dmg)
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        from: ${{ fromJSON(inputs.from) }}
+    env:
+      NEW_VERSION: 0.4.0-rc.ci
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      APP: /Applications/Sentinel Node Manager Solana.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build this tree's dmg (x64, as shipped, version 0.4.0-rc.ci)
+        run: |
+          npm ci || { sleep 20; npm ci; }
+          npx --no-install install-electron --no || { sleep 20; npx --no-install install-electron --no; }
+          npm run build
+          npx --no-install electron-builder --mac dmg --x64 --publish never -c.extraMetadata.version="$NEW_VERSION"
+          cp release/*-mac-x64.dmg "$RUNNER_TEMP/new.dmg"
+      - name: Download the released ${{ matrix.from }} dmg and check its sum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/old" && cd "$RUNNER_TEMP/old"
+          gh release download "${{ matrix.from }}" --repo Sentinel-Bluebuilder/sentinel-solana-node-manager -p '*-mac-x64.dmg' -p SHA256SUMS
+          grep -- '-mac-x64.dmg' SHA256SUMS | shasum -a 256 -c -
+          mv ./*-mac-x64.dmg "$RUNNER_TEMP/old.dmg"
+      - name: A keychain with a known password
+        run: |
+          security create-keychain -p ci-kc snm-update.keychain
+          security set-keychain-settings snm-update.keychain
+          security unlock-keychain -p ci-kc snm-update.keychain
+          security list-keychains -d user -s snm-update.keychain $(security list-keychains -d user | tr -d '"')
+          security default-keychain -s snm-update.keychain
+      - name: Install ${{ matrix.from }} from its dmg and fill it with data
+        run: |
+          install_dmg() {
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$1"
+            rm -rf "$APP"   # Finder's "Replace"
+            ditto "$RUNNER_TEMP/dmg/$(basename "$APP")" "$APP"
+            hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          }
+          declare -f install_dmg > "$RUNNER_TEMP/install_dmg.sh"
+          install_dmg "$RUNNER_TEMP/old.dmg"
+          echo "installed $(defaults read "$APP/Contents/Info" CFBundleShortVersionString)"
+          node tests/e2e/campaign/update-over-data.mjs --phase seed --app "$APP/Contents/MacOS/Sentinel Node Manager Solana" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-seed.log"
+          security find-generic-password -s 'sentinel-node-manager-solana Safe Storage' snm-update.keychain > /dev/null
+      - name: Replace it with this tree's dmg, allow the keychain once, check the data
+        run: |
+          source "$RUNNER_TEMP/install_dmg.sh"
+          install_dmg "$RUNNER_TEMP/new.dmg"
+          V=$(defaults read "$APP/Contents/Info" CFBundleShortVersionString); echo "installed $V"
+          [ "$V" = "$NEW_VERSION" ] || { echo "FAIL the bundle is $V"; exit 1; }
+          EXE="$APP/Contents/MacOS/Sentinel Node Manager Solana"
+          # macOS's keychain prompt, answered as a person would: the password, then "Always Allow".
+          allow() {
+            for i in $(seq 1 120); do
+              if osascript -e 'tell application "System Events" to exists window 1 of process "SecurityAgent"' 2>/dev/null | grep -q true; then
+                sleep 1
+                osascript -e 'tell application "System Events" to tell process "SecurityAgent"' -e 'set frontmost to true' \
+                  -e 'set focused of text field 1 of window 1 to true' -e 'keystroke "ci-kc"' -e 'delay 0.5' \
+                  -e 'click button "Always Allow" of window 1' -e 'end tell'
+                echo asked > "$RUNNER_TEMP/keychain-asked"; return 0
+              fi
+              sleep 1
+            done
+          }
+          allow & ALLOW=$!
+          bad=0
+          node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-verify.log" --expect-version "$NEW_VERSION" || bad=1
+          kill "$ALLOW" 2>/dev/null || echo "the prompt helper had ended"
+          if [ -e "$RUNNER_TEMP/keychain-asked" ]; then echo "PASS macOS asked once for the keychain (unsigned update, expected)"; else echo "NOTE macOS did not ask for the keychain"; fi
+          # Second start: "Always Allow" must hold, no prompt again.
+          rm -f "$RUNNER_TEMP/keychain-asked"
+          allow & ALLOW=$!
+          node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/seed.json" --log "$RUNNER_TEMP/app-verify2.log" --expect-version "$NEW_VERSION" || bad=1
+          kill "$ALLOW" 2>/dev/null || echo "the prompt helper had ended"
+          if [ -e "$RUNNER_TEMP/keychain-asked" ]; then echo "FAIL macOS asked for the keychain again after Always Allow"; bad=1; else echo "PASS no keychain prompt on the next start"; fi
+          exit $bad
+      - name: Move the app to the Trash
+        run: |
+          DATA="$HOME/Library/Application Support/sentinel-node-manager-solana"
+          rm -rf "$APP"
+          sleep 2
+          bad=0
+          if [ -e "$APP" ]; then echo "FAIL app still in /Applications"; bad=1; else echo "PASS app removed"; fi
+          if pgrep -fl 'Sentinel Node Manager Solana'; then echo "FAIL something still running"; bad=1; else echo "PASS nothing left running"; fi
+          if [ -e "$DATA/wallet.secret" ] && [ -e "$DATA/store.json" ]; then echo "PASS wallet and store kept"; else echo "FAIL wallet or store gone"; bad=1; fi
+          exit $bad
+      - name: App logs
+        if: failure()
+        run: |
+          screencapture -x "$RUNNER_TEMP/screen.png" || echo "no screenshot"
+          tail -n 40 "$RUNNER_TEMP"/app-*.log 2>/dev/null || echo "no app output"
+          tail -n 60 "$HOME/Library/Application Support/sentinel-node-manager-solana/logs/app.log" 2>/dev/null || echo "no app.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: install-update-mac-${{ matrix.from }}
+          path: ${{ runner.temp }}/screen.png
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Linux leg: the released .deb (apt upgrade, as a user would) and AppImage (the file replaced, as the updater does).
   # This tree is packaged as 0.4.0-rc.ci so apt sees a real upgrade over 0.3.x. The deb runs as shipped (its
   # chrome-sandbox); the AppImage runs with --no-sandbox, as Ubuntu 24.04's userns rule makes its users do.
