@@ -3467,5 +3467,7 @@
   "The node just started. It usually answers within two minutes.": "نود تازه شروع شده است. معمولاً ظرف دو دقیقه پاسخ می‌دهد.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker روی این رایانه اجرا نمی‌شود، پس نود خاموش است. Docker را راه‌اندازی کنید تا نود خودش برگردد.",
   "{computer} Press Restart to run it again.": "{computer} برای اجرای دوباره «راه‌اندازی مجدد» را بزنید.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} روشن است، اما این نود پاسخ نمی‌دهد. نود را دوباره راه‌اندازی کنید یا باز بودن پورت‌هایش را بررسی کنید.",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker روی {label} اجرا نمی‌شود. آن را روی سرور اجرا کنید (sudo systemctl start docker) و دوباره تلاش کنید.",
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} در حال نصب به‌روزرسانی‌های سیستم است، بنابراین هنوز نمی‌توان Docker را نصب کرد. چند دقیقه صبر کنید و دوباره تلاش کنید."
 }

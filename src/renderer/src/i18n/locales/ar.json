@@ -3467,5 +3467,7 @@
   "The node just started. It usually answers within two minutes.": "بدأت العقدة للتو. تستجيب عادة خلال دقيقتين.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker لا يعمل على هذا الحاسوب، لذلك العقدة متوقفة. شغّل Docker وستعود العقدة تلقائيًا.",
   "{computer} Press Restart to run it again.": "{computer} اضغط «إعادة تشغيل» لتعمل مجددًا.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} يعمل لكن هذه العقدة لا تستجيب. أعد تشغيل العقدة أو تحقق من أن منافذها مفتوحة.",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker لا يعمل على {label}. شغّله على الخادم (sudo systemctl start docker) ثم حاول مرة أخرى.",
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "يقوم {label} بتثبيت تحديثات النظام، لذا لا يمكن تثبيت Docker بعد. انتظر بضع دقائق ثم حاول مرة أخرى."
 }

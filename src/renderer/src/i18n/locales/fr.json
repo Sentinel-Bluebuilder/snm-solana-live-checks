@@ -3467,5 +3467,7 @@
   "The node just started. It usually answers within two minutes.": "Le nœud vient de démarrer. Il répond en général en moins de deux minutes.",
   "Docker is not running on this computer, so the node is off. Start Docker and the node comes back by itself.": "Docker ne tourne pas sur cet ordinateur, le nœud est donc arrêté. Démarrez Docker et le nœud revient tout seul.",
   "{computer} Press Restart to run it again.": "{computer} Cliquez sur Redémarrer pour le relancer.",
-  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} est allumé, mais ce nœud ne répond pas. Redémarrez le nœud ou vérifiez que ses ports sont ouverts."
+  "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server} est allumé, mais ce nœud ne répond pas. Redémarrez le nœud ou vérifiez que ses ports sont ouverts.",
+  "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "Docker n'est pas en cours d'exécution sur {label}. Démarrez-le sur le serveur (sudo systemctl start docker) puis réessayez.",
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} installe des mises à jour système, Docker ne peut donc pas encore être installé. Patientez quelques minutes puis réessayez."
 }
