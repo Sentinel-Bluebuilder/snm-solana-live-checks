@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "فشل نشر المواصفات: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "لا تقدّم {moniker} ‏{service}؛ بل تقدّم {join}.",
   "The node is not listed on chain, so a client cannot discover it.": "العقدة غير مُدرجة على السلسلة فلا يستطيع العميل اكتشافها.",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "تحتاج جلسة الاختبار إلى {escrow} tDVPN (تُحجز أثناء الجلسة ويعود الجزء غير المستخدم) و{minSol} SOL لقناتها ورسومها. في محفظتك {dvpn} tDVPN و{sol} SOL. أضف رصيدًا ثم اختبر مجددًا؛ لم يُنفق شيء.",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "لا يستطيع هذا الجهاز الوصول إلى {uri} (عنوان URI العام للعقدة). افتح منافذ TCP وUDP ‏{port}–{node} في جداري حماية المضيف والسحابة؛ والعقدة نفسها سليمة إذا نجح الاختبار على المضيف.",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "توقف عميل الاختبار قبل أن ينتهي. ابدأ الاختبار مجددًا؛ وإذا تكرر ذلك فقد تكون ذاكرة الحاسوب غير كافية.",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "عبر النفق {downloadedBytes} بايت فقط من {TEST_BYTES}.",

@@ -15,7 +15,11 @@ vi.mock('../../src/main/services/store', () => ({ readStore: async () => ({ wall
 vi.mock('../../src/main/services/events', () => ({ addEvent: async () => undefined }));
 vi.mock('../../src/main/services/wallet', async () => {
   const { Keypair } = await import('@solana/web3.js');
-  return { appKeypair: async () => Keypair.generate() };
+  return {
+    appKeypair: async () => Keypair.generate(),
+    // Enough to pay the escrow: the test is about the client's files.
+    fetchBalances: async () => ({ sol: 1, lamports: 1_000_000_000, dvpn: 5, dvpnBase: 5_000_000n, hasTokenAccount: true }),
+  };
 });
 vi.mock('../../src/main/services/solana-client', () => ({ pickRPC: async () => 'https://devnet.example/?api-key=SECRET' }));
 vi.mock('../../src/main/services/cli-probe', () => ({ cliLayoutOf: async () => 'current' }));

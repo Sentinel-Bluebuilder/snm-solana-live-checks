@@ -62,7 +62,8 @@ const TX_GAP_MS = 7_000;
 const VOID_RE = /\b429\b|Too Many Requests|\b50[234]\b|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed|socket hang up/i;
 // The app rightly refuses a deploy once the lane's money sits in bonds that unlock an hour after removal, which the
 // campaign does not wait for (owner rule 12-21): that round is VOID with the reason, not a product FAIL (rc1 lane 9).
-const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to start a node/;
+// The same for a test session's escrow (rc8 run 50947100372): node-test.ts refuses it plainly before any client runs.
+const BUDGET_RE = /Your wallet needs at least [\d.]+ SOL and [\d.]+ tDVPN to start a node|A test session needs [\d.]+ tDVPN .* and [\d.]+ SOL for its channel/;
 
 // ─── Small helpers ───
 let cli;
@@ -1510,6 +1511,11 @@ const canDeploy = async () => {
   const w = await call('wallet.refreshBalance').catch(() => null);
   return !!w && (w.balanceSOL ?? 0) >= 0.07 && (w.balanceDVPN ?? 0) >= 1.05;
 };
+// A test session holds 0.2 tDVPN escrow and needs 0.01 SOL (node-test.ts); a little over, for the fees of the round.
+const canTest = async () => {
+  const w = await call('wallet.refreshBalance');
+  return (w?.balanceSOL ?? 0) >= 0.012 && (w?.balanceDVPN ?? 0) >= 0.21;
+};
 let outOfMoney = false;
 for (let n = 1; n <= ROUNDS && left() > 25; n++) {
   if (!live.length) {
@@ -1526,7 +1532,8 @@ for (let n = 1; n <= ROUNDS && left() > 25; n++) {
     continue;
   }
   // A deploy round the lane cannot pay for becomes a free one (rc3: 48 VOID rounds refused for money).
-  const kind = await pickRound(DRAW, pick, canDeploy);
+  // So does a session round once the lane's tDVPN is in bonds (rc8: 21 session rounds failed on money).
+  const kind = await pickRound(DRAW, pick, canDeploy, canTest);
   if (!kind) {
     outOfMoney = true;
     console.log(`lane ${LANE}: only paid rounds asked for (--menu) and no money for one: rounds end at ${n - 1}`);

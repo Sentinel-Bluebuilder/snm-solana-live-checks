@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "规格发布失败：{moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker} 不提供 {service}，它提供 {join}。",
   "The node is not listed on chain, so a client cannot discover it.": "节点未在链上上架，客户端无法发现它。",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "测试会话需要 {escrow} tDVPN（会话期间暂扣，未用部分会退回）以及用于通道和手续费的 {minSol} SOL。你的钱包有 {dvpn} tDVPN 和 {sol} SOL。请充值后再测试；没有花费任何资金。",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "本机无法访问 {uri}（节点的公网 URI）。请在主机和云防火墙中开放 TCP+UDP {port}–{node}；如果主机上的测试通过，节点本身就没有问题。",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "测试客户端在完成前被停止。请重新开始测试；如果再次发生，可能是电脑内存不足。",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "通过隧道的数据只有 {downloadedBytes} / {TEST_BYTES} 字节。",

@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "사양 게시 실패: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker}은(는) {service}을(를) 제공하지 않습니다. 제공 중: {join}.",
   "The node is not listed on chain, so a client cannot discover it.": "노드가 온체인에 등록되지 않아 클라이언트가 찾을 수 없습니다.",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "테스트 세션에는 {escrow} tDVPN(세션 동안 묶이며 쓰지 않은 부분은 돌아옵니다)과 채널 및 수수료용 {minSol} SOL이 필요합니다. 지갑에는 {dvpn} tDVPN과 {sol} SOL이 있습니다. 자금을 추가한 뒤 다시 테스트하세요. 아무것도 지출되지 않았습니다.",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "이 컴퓨터에서 {uri}(노드의 공개 URI)에 접속할 수 없습니다. 호스트와 클라우드 방화벽에서 TCP 및 UDP {port}–{node}을(를) 여세요. 호스트에서 한 테스트가 통과하면 노드 자체는 정상입니다.",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "테스트 클라이언트가 완료되기 전에 중지되었습니다. 테스트를 다시 시작하세요. 반복되면 컴퓨터 메모리가 부족할 수 있습니다.",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "{TEST_BYTES}바이트 중 {downloadedBytes}바이트만 터널을 통과했습니다.",

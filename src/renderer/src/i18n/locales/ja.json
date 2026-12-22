@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "スペックを公開できませんでした: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker}は{service}を提供していません。提供中: {join}。",
   "The node is not listed on chain, so a client cannot discover it.": "ノードがオンチェーンに掲載されていないため、クライアントから見つけられません。",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "テストセッションには {escrow} tDVPN（セッション中は預かり、未使用分は戻ります）と、チャネルと手数料用の {minSol} SOL が必要です。ウォレットの残高は {dvpn} tDVPN と {sol} SOL です。入金してから再度テストしてください。何も支払われていません。",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "このマシンから{uri} (ノードの公開URI) に接続できません。ホストとクラウドのファイアウォールで、TCPとUDPの{port}–{node}を開いてください。ホスト上のテストに合格するなら、ノード自体に問題はありません。",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "テスト用クライアントが完了前に停止されました。テストをやり直してください。繰り返す場合は、コンピューターのメモリが不足している可能性があります。",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "{TEST_BYTES}バイト中{downloadedBytes}バイトしかトンネルを通りませんでした。",

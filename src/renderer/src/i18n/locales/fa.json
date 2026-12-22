@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "انتشار مشخصات ناموفق بود: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker} پروتکل {service} را ارائه نمی‌کند؛ {join} ارائه می‌کند.",
   "The node is not listed on chain, so a client cannot discover it.": "نود در فهرست زنجیره نیست، پس مشتری نمی‌تواند پیدایش کند.",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "یک جلسهٔ آزمایشی به {escrow} tDVPN (در طول جلسه نگه داشته می‌شود و بخش استفاده‌نشده برمی‌گردد) و {minSol} SOL برای کانال و کارمزدهایش نیاز دارد. کیف پول شما {dvpn} tDVPN و {sol} SOL دارد. موجودی اضافه کنید و دوباره آزمایش کنید؛ چیزی خرج نشد.",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "این دستگاه به {uri} (نشانی URI عمومی نود) دسترسی ندارد. پورت‌های TCP و UDP ‏{port}–{node} را در فایروال میزبان و سرویس ابری باز کنید؛ اگر آزمایش روی میزبان موفق باشد خود نود سالم است.",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "کلاینت آزمایشی پیش از پایان متوقف شد. آزمایش را دوباره شروع کنید؛ اگر تکرار شد، شاید حافظهٔ رایانه کم باشد.",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "فقط {downloadedBytes} از {TEST_BYTES} بایت از تونل گذشت.",

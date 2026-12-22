@@ -4,7 +4,7 @@
 // failed with 0 product FAILs. A round the lane cannot pay for is swapped for a free one, never run to be refused.
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script, no types
-import { PAID_KINDS, pickRound } from '../e2e/campaign/chaos-menu.mjs';
+import { PAID_KINDS, SESSION_KINDS, pickRound } from '../e2e/campaign/chaos-menu.mjs';
 
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'dockerKill', 'withdraw', 'cancelDeploy', 'cutDeploy'];
 // A pick that returns the items in turn, so each test names exactly what was drawn.
@@ -48,5 +48,40 @@ describe('chaos lane: rounds that need deploy money', () => {
 
   it('ends the rounds when only paid rounds were asked for and the money is in bonds', async () => {
     expect(await pickRound(['killFund', 'killOpen'], seq('killFund'), async () => false)).toBeNull();
+  });
+});
+
+// rc8 run 50947100372: three deploys left each lane ~0.001 tDVPN, and 21 rounds that open a test session (0.2 tDVPN
+// escrow) failed on money the campaign had locked itself. Such a round is swapped for a free one, like a deploy round.
+describe('chaos lane: rounds that open a test session', () => {
+  const WITH_SESSIONS = [...MENU, 'session', 'receipts', 'killWithdraw', 'twinWithdraw', 'withdrawPartial'];
+
+  it('names the rounds that open a session', () => {
+    expect([...SESSION_KINDS].sort()).toEqual(['killWithdraw', 'receipts', 'session', 'twinWithdraw', 'withdrawPartial']);
+  });
+
+  it('swaps a session round for a free one when the lane cannot pay the escrow', async () => {
+    const kind = await pickRound(WITH_SESSIONS, seq('receipts', 'reads'), async () => true, async () => false);
+    expect(kind).toBe('reads');
+  });
+
+  it('keeps a session round when the lane can pay the escrow', async () => {
+    expect(await pickRound(WITH_SESSIONS, seq('twinWithdraw'), async () => false, async () => true)).toBe('twinWithdraw');
+  });
+
+  it('never offers another session round in its place', async () => {
+    const kind = await pickRound(WITH_SESSIONS, seq('session', 'pricing'), async () => true, async () => false);
+    expect(kind).toBe('pricing');
+  });
+
+  it('a session money check that throws counts as cannot pay', async () => {
+    const kind = await pickRound(WITH_SESSIONS, seq('session', 'restart'), async () => true, async () => {
+      throw new Error('fetch failed');
+    });
+    expect(kind).toBe('restart');
+  });
+
+  it('without a session money check the round runs (older callers)', async () => {
+    expect(await pickRound(WITH_SESSIONS, seq('session'), async () => false)).toBe('session');
   });
 });

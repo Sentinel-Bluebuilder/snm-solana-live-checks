@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NODE_ENV, NODE_HOME, NODE_TOOL_COPIES, localCtlImageTag } from './docker';
 import { withRuntime } from './node-runtime';
-import { appKeypair } from './wallet';
+import { appKeypair, fetchBalances } from './wallet';
 import { readStore } from './store';
 import { keypairToJson } from './keys';
 import { readNodeAccount } from './chain-read';
@@ -37,6 +37,8 @@ import { baseToDisplay, nodeBlockSize, nodeProtocols } from './chain';
  */
 
 const TEST_ESCROW_BASE = 200_000; // 0.2 tDVPN
+// The channel account's rent and the transaction fees, with room to spare (a test spends ~0.003 SOL).
+const TEST_MIN_LAMPORTS = 10_000_000; // 0.01 SOL
 const TEST_BYTES = 1_000_000;
 const TEST_URL = `https://speed.cloudflare.com/__down?bytes=${TEST_BYTES}`;
 
@@ -313,6 +315,23 @@ export async function testNode(
     // No wallet when the test began: appKeypair finds none either.
     const wallet = await appKeypair(expectedWallet ?? undefined);
     testWallet = wallet.publicKey.toBase58();
+    // Before any client runs: a wallet that cannot pay the escrow got the client daemon's raw token error, which names
+    // a delegate command the user never runs (rc8 chaos 50947100372, after deploys locked the tDVPN in bonds).
+    // A balance that cannot be read does not stop the test: the client then reports what it finds.
+    const bal = await fetchBalances(testWallet).catch((err: unknown) => {
+      log.warn('could not read the wallet balance before the node test', { nodeId, err: (err as Error).message });
+      return undefined;
+    });
+    if (bal && (bal.dvpnBase < BigInt(TEST_ESCROW_BASE) || bal.lamports < TEST_MIN_LAMPORTS)) {
+      const escrow = baseToDisplay(TEST_ESCROW_BASE);
+      const minSol = TEST_MIN_LAMPORTS / 1e9;
+      const dvpn = Number(bal.dvpn.toFixed(6));
+      const sol = Number(bal.sol.toFixed(9));
+      throw new Error(
+        `A test session needs ${escrow} tDVPN (held while the session runs, the unused part comes back) and ${minSol} SOL ` +
+          `for its channel and fees. Your wallet has ${dvpn} tDVPN and ${sol} SOL. Add funds and test again; nothing was spent.`,
+      );
+    }
     // The client may run on the node's VPS: it needs an RPC reachable from there, not a LAN/VPC gateway.
     const rpcFor = (rt: import('./node-runtime').NodeRuntime) => pickRPC({ forRemoteHost: rt.kind === 'remote' });
     const runClient = (rt: import('./node-runtime').NodeRuntime, nodeIp: string | undefined, layout: CliLayout, rpcUrl: string) =>

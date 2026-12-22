@@ -3226,6 +3226,7 @@
   "Specs publish failed: {moniker}": "Specs publish failed: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker} does not serve {service}; it serves {join}.",
   "The node is not listed on chain, so a client cannot discover it.": "The node is not listed on chain, so a client cannot discover it.",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.",

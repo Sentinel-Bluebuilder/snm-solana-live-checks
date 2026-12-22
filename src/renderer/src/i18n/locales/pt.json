@@ -3219,6 +3219,7 @@
   "Specs publish failed: {moniker}": "Falha ao publicar as especificações: {moniker}",
   "{moniker} does not serve {service}; it serves {join}.": "{moniker} não oferece {service}; oferece {join}.",
   "The node is not listed on chain, so a client cannot discover it.": "O nó não está publicado on-chain, então um cliente não consegue encontrá-lo.",
+  "A test session needs {escrow} tDVPN (held while the session runs, the unused part comes back) and {minSol} SOL for its channel and fees. Your wallet has {dvpn} tDVPN and {sol} SOL. Add funds and test again; nothing was spent.": "Uma sessão de teste precisa de {escrow} tDVPN (retidos durante a sessão; a parte não usada volta) e {minSol} SOL para o canal e as taxas. Sua carteira tem {dvpn} tDVPN e {sol} SOL. Adicione fundos e teste de novo; nada foi gasto.",
   "This machine cannot reach {uri} (the node's public URI). Open TCP+UDP {port}–{node} in the host and cloud firewalls; the node itself is fine if the on-host test passes.": "Este computador não alcança {uri} (a URI pública do nó). Abra TCP+UDP {port}–{node} nos firewalls do servidor e da nuvem; o nó está bem se o teste no próprio servidor passar.",
   "The test client was stopped before it finished. Start the test again; if it repeats, the computer may be short of memory.": "O cliente de teste foi interrompido antes de terminar. Inicie o teste de novo; se repetir, o computador pode estar com pouca memória.",
   "Only {downloadedBytes} of {TEST_BYTES} bytes came through the tunnel.": "Só {downloadedBytes} de {TEST_BYTES} bytes passaram pelo túnel.",
