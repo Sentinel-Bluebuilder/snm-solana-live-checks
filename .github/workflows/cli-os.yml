@@ -79,8 +79,8 @@ jobs:
           RC=$?
           # K4: field names and types of every read-only answer against this OS's baseline (tests/e2e/cli-shapes/).
           node tests/e2e/cli-shapes.mjs --os "${{ matrix.os }}-docker-${{ inputs.docker || 'on' }}" || RC=1
-          # L4: a second OS user can neither find nor connect to the CLI (Linux and macOS).
-          [ "$RUNNER_OS" = Windows ] || bash tests/e2e/cli-other-user.sh || RC=1
+          # L4: a second OS user can neither find nor connect to the CLI (Linux and macOS: file modes; Windows: the pipe's access list).
+          if [ "$RUNNER_OS" = Windows ]; then pwsh -NoProfile -File tests/e2e/cli-other-user-win.ps1 || RC=1; else bash tests/e2e/cli-other-user.sh || RC=1; fi
           exit $RC
           SH
           if [ "$RUNNER_OS" = Linux ]; then dbus-run-session -- bash "$RUNNER_TEMP/run.sh"; else bash "$RUNNER_TEMP/run.sh"; fi

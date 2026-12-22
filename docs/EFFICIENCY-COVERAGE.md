@@ -117,12 +117,12 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 
 | # | Check | How | Status |
 |---|-------|-----|--------|
-| 1 | 1,100 nodes on the program (Network page, globe, node list) | `tools/report-simulation/seed.ts` + `network-e2e.mjs`: calls, bytes, screen time, memory | S. Fixed: the snapshot reads 71 of 337 bytes per account (53ca970, ~600 -> ~220 KB a read at 1,100). Open: the window gets every row (~165 KB per call at 1,100, over the 50 KB limit); it uses only counts per country and which are mine - step 4, with eff5's `ipcBytes` |
+| 1 | 1,100 nodes on the program (Network page, globe, node list) | `tools/report-simulation/seed.ts` + `network-e2e.mjs`: calls, bytes, screen time, memory | S. Fixed: the snapshot reads 71 of 337 bytes per account (53ca970, ~600 -> ~220 KB a read at 1,100). Open: the window gets every row (~165 KB per call at 1,100, over the 50 KB limit); it uses only counts per country and which are mine - step 4, with eff5's `ipcBytes` Fixed: the home page gets the listed nodes and a count, not every account (8c00401, ~150 KB -> under 50 KB a call at 1,100). |
 | 2 | 50 of the operator's servers down at once | simulated SSH hosts refusing: retry pace, SSH sessions/min, no storm | S: `live-status.test.ts` - one try per server per round, no storm; fixed: while hidden, a server silent 3 rounds is tried at the hidden pace (be7b179) |
-| 3 | Screen timings (each screen: first paint, data shown) | CDP per screen in the `screens` phase, 1024x640 and 1280x720 | A |
-| 4 | Memory and CPU over time per process | 30 s samples through every phase of the normal lanes (about 1 h each); growth per hour = leak check | M (per phase), A (time series) |
+| 3 | Screen timings (each screen: first paint, data shown) | CDP per screen in the `screens` phase, 1024x640 and 1280x720 | M (eff5 lane 3: 12 of 13 screens under 0.3 s; Network hit the 10 s settle limit, the driver now records why (bb4b569), read in eff5b) |
+| 4 | Memory and CPU over time per process | 30 s samples through every phase of the normal lanes (about 1 h each); growth per hour = leak check | M (per phase; eff5 lanes 0-5 and Windows: main process RSS after deploy stays in a 20 MB band (Linux 237-256 MB, Mac 229-240 MB, Windows 44-83 MB), no steady climb; screens leak check: listeners 365 -> 365 after 30 visits) |
 | 5 | Idle RPC budget | a fixed number of calls per hour per node while away, failing the lane when exceeded | A |
-| 6 | Starting node reads the chain each round (A2 fix 344bc56) | counted as its own caller in eff5 | A |
+| 6 | Starting node reads the chain each round (A2 fix 344bc56) | counted as its own caller in eff5 | M (inside the per-node read; RPC 0.6/min away in every eff5 lane, rc1 and main alike) |
 | 7 | Long history: 6 months x 20 busy nodes, 182,000 sessions (lists, open, sizes) | `db-growth.test.ts`: every Usage list and sort timed; fixed the Users list (2a1d054) | S |
 | 8 | Earnings with 1,000 nodes x 90 days | `earnings-scale.test.ts` | S |
 
