@@ -508,6 +508,24 @@ const ACTIONS = {
     const DIALOG = 'dialog.wl-dialog[open]';
     const [w0, k0] = [(await money()).dvpn, await tokenBalance(to)];
     try {
+      // Each deploy through the CLI shows the node's recovery phrase sheet in the window (SeedPhraseModal), over
+      // everything (run 50943459014: "Wallet is covered by DIV.fixed inset-0 z-50"). A person ticks "I saved" and
+      // presses Continue; one sheet per deploy.
+      for (let i = 0; i < 8; i++) {
+        const shut = await page.js(`(() => {
+          const sheet = document.querySelector('div.fixed.inset-0.z-50');
+          if (!sheet) return 'none';
+          const box = sheet.querySelector('input[type=checkbox]');
+          if (box && !box.checked) box.click();
+          const go = [...sheet.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue');
+          if (!go) return 'no Continue';
+          go.click();
+          return 'closed';
+        })()`);
+        if (shut === 'none') break;
+        assert(shut === 'closed', `the recovery phrase sheet could not be closed (${shut})`);
+        await sleep(800);
+      }
       await t.click('Wallet', { sel: '.nav-item' });
       await t.until(`!!document.querySelector('.wl-actions')`, 'Wallet page', 20_000);
       await t.click('Send', { within: '.wl-actions', sel: 'button' });
@@ -542,7 +560,8 @@ const ACTIONS = {
   async windowVsCli() {
     const page = await attachWhere(9333, '!!window.api', { ms: 60_000, what: 'the app window', width: 1280, height: 720 });
     const diffs = [];
-    const MOVING = /at$|time|^ts$|ago|latency|seen|updated|uptime|readat|checked|elapsed|ms$|^since/i;
+    // start/end: the summary's range is "now minus 30 days" at each call (run 50943459014: a few ms apart).
+    const MOVING = /at$|time|^ts$|ago|latency|seen|updated|uptime|readat|checked|elapsed|ms$|^since|^start$|^end$/i;
     const compare = (what, a, b) => {
       for (const k of Object.keys(a ?? {})) {
         if (MOVING.test(k) || !(k in (b ?? {}))) continue;
@@ -607,7 +626,13 @@ const ACTIONS = {
       });
       if (st && ['done', 'error', 'cancelled'].includes(st.phase)) break;
     }
-    const ended = st?.phase ?? `unknown (deploy.status: ${lastErr})`;
+    // A finished deploy's last frame is kept 60 s only (deploy.ts): one that ended during the 3 min under the other
+    // wallet has no status any more (run 50943459014), so its end is read from the node record.
+    let ended = st?.phase;
+    if (!ended) {
+      const rec = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+      ended = !rec ? 'cancelled' : rec.status === 'online' ? 'done' : rec.status === 'error' ? 'error' : `unknown (record "${rec.status}"${lastErr ? `, deploy.status: ${lastErr}` : ''})`;
+    }
     assert(['done', 'error', 'cancelled'].includes(ended), `deploy still "${ended}" 10 min after coming back to the lane wallet (under the other wallet: ${underOther})`);
     if (otherMoney) assert(otherMoney.sol === 0 && otherMoney.dvpn === 0, `the other wallet shows ${otherMoney.sol} SOL ${otherMoney.dvpn} tDVPN after the switch`);
     const n = (await call('nodes.list')).find((x) => x.id === started.nodeId);

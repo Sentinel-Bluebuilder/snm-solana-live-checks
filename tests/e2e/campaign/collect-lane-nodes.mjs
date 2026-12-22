@@ -7,6 +7,10 @@
 // Exits 0 when every node is gone, 1 when some are still listed at the deadline (named with stage and last error).
 import { connectCli, sleep } from '../../../scripts/e2e/nm032/nm032-cli.mjs';
 import { collectDone, collectStep } from './collect-step.mjs';
+import { rpc } from '../ci-lib.mjs';
+
+const MINT = 'Hen2LVP6KooGaXEvdSyCHWghsEY4gLLn7wix8z6zHFSa';
+const keys = new Set(); // every node key this collect finished: E5 checks each is left empty
 
 const argv = process.argv.slice(2);
 const opt = (name) => {
@@ -26,6 +30,7 @@ let list = [];
 try {
   for (let pass = 1; ; pass += 1) {
     list = (await cli.call('nodes.list', 60_000)) ?? [];
+    for (const n of list) if (n.operatorAddress) keys.add(n.operatorAddress);
     if (collectDone(list)) break;
     if (Date.now() > until) break;
     console.log(`lane ${LANE} pass ${pass}: ${list.length} node(s) left`);
@@ -47,6 +52,20 @@ try {
 }
 if (collectDone(list)) {
   console.log(`lane ${LANE}: every node removed`);
+  // E5 (memory/TEST-LIST.md): the sweep leaves no dust and closes the key's token account (its rent comes back), read
+  // on chain, not from the app.
+  await sleep(30_000);
+  const left = [];
+  for (const k of keys) {
+    const sol = Number((await rpc('getBalance', [k, { commitment: 'confirmed' }]))?.value ?? 0);
+    const accounts = (await rpc('getTokenAccountsByOwner', [k, { mint: MINT }, { encoding: 'jsonParsed', commitment: 'confirmed' }]))?.value ?? [];
+    if (sol > 0 || accounts.length) left.push(`${k}: ${sol} lamports, ${accounts.length} token account(s)`);
+  }
+  if (left.length) {
+    for (const l of left) console.error(`lane ${LANE}: E5 node key not emptied ${l}`);
+    process.exit(1);
+  }
+  console.log(`lane ${LANE}: E5 ${keys.size} node key(s) empty on chain: 0 SOL, no token account`);
   process.exit(0);
 }
 for (const n of list) {
