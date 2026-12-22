@@ -53,3 +53,14 @@ export function closeCovers(doc) {
   }
   return 'none';
 }
+
+// deploy.status reads in a round that blocks the driver (A11 engineDeploy: a colima restart takes minutes, run 50977479856).
+// The app drops a finished job's last frame 60 s after it ends (deploy.ts push), so a null answer after frames were seen
+// means the job ended while the driver was blocked: the round goes on to judge the record, the chain and the money.
+// A failed read (undefined) keeps the last frame.
+export const DEPLOY_ENDED = ['done', 'error', 'cancelled', 'ended'];
+export function nextDeployFrame(prev, answer) {
+  if (answer === undefined) return prev;
+  if (answer === null) return prev ? { phase: 'ended', message: '', expired: true } : undefined;
+  return answer;
+}

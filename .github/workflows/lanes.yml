@@ -486,19 +486,20 @@ jobs:
       # daemon signs with them, by design) and its TLS keys, browser caches. A node's config.toml and ctl/config.toml
       # hold the RPC URL by design (patchTopConfig, ctlConfigToml); a test client's copy must be gone (node-test.ts). The lane key (lane.json) and lane-keep are not scanned.
       # H6 (memory/TEST-LIST.md): after a lane, the app's logs keep within their cap (logger.ts: 10 MB a file, 5 files),
-      # and every data file's size is printed so growth across rcs can be compared.
+      # and every data file's size is printed so growth across rcs can be compared. No GNU-only find -printf / du -b: the
+      # Mac lanes run this too (lane 18, run 50977479856: "find: -printf: unknown primary").
       - name: Log and data sizes (H6)
         if: always()
         run: |
           prof=$(dirname "$(ls -d "$XDG_CONFIG_HOME"/*/cli-endpoint.json 2>/dev/null | head -1)" 2>/dev/null)
           [ -n "$prof" ] && [ -d "$prof" ] || { echo "no app profile under $XDG_CONFIG_HOME (the app never started): nothing to measure"; exit 0; }
           find "$prof" -maxdepth 2 -type f \( -name '*.json' -o -name '*.sqlite' -o -name '*.db' -o -name '*.log*' \) \
-            -not -path '*/nodes/*' -printf '%10s  %P\n' | sort -rn | head -25
+            -not -path '*/nodes/*' -exec wc -c {} + | { grep -v ' total$' || true; } | sed "s|$prof/||" | sort -rn | head -25
           bad=0
           if [ -d "$prof/logs" ]; then
             n=$(find "$prof/logs" -type f | wc -l)
-            total=$(du -sb "$prof/logs" | cut -f1)
-            big=$(find "$prof/logs" -type f -size +10500k -printf '%P ')
+            total=$(find "$prof/logs" -type f -exec cat {} + | wc -c | tr -d ' ')
+            big=$(find "$prof/logs" -type f -size +10500k | sed "s|$prof/logs/||" | tr '\n' ' ')
             echo "logs: $n file(s), $total bytes"
             [ -z "$big" ] || { echo "::error::H6: log file over its 10 MB cap: $big"; bad=1; }
             [ "$n" -le 6 ] || { echo "::error::H6: $n log files, the cap keeps 5"; bad=1; }

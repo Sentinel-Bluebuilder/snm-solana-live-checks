@@ -17,7 +17,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeF
 import path from 'node:path';
 import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 import { appRssMb } from './app-memory.mjs';
-import { closeCovers, pickRound } from './chaos-menu.mjs';
+import { DEPLOY_ENDED, closeCovers, nextDeployFrame, pickRound } from './chaos-menu.mjs';
 import { attachWhere, journey, pages } from '../journeys/journey.mjs';
 
 // ─── Args ───
@@ -1460,11 +1460,13 @@ const ACTIONS = {
       restartedAt = `after the deploy ended at "${st?.phase}" (the ${label} point passed between two reads)`;
       restartEngine();
     }
-    for (const until = Date.now() + 20 * 60_000; Date.now() < until && !['done', 'error', 'cancelled'].includes(st?.phase); await sleep(5_000)) {
-      st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+    for (const until = Date.now() + 20 * 60_000; Date.now() < until && !DEPLOY_ENDED.includes(st?.phase); await sleep(5_000)) {
+      st = nextDeployFrame(st, await call(`deploy.status ${started.jobId}`).catch(() => undefined));
     }
-    assert(['done', 'error', 'cancelled'].includes(st?.phase), `engine restarted at ${restartedAt}: deploy still at "${st?.phase}" after 20 min`);
-    const said = st.phase === 'done' ? 'deploy done' : `deploy ${st.phase}: "${String(st.message ?? '').slice(0, 120)}"`;
+    assert(DEPLOY_ENDED.includes(st?.phase), `engine restarted at ${restartedAt}: deploy still at "${st?.phase}" after 20 min`);
+    const said = st.expired
+      ? 'deploy ended while the engine restart held the driver (its last frame expired, message not seen)'
+      : st.phase === 'done' ? 'deploy done' : `deploy ${st.phase}: "${String(st.message ?? '').slice(0, 120)}"`;
     assert(!/\bat [\w.<>]+ \(|ECONNREFUSED|\/var\/run\/docker\.sock|\[object /.test(String(st.message ?? '')), `engine restarted at ${restartedAt}: raw text in the answer: ${said}`);
     let n;
     for (const until = Date.now() + 6 * 60_000; Date.now() < until; await sleep(10_000)) {
