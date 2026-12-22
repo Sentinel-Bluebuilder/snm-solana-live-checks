@@ -16,7 +16,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
-import { pickRound } from './chaos-menu.mjs';
+import { closeCovers, pickRound } from './chaos-menu.mjs';
 import { attachWhere, journey } from '../journeys/journey.mjs';
 
 // ─── Args ───
@@ -510,21 +510,12 @@ const ACTIONS = {
     const [w0, k0] = [(await money()).dvpn, await tokenBalance(to)];
     try {
       // Each deploy through the CLI shows the node's recovery phrase sheet in the window (SeedPhraseModal), over
-      // everything (run 50943459014: "Wallet is covered by DIV.fixed inset-0 z-50"). A person ticks "I saved" and
-      // presses Continue; one sheet per deploy.
-      for (let i = 0; i < 8; i++) {
-        const shut = await page.js(`(() => {
-          const sheet = document.querySelector('div.fixed.inset-0.z-50');
-          if (!sheet) return 'none';
-          const box = sheet.querySelector('input[type=checkbox]');
-          if (box && !box.checked) box.click();
-          const go = [...sheet.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue');
-          if (!go) return 'no Continue';
-          go.click();
-          return 'closed';
-        })()`);
+      // everything (run 50943459014: "Wallet is covered by DIV.fixed inset-0 z-50"), and a new lane profile shows the
+      // first-run welcome until Skip (run 50955600810: "covered by DIV.ob-scrim"). Closed as a person would.
+      for (let i = 0; i < 10; i++) {
+        const shut = await page.js(`(${closeCovers})(document)`);
         if (shut === 'none') break;
-        assert(shut === 'closed', `the recovery phrase sheet could not be closed (${shut})`);
+        assert(shut === 'closed', `the window could not be uncovered (${shut})`);
         await sleep(800);
       }
       await t.click('Wallet', { sel: '.nav-item' });
@@ -655,6 +646,38 @@ const ACTIONS = {
       }
     }
     return `${out}${other ? `, other wallet signed in (deploy.status there: ${underOther})` : ''} mid-deploy: deploy ended "${ended}"; back on the lane wallet: ${fate}`;
+  },
+  // D8 (memory/TEST-LIST.md): "Find my nodes" over a wallet history of thousands of transactions (the devnet funder,
+  // about 9,000, read only: needs no key and saves nothing). The scan pages it all within 10 min, counts what an
+  // independent read counts, and the app answers other calls while it runs. No money moves.
+  async longHistory() {
+    const ADDRESS = '9enW4xCJrmytnEC6VsJYPbcT2ng3QTUwUkAHSrKR9Xrj';
+    let count = 0;
+    for (let before; ; ) {
+      const page = await rpc('getSignaturesForAddress', [ADDRESS, { limit: 1000, ...(before ? { before } : {}) }]);
+      count += page.length;
+      if (page.length < 1000) break;
+      before = page[page.length - 1].signature;
+    }
+    assert(count > 2000, `the long-history address has only ${count} transactions: not a long history`);
+    const nodesBefore = (await call('nodes.list')).map((n) => n.id).sort().join(',');
+    const t = Date.now();
+    const scan = call(`nodes.discover --wallet ${ADDRESS}`, 900_000);
+    const slow = [];
+    for (let i = 0; i < 3; i++) {
+      await sleep(20_000);
+      const t1 = Date.now();
+      await call('wallet.get', 60_000);
+      if (Date.now() - t1 > 10_000) slow.push(`wallet.get ${Math.round((Date.now() - t1) / 1000)} s`);
+    }
+    const r = await scan;
+    const sec = Math.round((Date.now() - t) / 1000);
+    assert(sec <= 600, `the scan of ${count} transactions took ${sec} s`);
+    assert(!r?.incomplete, `the scan says it is incomplete: ${String(r?.incomplete).slice(0, 160)}`);
+    assert(Number(r?.scannedTxs) >= count * 0.98, `the scan read ${r?.scannedTxs} transactions, the chain lists ${count}`);
+    assert(!slow.length, `the app was slow to answer during the scan: ${slow.join(', ')}`);
+    assert((await call('nodes.list')).map((n) => n.id).sort().join(',') === nodesBefore, 'a read-only scan changed the node list');
+    return `Find my nodes over ${count} transactions: read ${r.scannedTxs} in ${sec} s, the app answered meanwhile, nothing saved`;
   },
   // C2 (memory/TEST-LIST.md): the Docker engine that runs this lane's nodes is stopped (service and socket) with
   // nodes in the profile. Every read still answers within a minute, no node keeps reading "online" for 5 min, the app
@@ -1282,7 +1305,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'readOnlyProfile', 'staleSend', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'readOnlyProfile', 'staleSend', 'longHistory', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 
