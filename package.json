@@ -6,7 +6,7 @@
   "main": "out/main/index.cjs",
   "author": "Sentinel Node Manager",
   "homepage": "https://github.com/Sentinel-Bluebuilder/sentinel-solana-node-manager",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
