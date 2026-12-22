@@ -300,4 +300,25 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
       checkpoint();
     }
   }, 300_000);
+
+  it('opens a database of rc1 (with its second sample index) in under 5 s, and the drop leaves no lasting cost (data efficiency pass 3)', async () => {
+    const m = await import('../../src/main/services/metrics');
+    const file = path.join(process.env['SENTINEL_TEST_USERDATA']!, 'metrics', 'metrics.sqlite');
+    m.closeMetrics();
+    const Database = require('better-sqlite3');
+    const old = new Database(file);
+    // rc1's schema: the only difference to main is this index (dropped on open since 10909bf).
+    old.exec('CREATE INDEX IF NOT EXISTS idx_samples_node_ts ON node_samples(node_id, ts DESC)');
+    old.close();
+    const began = performance.now();
+    const db = m.getDB()!;
+    const ms = performance.now() - began;
+    const pragma = (p: string): number => Number(Object.values(db.prepare(`PRAGMA ${p}`).get() as object)[0]);
+    const freeMb = (pragma('freelist_count') * pragma('page_size')) / 1_048_576;
+    const wal = (await fs.stat(`${file}-wal`).catch(() => ({ size: 0 }))).size / 1_048_576;
+    console.log(`[db-growth] rc1 database opened by main in ${Math.round(ms)} ms; free pages ${freeMb.toFixed(1)} MB after the drop, WAL ${wal.toFixed(1)} MB`);
+    expect(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'idx_samples_node_ts'").get()).toBeUndefined();
+    expect(ms).toBeLessThan(5_000 * SLOW);
+    expect(wal).toBeLessThan(8);
+  }, 300_000);
 });

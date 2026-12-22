@@ -44,7 +44,10 @@ export function walletView(handle: Database.Database): Database.Database {
     }
     view.schemaVersion = schemaVersion;
   }
-  if (view.allowed !== allowed) {
+  // Each scoped read brings a new Set of the same ids: refilled only when the ids differ (50 reads of a wallet with
+  // 1,000 nodes inserted 50,000 rows; wallet-db-refill.test.ts, data efficiency pass 3).
+  const known = view.allowed;
+  if (!known || known.size !== allowed.size || [...allowed].some((id) => !known.has(id))) {
     const replace = db.transaction(() => {
       db.exec('DELETE FROM temp.wallet_nodes');
       const add = db.prepare('INSERT INTO temp.wallet_nodes (id) VALUES (?)');

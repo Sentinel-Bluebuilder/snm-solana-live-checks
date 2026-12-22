@@ -152,9 +152,9 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | Node database copy (images before 0.3.10 leave session details out; `node-records.ts` copies the node's whole database, up to 128 MB) | **S**: `node-records.test.ts`; fixed: a quick copy repeated for every new session (8 MB database: 520 MB an hour) -> at most 64 MB an hour |
 | WAL and free pages after the daily trims | **S**: `db-growth.test.ts`; fixed: the WAL file kept the size of the biggest write (18 MB, 132 MB after an import) -> 4 MB (`journal_size_limit`); free pages 13%, reused, kept |
 | Bytes written to disk per hour, per state | **S**: `db-growth.test.ts`; fixed: each writer committed alone, 92 MB an hour for 20 nodes -> 17 MB with one batch a round (`write-batch.ts`); live WAL growth in eff7 |
-| Upgrade from rc1's schema on a 6-month database: migration time | seeded test (step A4) |
-| Wallet databases (`wallet-db.ts`): handles, memory, first read with 10 wallets and switches | test (step A5) |
-| The window's heaviest reads while a round writes, at 6 months | `db-growth.test.ts` (step A6) |
+| Upgrade from rc1's schema on a 6-month database: migration time | **S**: `db-growth.test.ts`; the one change (drop of the second sample index) opens in 66 ms; its pages stay free in the file and are reused (no VACUUM: it would rewrite 234 MB) |
+| Wallet databases (`wallet-db.ts`): handles, memory, reads and switches | **S**: `wallet-db-refill.test.ts`; one read-only view connection, swapped only with the main handle; fixed: its wallet node list was refilled on every read (1,000 inserts a read at 1,000 nodes) -> only when the nodes change |
+| The window's heaviest reads while a round writes, at 6 months | **X**: one process, one JS thread: a read waits at most for the one statement running; the wallet view reads on its own WAL connection (never blocked by a writer) and commits the round's batch first, so it sees every write |
 
 ## 8. Cache correctness and freshness (A; efficiency must never cost correctness)
 

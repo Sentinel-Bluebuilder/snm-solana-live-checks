@@ -240,3 +240,28 @@ problems, apart from two eff5 lanes whose node keys my test driver failed to sav
 Someone at the window (15 min): pushes 59.9 -> 2.2 KB a minute (full) and 34.9 -> 1.3 (ssh). Windows (50924497865,
 SSH, main with the log fix only): 35.9 -> 1.0 KB a minute away. The app's RPC was already at its pace and stays there:
 the calls left are each job's pace from `poll.ts`. Memory stays in the same band (main process 236-256 MB on Linux).
+
+**Four nodes, three on this computer and one over SSH (variant many, eff6m 50963246641: rc1 lane 6 against main
+84cdc2e lane 7; money check 0 problems).** Away per minute: pushes 109.9 -> 3.8 KB, screen reads 8.2 -> 0.6 KB, Docker
+calls 25.9 -> 21.0, settings-file writes 0.92 -> 0.36, CPU 0.20 -> 0.11 s, RPC 0.7 both. Someone at the window:
+pushes 116.8 -> 3.8 KB a minute. Database commits 13.7 -> 12.6: this build is before the write batch below.
+
+**States (eff5b 50942602110, rc1 lane 2 against main lane 3).** On main every phase passed: locked 5 min, failover
+(the first server hung 5 min: 7 calls to it, 7 to the second), reload, CLI polling, suspend, slow network, HNS, Docker
+stopped and started, wallet switch, cold start, removal. The intervals phase failed in the test driver (it asked for
+1 s, which main refuses; fixed 2495193). rc1's CLI stopped answering after its locked phase and one node's bond was lost
+there; the driver now saves each node key right after deploy (2495193).
+
+## Pass 3, database
+
+Measured on the 6-month, 20-node database of `db-growth.test.ts`; each fix fails its test on the old code.
+
+| Found | Before | After |
+|---|---|---|
+| Each writer of a round committed alone and rewrote the pages they share (804ae84) | 92 MB into the WAL an hour, 20 nodes | 17 MB (one batch a round, committed within 2 s) |
+| The WAL file kept the size of its biggest write (804ae84) | 18 MB after the trims, 132 MB after an import | 4 MB (`journal_size_limit`) |
+| A node database copy (images before 0.3.10) repeated for every new session when the copy was quick (eb4292f) | 520 MB an hour, 8 MB database | at most 64 MB an hour a node |
+| The wallet view refilled its node list on every read (27ebac2) | 1,000 inserts a read at 1,000 nodes | only when the wallet's nodes change |
+
+Kept: free pages after the trims (13%, reused by new rows; a VACUUM would rewrite the whole file); rc1's database opens
+in main in 66 ms at 6 months.
