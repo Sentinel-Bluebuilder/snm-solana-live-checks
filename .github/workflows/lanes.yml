@@ -287,7 +287,9 @@ jobs:
             node_modules/electron/dist/electron.exe . >> "$RUNNER_TEMP/app.log" 2>&1 &
             echo "$(cat /proc/$!/winpid)" > "$RUNNER_TEMP/app.winpid"
           else
-            xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+            # The debugging port (localhost only) lets the chaos window rounds (windowDoubleSend, windowVsCli) drive the
+            # real window; without it they timed out finding the page (run 50936464241). A screen the window fits on.
+            xvfb-run -a -s '-screen 0 1280x800x24' npx --no-install electron . --no-sandbox --remote-debugging-port=9333 >> "$RUNNER_TEMP/app.log" 2>&1 &
           fi
           echo $! > "$RUNNER_TEMP/app.pid"
           EOF

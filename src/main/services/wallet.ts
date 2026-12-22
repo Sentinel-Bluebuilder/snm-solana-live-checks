@@ -612,7 +612,7 @@ export async function sendTokens(req: SendTxRequest): Promise<SendTxResult> {
   } catch (err) {
     const msg = (err as Error).message ?? 'Unknown error';
     log.error('sendTokens failed', { err: msg });
-    if (!wallet) return { ok: false, error: sanitizeErr(msg), errorCode: classifyErr(msg) };
+    if (!wallet) return { ok: false, error: plainSendError(msg), errorCode: classifyErr(msg) };
     const history = { wallet, amountDVPN: -req.amountDVPN, ...(amountSOL > 0 ? { amountSOL: -amountSOL } : {}) };
     const logHistoryError = (error: unknown) => log.warn('could not record send outcome', { err: (error as Error).message });
     if (err instanceof UnsureTxError) {
@@ -620,8 +620,8 @@ export async function sendTokens(req: SendTxRequest): Promise<SendTxResult> {
       await addEvent({ ...history, kind: 'withdraw-unsure', title: 'Send not confirmed', subtitle: 'It may have arrived. Open the transaction before you send again.', txHash: err.signature }).catch(logHistoryError);
       return { ok: false, txHash: err.signature, error: sanitizeErr(msg), errorCode: 'unconfirmed' };
     }
-    await addEvent({ ...history, kind: 'withdraw-failed', title: 'Send failed', subtitle: sanitizeErr(msg) }).catch(logHistoryError);
-    return { ok: false, error: sanitizeErr(msg), errorCode: classifyErr(msg) };
+    await addEvent({ ...history, kind: 'withdraw-failed', title: 'Send failed', subtitle: plainSendError(msg) }).catch(logHistoryError);
+    return { ok: false, error: plainSendError(msg), errorCode: classifyErr(msg) };
   }
 }
 
@@ -665,7 +665,12 @@ export async function sendFrom(
   return { ok: true, txHash: res.signature, height: res.slot, gasUsed: res.feeLamports || undefined, ...(extra > 0 ? { accountRent: extra } : {}) };
 }
 
+// The Memo program escapes the memo for its log; non-Latin text (emoji) costs it so much that a long one runs out of
+// compute and the whole send fails in simulation (chaos round 5, run 50936464241: 512 bytes of emoji). Nothing moves.
+const MEMO_OUT_OF_COMPUTE = /MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr failed: exceeded CUs meter/;
+
 export function classifyErr(raw: string): SendTxResult['errorCode'] {
+  if (MEMO_OUT_OF_COMPUTE.test(raw)) return 'invalid-memo';
   if (/insufficient (funds|lamports)|0x1\b|custom program error: 0x1"?\b|Attempt to debit an account but found no record|may not be used to pay transaction fees/i.test(raw)) return 'insufficient-funds';
   if (/invalid (address|public key)|Invalid public key|WrongSize/i.test(raw)) return 'invalid-address';
   if (/timed out|did not confirm .* within|TransactionExpired|block height exceeded|Blockhash not found/i.test(raw)) return 'timeout';
@@ -674,6 +679,14 @@ export function classifyErr(raw: string): SendTxResult['errorCode'] {
   if (/custom program error|Error Number|AnchorError/i.test(raw)) return 'program-error';
   if (/simulat/i.test(raw)) return 'gas-estimation-failed';
   return 'unknown';
+}
+
+/** The error the person reads for a failed send: a memo the chain cannot process says so; others as before. */
+export function plainSendError(msg: string | undefined): string {
+  if (msg && MEMO_OUT_OF_COMPUTE.test(msg)) {
+    return 'The memo has too many emoji or other special characters for Solana to process. Shorten it or use plain letters, then send again. Nothing was sent.';
+  }
+  return sanitizeErr(msg);
 }
 
 export function sanitizeErr(msg: string | undefined): string {

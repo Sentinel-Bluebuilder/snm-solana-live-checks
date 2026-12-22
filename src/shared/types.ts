@@ -1478,6 +1478,14 @@ export interface NetworkSnapshot {
   fetchedAt: number;
 }
 
+/** What the window gets of the snapshot (shared/network-view.ts): listed nodes; owner and address on its own only. */
+export interface NetworkView {
+  nodes: Array<Pick<NetworkNode, 'country' | 'listed'> & Partial<Pick<NetworkNode, 'address' | 'owner'>>>;
+  fetchedAt: number;
+  /** Node accounts read, listed or not. */
+  accounts: number;
+}
+
 export interface DiscoverResultView {
   found: DiscoveredNodeView[];
   fundedOnly: number;

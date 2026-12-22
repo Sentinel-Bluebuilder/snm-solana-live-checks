@@ -230,6 +230,12 @@ describeMaybe('a node that cannot be read leaves "connected now" at that check',
     ['no login, but the node API answers', () => serve(A, [], { login: false }), { answers: true, sessionsUnread: true }],
     ['no login, and the port refuses connections', () => { serve(A, [], { login: false }); fake.ports = 'node-down'; }, { publicEndpointDown: true, sessionsUnread: true }],
     ['no reply from the endpoint', () => { serve(A, [], { login: false }); fake.ports = 'unknown'; }, { reachable: false, sessionsUnread: true }],
+    // Chaos engineOff (runs 50927196491, 50936464241): Docker stopped on the server; its port then gives no answer at all
+    // (Docker's forwarding rules stay, its target is gone), and the node read "online" for ever.
+    ['Docker stopped on the server, its port silent', () => {
+      serve(A, [], { inspect: async () => { throw new Error('Docker is not running on nA. Start it on the server (sudo systemctl start docker) and try again.'); } });
+      fake.ports = 'unknown';
+    }, { answers: false }],
   ];
   it('distinguishes an unavailable local Docker engine from an unreadable container', async () => {
     const local = fake.store.nodes[0] as { target: string };

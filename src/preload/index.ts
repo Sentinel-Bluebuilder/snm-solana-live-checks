@@ -37,7 +37,7 @@ import {
   type MetricsSample,
   type MetricsWindow,
   type MnemonicExportResult,
-  type NetworkSnapshot,
+  type NetworkView,
   type NodeLiveStatus,
   type NodeLiveStatusUpdate,
   type NodeLogExportRequest,
@@ -358,7 +358,7 @@ const api = {
     forgetLogin: (host: string, port?: number): Promise<{ removed: boolean }> => invoke(IPC.SSH_LOGINS_FORGET, host, port),
     discover: (): Promise<DiscoverResultView> => invoke(IPC.NODES_DISCOVER),
     discovered: (): Promise<DiscoveredNodeView[]> => invoke(IPC.NODES_DISCOVERED),
-    network: (force?: boolean): Promise<NetworkSnapshot> => invoke(IPC.NETWORK_NODES, force),
+    network: (force?: boolean): Promise<NetworkView> => invoke(IPC.NETWORK_NODES, force),
     recoveryServers: (): Promise<RecoveryServerView[]> => invoke(IPC.NODES_RECOVERY_SERVERS),
     adoptHost: (creds: SSHCredentials, opts?: { remember?: boolean }): Promise<AdoptHostResultView> =>
       invoke(IPC.NODES_ADOPT_HOST, creds, opts),

@@ -50,7 +50,7 @@ import { sealText } from './services/app-password';
 import { registerSecurityIpc } from './services/security';
 import { adoptHost, autoDiscover, recoveryServers } from './services/adopt';
 import { discoveredNodes } from './services/recovery';
-import { discoverNodes, networkNodes, nodesOnOldRpc } from './services/node-manager';
+import { discoverNodes, networkView, nodesOnOldRpc } from './services/node-manager';
 import { rpcUsageToday } from './services/background';
 import { everyMs } from './services/scheduler';
 import { maskRpcUrl } from '../shared/rpc-url';
@@ -723,7 +723,7 @@ export function registerIpcHandlers(): void {
   let discovering: ReturnType<typeof discoverNodes> | undefined;
   ipcMain.handle(IPC.NODES_DISCOVER, () => (discovering ??= discoverNodes().finally(() => { discovering = undefined; })));
   ipcMain.handle(IPC.NODES_DISCOVERED, () => walletRead(discoveredNodes, () => []));
-  ipcMain.handle(IPC.NETWORK_NODES, (_e, force?: boolean) => networkNodes({ force: force === true }));
+  ipcMain.handle(IPC.NETWORK_NODES, (_e, force?: boolean) => networkView({ force: force === true }));
   ipcMain.handle(IPC.NODES_RECOVERY_SERVERS, () => walletRead(recoveryServers, () => []));
   ipcMain.handle(IPC.NODES_ADOPT_HOST, async (_e, creds: SSHCredentials, opts?: { remember?: boolean }) => {
     const login = validateSSHCredentials(creds);

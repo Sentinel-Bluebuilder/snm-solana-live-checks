@@ -1,3 +1,4 @@
+import { networkViewOf } from '../../shared/network-view';
 import { assertPrices } from '../../shared/price';
 import { sessionIsOpen } from '../../shared/usage';
 import { ATA_RENT_LAMPORTS } from '../../shared/sol-reserve';
@@ -145,6 +146,7 @@ import {
   type MetricsWindow,
   type NetworkNode,
   type NetworkSnapshot,
+  type NetworkView,
   type NodeLiveStatus,
   type NodePlanLink,
   type NodeWithdrawResult,
@@ -815,6 +817,11 @@ export async function networkNodes(opts: { force?: boolean } = {}): Promise<Netw
     networkInFlight = undefined;
   });
   return networkInFlight;
+}
+
+/** The window's share of the snapshot (the CLI answers the full one). */
+export async function networkView(opts: { force?: boolean } = {}): Promise<NetworkView> {
+  return networkViewOf(await networkNodes(opts), await ownNodes());
 }
 
 /** On-chain account of a node named by this app's id or by its chain address. */
@@ -2341,6 +2348,9 @@ async function settleCutChange(id: string, status: NodeLiveStatus): Promise<void
   await updateNode(id, patch);
 }
 
+/** node-runtime's message for a server whose Docker is installed but stopped. */
+const DOCKER_STOPPED_ON_SERVER = /^Docker is not running on /;
+
 const verdictBusy = new Set<string>();
 
 /**
@@ -2587,6 +2597,12 @@ async function liveStatusRaw(node: DeployedNode, maxAgeMs: number, withLogs = tr
           noteInternetSeen();
           status.publicEndpointDown = true;
           status.error = `The node's public port ${node.port} refused the connection.`;
+        } else if (DOCKER_STOPPED_ON_SERVER.test(message)) {
+          // The server answered and said its Docker is stopped, and the node's own port does not answer: the node is
+          // not running (Docker's live-restore would have kept the port answering: node-up above). Its port alone is
+          // often silent, not refused, as Docker's forwarding rules outlive it: the node read "online" for ever
+          // (chaos engineOff, runs 50927196491 and 50936464241).
+          status.answers = false;
         }
       }
     }

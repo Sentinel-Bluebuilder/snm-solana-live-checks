@@ -586,12 +586,10 @@ const ACTIONS = {
     const out = await call('wallet.logout').then(() => 'logged out', (err) => `logout refused: ${String(err.message).slice(0, 120)}`);
     let other = null;
     if (out === 'logged out') other = (await call(`wallet.importKey --file "${otherFile}"`))?.address;
-    let st;
-    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(5_000)) {
-      st = await call(`deploy.status ${started.jobId}`).catch(() => st);
-      if (st && ['done', 'error', 'cancelled'].includes(st.phase)) break;
-    }
-    const ended = st?.phase ?? 'unknown';
+    // Under the other wallet the job is not that wallet's (run 50936464241: every deploy.status failed for 10 min). Note
+    // what it answers, give the deploy 3 min to run on, then come back and wait for its end under the lane wallet.
+    const underOther = await call(`deploy.status ${started.jobId}`).then((r) => `status ${r?.phase}`, (err) => `refused: ${String(err.message).slice(0, 80)}`);
+    await sleep(180_000);
     let otherMoney = null;
     if (other) {
       otherMoney = await money();
@@ -600,7 +598,17 @@ const ACTIONS = {
     }
     rmSync(otherFile, { force: true });
     assert((await call('wallet.get'))?.address === me, 'could not sign back in with the lane wallet');
-    assert(['done', 'error', 'cancelled'].includes(ended), `deploy still "${ended}" 10 min after the wallet switch`);
+    let st;
+    let lastErr = '';
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(5_000)) {
+      st = await call(`deploy.status ${started.jobId}`).catch((err) => {
+        lastErr = String(err.message).slice(0, 120);
+        return st;
+      });
+      if (st && ['done', 'error', 'cancelled'].includes(st.phase)) break;
+    }
+    const ended = st?.phase ?? `unknown (deploy.status: ${lastErr})`;
+    assert(['done', 'error', 'cancelled'].includes(ended), `deploy still "${ended}" 10 min after coming back to the lane wallet (under the other wallet: ${underOther})`);
     if (otherMoney) assert(otherMoney.sol === 0 && otherMoney.dvpn === 0, `the other wallet shows ${otherMoney.sol} SOL ${otherMoney.dvpn} tDVPN after the switch`);
     const n = (await call('nodes.list')).find((x) => x.id === started.nodeId);
     let fate = 'no record left (money back before funding)';
@@ -620,7 +628,7 @@ const ACTIONS = {
         fate = `node read "${n.status}", removed (${left ? 'bond unbonding' : 'record gone'})`;
       }
     }
-    return `${out}${other ? ', other wallet signed in' : ''} mid-deploy: deploy ended "${ended}"; back on the lane wallet: ${fate}`;
+    return `${out}${other ? `, other wallet signed in (deploy.status there: ${underOther})` : ''} mid-deploy: deploy ended "${ended}"; back on the lane wallet: ${fate}`;
   },
   // C2 (memory/TEST-LIST.md): the Docker engine that runs this lane's nodes is stopped (service and socket) with
   // nodes in the profile. Every read still answers within a minute, no node keeps reading "online" for 5 min, the app
@@ -1071,14 +1079,20 @@ const ACTIONS = {
         return { ok: false, error: String(err.message) };
       }
     };
+    // 512 bytes of emoji is within the size limit but more than the Memo program can escape for its log (it runs out of
+    // compute: run 50936464241). The app must refuse that by name with nothing moved; 512 plain bytes and a short emoji
+    // memo must land.
     const memo512 = '🚀'.repeat(127) + 'abcd';
     const memo513 = memo512 + 'e';
-    assert(Buffer.byteLength(memo512) === 512 && Buffer.byteLength(memo513) === 513, 'memo sizes built wrong');
+    const plain512 = 'snm-'.repeat(128);
+    const emojiShort = 'ok 🚀🌍✅ ' + 'é'.repeat(8);
+    assert(Buffer.byteLength(memo512) === 512 && Buffer.byteLength(memo513) === 513 && plain512.length === 512, 'memo sizes built wrong');
     const out = [];
     for (const [what, args, want] of [
       ['513-byte memo', `--amount 0.000001 --memo "${memo513}"`, /512 bytes/],
       ['below the smallest unit', '--amount 0.0000001', /smallest (unit|step)/],
       ['zero', '--amount 0', /greater than 0|nothing to send|both 0/i],
+      ['512-byte emoji memo', `--amount 0.000001 --memo "${memo512}"`, /memo.*(emoji|special characters)/i],
     ]) {
       const w0 = await money();
       const r = await send(args);
@@ -1088,7 +1102,11 @@ const ACTIONS = {
       out.push(`${what} refused`);
       await sleep(7_000);
     }
-    for (const [what, args] of [['512-byte emoji memo', `--amount 0.000001 --memo "${memo512}"`], ['empty memo', '--amount 0.000001 --memo ""']]) {
+    for (const [what, args] of [
+      ['512-byte plain memo', `--amount 0.000001 --memo "${plain512}"`],
+      ['short emoji memo', `--amount 0.000001 --memo "${emojiShort}"`],
+      ['empty memo', '--amount 0.000001 --memo ""'],
+    ]) {
       const d0 = await tokenBalance(to);
       const r = await send(args);
       assert(r?.ok !== false, `${what}: refused: ${String(r?.error).slice(0, 160)}`);

@@ -139,7 +139,7 @@ Limit: 50 KB a call, 1 MB a minute a channel. Calls the window makes (after the 
 | `cli:commands` | 46.5 | 1 a start | The whole command list with help, read once by the warm-up. Kept. |
 | `verify:status` | 28.4 | 1 a start | The last GitHub check with its file list, read once by the warm-up. Kept. |
 | `nodes:status` | 26.1 | when a node page opens | One status with 60 log lines for the page that shows them. Kept. |
-| `network:nodes` | 19.9 (2 nodes) | when the Network page opens | Every listed node in full. **Step 4:** ~165 KB at 1,100 nodes, the page uses 4 fields. |
+| `network:nodes` | 19.9 (2 nodes) | when the home page opens | **Fixed:** every account in full (~150 KB at 1,100 nodes) → the listed nodes with their country, owner and address on the wallet's own only, plus the account count (< 50 KB at 1,100; `network-view.test.tsx`). The CLI answers the full list. |
 | `events:list` | 12.7 | 1 a start + the Activity page | Up to 5,000 events. Kept. |
 | `nodes:list` | 2.8 | 13 a run | Kept. |
 | everything else | < 6 | | Kept. |

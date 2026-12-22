@@ -1,5 +1,5 @@
 import type { Connected } from '../../lib/users';
-import type { AppEvent, DeployedNode, NetworkNode, NodeLiveStatus, WalletState } from '../../../../shared/types';
+import type { AppEvent, DeployedNode, NetworkView, NodeLiveStatus, WalletState } from '../../../../shared/types';
 import type { Route } from '../../store/app';
 import { MIcon } from '../../components/MIcon';
 import { CountryFlag } from '../../components/CountryFlag';
@@ -30,7 +30,10 @@ export interface HomeData {
   /** Bytes served in the last 24 hours per node id, from the usage record; undefined until read. */
   dayBytes: Record<string, number> | undefined;
   /** Every node account on chain; null until read (or when the read is not possible). */
-  network: NetworkNode[] | null;
+  /** The listed nodes (owner and address on the wallet's own only); an older answer holds every account. */
+  network: NetworkView['nodes'] | null;
+  /** Node accounts read, listed or not; undefined from an answer that sent them all. */
+  networkAccounts?: number;
   /** Epoch ms of the chain read behind `network`; null when there is none. */
   networkAt: number | null;
   networkState: 'loading' | 'ready' | 'unavailable';
@@ -151,10 +154,10 @@ export function networkSummary(d: HomeData): NetworkSummary {
     for (const n of d.network) {
       if (!n.listed) continue;
       listed++;
-      const mine = myKeys.has(n.owner) || myPdas.has(n.address);
+      const mine = (n.owner !== undefined && myKeys.has(n.owner)) || (n.address !== undefined && myPdas.has(n.address));
       if (mine) {
         mineListed++;
-        seen.add(n.owner);
+        if (n.owner !== undefined) seen.add(n.owner);
       }
       bump(n.country, mine, true);
     }
@@ -170,7 +173,7 @@ export function networkSummary(d: HomeData): NetworkSummary {
     listedWithoutCountry,
     mineWithoutCountry,
     listedCountries: [...rows.values()].filter((row) => row.listed > 0).length,
-    accounts: d.network ? d.network.length : null,
+    accounts: d.network ? d.networkAccounts ?? d.network.length : null,
     mineListed,
     home: d.nodes.find((n) => n.country)?.country?.toUpperCase(),
   };

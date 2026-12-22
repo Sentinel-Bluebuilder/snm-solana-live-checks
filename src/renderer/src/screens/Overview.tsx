@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { NetworkSnapshot } from '../../../shared/types';
+import type { NetworkView } from '../../../shared/types';
 import { useApp } from '../store/app';
 import { usageBytes } from '../../../shared/usage';
 import { nodeHealth } from '../../../shared/node-health';
@@ -135,7 +135,7 @@ export function Overview() {
   }, []);
 
   // The public network snapshot is kept only while this page is open.
-  const [network, setNetwork] = useState<NetworkSnapshot | null>(null);
+  const [network, setNetwork] = useState<NetworkView | null>(null);
   const [networkState, setNetworkState] = useState<HomeData['networkState']>('loading');
   const loadNetwork = useCallback((force = false) => {
     window.api.nodes.network(force).then(
@@ -159,6 +159,7 @@ export function Overview() {
     wallet,
     statuses: liveStatuses,
     network: network?.nodes ?? null,
+    networkAccounts: network?.accounts,
     networkAt: network?.fetchedAt ?? null,
     networkState,
     ...totals,
