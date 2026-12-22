@@ -397,13 +397,15 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     const pauses: number[] = [];
     vi.useFakeTimers({ toFake: ['Date'] });
     try {
-      for (let pass = 0; pass < 20; pass++) {
+      const oldRows = db.prepare('SELECT COUNT(*) FROM node_samples WHERE node_id = ? AND ts < ?').pluck();
+      for (let pass = 0; pass < 60 * SCALE; pass++) {
         vi.setSystemTime(Date.now() + 61_000);
         const t = performance.now();
         m.recordSample({ nodeId: nodeId(0), ts: Date.now(), peers: 1, bytesIn: 1, bytesOut: 1, earningsUdvpn: 0, reachable: true });
         pauses.push(Math.round(performance.now() - t));
         // Caught up: at most each node's kept revenue row is older than 32 days.
-        const old = (db.prepare('SELECT COUNT(*) FROM node_samples WHERE ts < ?').pluck().get(Date.now() - 32 * DAY) as number);
+        let old = 0;
+        for (let i = 0; i < NODES; i++) old += oldRows.get(nodeId(i), Date.now() - 32 * DAY) as number;
         if (old <= NODES) break;
       }
     } finally {
@@ -411,7 +413,8 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     }
     console.log(`[db-growth] catch-up trim: ${pauses.length} passes, longest ${Math.max(...pauses)} ms (${pauses.join(', ')}); statistics for ${stats().join(', ')}`);
     expect(stats()).toEqual(expect.arrayContaining(['node_samples', 'use_sessions', 'earn_slots']));
-    expect(Math.max(...pauses)).toBeLessThan(2_500 * SLOW);
+    // A pass stops after 200 ms (metrics.ts TRIM_PASS_MS); the rest is one node's day and the odd checkpoint.
+    expect(Math.max(...pauses)).toBeLessThan(1_000 * SLOW);
     // The plans of each minute stay on their indexes with the statistics (checked again by the test above on reopen).
     m.closeMetrics();
     db = m.getDB()!;

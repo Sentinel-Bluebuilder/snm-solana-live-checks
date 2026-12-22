@@ -68,6 +68,7 @@ export function selfRearming(file: string, code: string): string[] {
 /** Repeats by design, each with its reason. */
 const REARMS: Record<string, string> = {
   'src/main/services/rpc-gateway.ts pump': 'the request queue: runs only while requests wait, stops when the lanes are empty',
+  'src/main/services/metrics.ts purgeNode': "a removed node's samples, a day a pass: stops when none are left or the database closed",
 };
 
 describe('efficiency guards', () => {

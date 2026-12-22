@@ -27,6 +27,7 @@ export function closeMetrics(): void {
   optimize(db, 'close');
   closeWalletView();
   trimmedAt = 0;
+  trimAfter = '';
   if (db?.open) db.close();
   db = null;
   dbFailed = false;
@@ -114,7 +115,14 @@ const TRIM_EVERY_MS = 86_400_000;
 /** A pass deletes at most this much of each node's oldest samples, and when more is left runs again after TRIM_AGAIN_MS. */
 const TRIM_DAY_MS = 86_400_000;
 const TRIM_AGAIN_MS = 60_000;
+/**
+ * A pass stops after this long and the next one starts at the following node. A day of every node in one pass held the
+ * main process 5.5 s at 100 nodes (db-scale.yml, a year of 100 nodes): the daily trim alone is that size there.
+ */
+const TRIM_PASS_MS = 200;
 let trimmedAt = 0;
+/** The node the next pass starts after, so every node gets its turn. */
+let trimAfter = '';
 
 /**
  * Drops samples older than KEEP_SAMPLES_MS, once a day (the first time after start), keeping each node's last reading
@@ -148,7 +156,16 @@ function trimSamples(handle: Database.Database, now: number): void {
     const drop = handle.prepare('DELETE FROM node_samples WHERE node_id = ? AND ts < ? AND ts != ?');
     let gone = 0;
     let behind = false;
-    for (const id of nodes) {
+    const began = performance.now();
+    const at = nodes.findIndex((id) => id > trimAfter);
+    const turn = at < 0 ? nodes : [...nodes.slice(at), ...nodes.slice(0, at)];
+    trimAfter = '';
+    for (const id of turn) {
+      if (performance.now() - began > TRIM_PASS_MS) {
+        behind = true;
+        break;
+      }
+      trimAfter = id;
       // At most one day a node a pass: after a week away the catch-up was one pause of seconds (db-growth.test.ts).
       const kept = recent.get(id, cutoff) ? -1 : ((keep.get(id, cutoff) as number | null) ?? -1);
       const first = oldest.get(id, kept) as number | null;
@@ -160,7 +177,10 @@ function trimSamples(handle: Database.Database, now: number): void {
     // Still behind: the next pass in a minute, not tomorrow.
     if (behind) trimmedAt = now - TRIM_EVERY_MS + TRIM_AGAIN_MS;
     if (gone) log.info('metrics: old samples trimmed', { rows: gone, keptDays: KEEP_SAMPLES_MS / 86_400_000, behind });
-    if (!behind) optimize(handle, 'daily');
+    if (!behind) {
+      trimAfter = '';
+      optimize(handle, 'daily');
+    }
   } catch (err) {
     log.debug('metrics trim failed', { err: (err as Error).message });
   }
