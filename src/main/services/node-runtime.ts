@@ -403,7 +403,11 @@ class RemoteRuntime implements NodeRuntime {
   private sudo = '';
   private homeBase = '';
   imageTag: string;
-  private readonly abort = () => this.client.destroy();
+  private readonly abort = () => {
+    // A check cut off (a server that stopped answering): its connection is never handed to the next read.
+    if (this.kept) dropKept(this.kept);
+    this.client.destroy();
+  };
 
   constructor(
     private readonly nodeId: string,
@@ -413,6 +417,8 @@ class RemoteRuntime implements NodeRuntime {
     private readonly signal?: AbortSignal,
     /** The node's folder saved at deploy (another login's home, maybe); undefined for older records. */
     private readonly storedHome?: string,
+    /** A kept connection (status reads): close() hands it back instead of ending it. */
+    private readonly kept?: KeptConnection,
   ) {
     assertNodeId(nodeId);
     this.label = host;
@@ -422,17 +428,23 @@ class RemoteRuntime implements NodeRuntime {
 
   /** Resolve uid/sudo and the absolute node home. Called once by openRuntime. */
   async init(): Promise<void> {
-    const id = await this.sh('id -u', 15_000);
-    const isRoot = id.output.trim() === '0';
-    if (!isRoot) {
-      const probe = await this.sh('sudo -n true 2>&1', 15_000);
-      if (probe.exitCode !== 0) {
-        throw noSudoError();
+    let login = this.kept?.login;
+    if (!login) {
+      const id = await this.sh('id -u', 15_000);
+      const isRoot = id.output.trim() === '0';
+      if (!isRoot) {
+        const probe = await this.sh('sudo -n true 2>&1', 15_000);
+        if (probe.exitCode !== 0) {
+          throw noSudoError();
+        }
       }
+      const found = (await this.sh('printf %s "$HOME"', 15_000)).output.trim();
+      if (!/^\/[A-Za-z0-9_./-]+$/.test(found) || found.includes('..')) throw new Error(`unsafe remote $HOME "${found}"`);
+      login = { sudo: isRoot ? '' : 'sudo -n ', home: found };
+      if (this.kept) this.kept.login = login;
     }
-    this.sudo = isRoot ? '' : 'sudo -n ';
-    const home = (await this.sh('printf %s "$HOME"', 15_000)).output.trim();
-    if (!/^\/[A-Za-z0-9_./-]+$/.test(home) || home.includes('..')) throw new Error(`unsafe remote $HOME "${home}"`);
+    this.sudo = login.sudo;
+    const home = login.home;
     this.homeBase = `${home}/${HOME_BASE_NAME}`;
     this.homeOnHost = `${this.homeBase}/${this.nodeId}`;
     if (this.storedHome && this.storedHome !== this.homeOnHost) {
@@ -456,7 +468,10 @@ class RemoteRuntime implements NodeRuntime {
       throw new Error(`${this.label} did not finish a command within ${Math.round(timeoutMs / 1000)} s: the server or its Docker is stuck, or the connection is too slow. Try again.`);
     }
     if (r.code === -1) throw new Error('remote command cancelled');
-    if (r.lost) throw new Error(`The connection to ${this.label} was lost while a command was running.`);
+    if (r.lost) {
+      if (this.kept) dropKept(this.kept);
+      throw new Error(`The connection to ${this.label} was lost while a command was running.`);
+    }
     // Every command on a full disk fails in its own words; the user needs only this (round 3, R3).
     if (r.code !== 0 && /No space left on device|ENOSPC/i.test(`${r.stdout}${r.stderr}`)) {
       log.warn('server disk full', { host: this.label, command: command.slice(0, 200), output: `${r.stdout}${r.stderr}`.slice(-300) });
@@ -955,6 +970,10 @@ class RemoteRuntime implements NodeRuntime {
 
   async close(): Promise<void> {
     this.signal?.removeEventListener('abort', this.abort);
+    if (this.kept) {
+      releaseKept(this.kept);
+      return;
+    }
     try {
       this.client.end();
     } catch (err) {
@@ -999,6 +1018,77 @@ async function connectSSH(creds: SSHCredentials, signal?: AbortSignal): Promise<
   return connectClient(creds, signal); // retries a stalled handshake (Q0341), explains a dead address
 }
 
+// ─── Kept connections for status reads ───
+
+/** How long a kept connection waits, unused, for the next status read (rounds are 1 min apart, 5 min while hidden). */
+const KEPT_IDLE_MS = 150_000;
+
+interface KeptConnection {
+  key: string;
+  client: Client;
+  /** The login it was opened with: a changed login (Reconnect) never reuses it. */
+  creds: SSHCredentials;
+  /** What `id -u`, `sudo -n true` and `$HOME` answered on it. */
+  login?: { sudo: string; home: string };
+  users: number;
+  idle?: NodeJS.Timeout;
+  dropped?: boolean;
+}
+
+/**
+ * One SSH connection per server for the background status reads, kept between rounds (eff5 lane 5: every 1-minute
+ * round opened a new connection and ran two login probes, 25 handshakes in 25 min away with one node). Deploy, removal
+ * and every other operation still open their own connection and close it.
+ */
+const keptConnections = new Map<string, KeptConnection>();
+
+function dropKept(kept: KeptConnection): void {
+  if (kept.dropped) return;
+  kept.dropped = true;
+  if (kept.idle) clearTimeout(kept.idle);
+  if (keptConnections.get(kept.key) === kept) keptConnections.delete(kept.key);
+  if (kept.users > 0) return; // ended by the last user's release
+  try {
+    kept.client.end();
+  } catch (err) {
+    log.debug('kept ssh client end failed', { host: kept.creds.host, err: (err as Error).message });
+  }
+}
+
+function releaseKept(kept: KeptConnection): void {
+  kept.users = Math.max(0, kept.users - 1);
+  if (kept.dropped) {
+    if (kept.users === 0) {
+      kept.dropped = false;
+      dropKept(kept);
+    }
+    return;
+  }
+  if (kept.users > 0) return;
+  kept.idle = setTimeout(() => dropKept(kept), KEPT_IDLE_MS);
+  kept.idle.unref?.();
+}
+
+async function keptConnection(creds: SSHCredentials, signal?: AbortSignal): Promise<KeptConnection> {
+  const key = `${creds.host.trim().toLowerCase()}:${creds.port || 22}:${creds.username}`;
+  const found = keptConnections.get(key);
+  // Two nodes on one server hold equal logins: they share it. A changed password or key (Reconnect) never does.
+  const sameLogin = (a: SSHCredentials) => a === creds || (a.password === creds.password && a.privateKey === creds.privateKey && a.passphrase === creds.passphrase);
+  if (found && sameLogin(found.creds) && !found.dropped) {
+    if (found.idle) clearTimeout(found.idle);
+    found.idle = undefined;
+    found.users += 1;
+    return found;
+  }
+  if (found) dropKept(found);
+  const client = await connectSSH(creds, signal);
+  const kept: KeptConnection = { key, client, creds, users: 1 };
+  client.on('close', () => dropKept(kept));
+  client.on('error', () => dropKept(kept));
+  keptConnections.set(key, kept);
+  return kept;
+}
+
 /**
  * Open a runtime for a node. Remote nodes need SSH credentials (held in
  * memory only; see node-manager rememberSSH). Always `close()` when done.
@@ -1007,6 +1097,8 @@ export async function openRuntime(
   node: Pick<DeployedNode, 'id' | 'target' | 'host' | 'runtimeId' | 'imageTag' | 'homeOnHost' | 'homeHost'>,
   creds?: SSHCredentials,
   signal?: AbortSignal,
+  /** reuse: a status read, which may share the server's kept connection (see keptConnections). */
+  opts: { reuse?: boolean } = {},
 ): Promise<NodeRuntime> {
   signal?.throwIfAborted();
   const tag = node.imageTag ?? LEGACY_IMAGE_TAG;
@@ -1016,10 +1108,11 @@ export async function openRuntime(
       `This node runs on ${node.host ?? 'a remote host'}. Reconnect over SSH (Nodes → node → Reconnect) so the app can manage it.`,
     );
   }
-  const client = await connectSSH(creds, signal);
+  const kept = opts.reuse ? await keptConnection(creds, signal) : undefined;
+  const client = kept?.client ?? await connectSSH(creds, signal);
   // The saved folder belongs to the server it was saved on: a node moved to another server has its folder there.
   const sameServer = !!node.homeHost && node.homeHost.trim().toLowerCase() === creds.host.trim().toLowerCase();
-  const rt = new RemoteRuntime(node.id, client, creds.host, tag, signal, sameServer ? node.homeOnHost : undefined);
+  const rt = new RemoteRuntime(node.id, client, creds.host, tag, signal, sameServer ? node.homeOnHost : undefined, kept);
   try {
     signal?.throwIfAborted();
     await rt.init();

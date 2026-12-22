@@ -47,6 +47,7 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 - `scheduler.ts`: `jobs`, `listeners`
 - `rpc-gateway.ts`: `servers`, `landedListeners`
 - `solana-client.ts`: `checks` (deleted when the check ends)
+- `node-runtime.ts`: `keptConnections` (one SSH connection per server for status reads; closed after 150 s unused, when it drops, when a check is cut off, or when the login changes)
 - `deploy.ts`: `jobs`, `starting`, `unfundedDeploys`, `lastProgress`
 - `docker.ts`: `ctlBuilds`, `ctlFailures`, `diskScans` (WeakMap)
 - `earnings.ts`: `lastSlots`, `firstSeen`, `removedNow`, `states`, `knownMeta`

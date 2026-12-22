@@ -670,8 +670,8 @@ async function keyIsEmpty(address: string): Promise<boolean> {
 }
 
 /** Host runtime (container + files) for a node. */
-async function withHost<T>(node: DeployedNode, fn: (rt: NodeRuntime) => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const rt = await openRuntime(node, getSSH(node.id), signal);
+async function withHost<T>(node: DeployedNode, fn: (rt: NodeRuntime) => Promise<T>, signal?: AbortSignal, opts: { reuse?: boolean } = {}): Promise<T> {
+  const rt = await openRuntime(node, getSSH(node.id), signal, opts);
   try {
     signal?.throwIfAborted();
     return await fn(rt);
@@ -2564,7 +2564,8 @@ async function liveStatusRaw(node: DeployedNode, maxAgeMs: number, withLogs = tr
           signal.throwIfAborted();
           status.logTail = logs;
         }
-      }, signal), node.host ?? 'the node server');
+        // A status read shares the server's kept SSH connection (node-runtime keptConnections).
+      }, signal, { reuse: true }), node.host ?? 'the node server');
     } catch (err) {
       const message = (err as Error).message;
       status.error = status.error ?? message;

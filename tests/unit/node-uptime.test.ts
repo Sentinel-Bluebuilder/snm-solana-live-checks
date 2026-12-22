@@ -11,6 +11,9 @@ const fake = vi.hoisted(() => ({
   remoteAnswer: '' as string,
   remoteInspect: { code: 0, stdout: '', stderr: '' },
   commands: [] as string[],
+  connects: 0,
+  ended: 0,
+  clients: [] as Array<{ emit: (ev: string) => void }>,
   store: { nodes: [] as unknown[], events: [] as unknown[], discoveredNodes: [] as unknown[] },
   host: { running: true, since: undefined as undefined | (() => Promise<number | undefined>) },
 }));
@@ -48,7 +51,14 @@ vi.mock('../../src/main/services/docker', async (real) => ({
 }));
 vi.mock('../../src/main/services/ssh', async (real) => ({
   ...(await real<object>()),
-  connectClient: async () => ({ end: () => undefined, on: () => undefined }),
+  connectClient: async () => {
+    fake.connects += 1;
+    const handlers: Record<string, () => void> = {};
+    const client = { end: () => { fake.ended += 1; }, destroy: () => undefined, on: (ev: string, fn: () => void) => { handlers[ev] = fn; return client; },
+      once: (ev: string, fn: () => void) => { handlers[ev] = fn; return client; }, emit: (ev: string) => handlers[ev]?.() };
+    fake.clients.push(client);
+    return client;
+  },
   runRemote: async (_client: unknown, command: string) => {
     fake.commands.push(command);
     if (command.includes('State.Running') && !command.includes('StartedAt')) return fake.remoteInspect;
@@ -126,6 +136,45 @@ describe('the start time Docker reports', () => {
     } finally {
       await rt.close();
     }
+  });
+});
+
+describe('the background status read keeps its SSH connection (data efficiency pass 3)', () => {
+  // eff5 lane 5, away, one node on a server: every 1-minute round opened a new SSH connection and ran `id -u` and
+  // `printf $HOME` before its reads (25 handshakes in 25 min). A status read now reuses the server's connection.
+  const creds = { host: 'h.test', port: 22, username: 'root' };
+  const open = async (c: object, reuse: boolean) => {
+    const { openRuntime } = await vi.importActual<typeof import('../../src/main/services/node-runtime')>('../../src/main/services/node-runtime');
+    const rt = await openRuntime({ id: ID, target: 'remote', host: 'h.test' } as never, c as never, undefined, { reuse });
+    await rt.close();
+  };
+  const probes = () => fake.commands.filter((c) => c === 'id -u' || c.includes('$HOME')).length;
+
+  it('one connection and one login probe for many reads; a new login, a dropped connection or other work connect again', async () => {
+    vi.resetModules();
+    fake.connects = 0;
+    fake.ended = 0;
+    fake.commands.length = 0;
+    for (let i = 0; i < 5; i++) await open(creds, true);
+    expect(fake.connects).toBe(1);
+    expect(probes()).toBe(2);
+    expect(fake.ended).toBe(0);
+    // Deploy, removal and other work keep their own connection, closed at the end.
+    await open(creds, false);
+    expect(fake.connects).toBe(2);
+    expect(fake.ended).toBe(1);
+    // Another node on the same server, with an equal login, shares it.
+    await open({ ...creds }, true);
+    expect(fake.connects).toBe(2);
+    // A changed login for the server (Reconnect) is never answered on the old connection.
+    const login = { ...creds, password: 'new' };
+    await open(login, true);
+    await open(login, true);
+    expect(fake.connects).toBe(3);
+    // The connection drops: the next read connects again.
+    fake.clients[fake.clients.length - 1]!.emit('close');
+    await open(login, true);
+    expect(fake.connects).toBe(4);
   });
 });
 

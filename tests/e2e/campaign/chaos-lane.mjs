@@ -566,6 +566,62 @@ const ACTIONS = {
     assert(!diffs.length, `window and CLI differ: ${diffs.slice(0, 6).join('; ')}`);
     return 'window and CLI agree on the wallet, every node record and the 30-day earnings';
   },
+  // G6 (memory/TEST-LIST.md): the person logs out and signs in with another (empty) wallet while a deploy runs, then
+  // comes back. The deploy ends within 10 min (done for the first wallet, or a plain failure), the other wallet is never
+  // charged, and back on the first wallet the node is either online or removable: nothing is stranded.
+  async switchDuringDeploy() {
+    assert(deploys < MAX_DEPLOYS, `deploy cap ${MAX_DEPLOYS} reached`);
+    const me = (await call('wallet.get'))?.address;
+    const port = BASE_PORT + 10 * portSlot++;
+    const started = await call(`deploy.start --moniker cl${LANE}-sw-${Date.now().toString(36).slice(-4)} --gb 0.002 --hr 0.001 --lease 0.001 ` +
+      `--service wireguard --port ${port} --host ${PUBLIC_IP} --skip-port-check --remember ${WHERE}`, 120_000);
+    deploys += 1;
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(300)) {
+      const st = await call(`deploy.status ${started.jobId}`).catch(() => null);
+      if (!st || ['fund', 'keygen', 'configure', 'done', 'error'].includes(st.phase)) break;
+    }
+    const otherFile = path.join(process.env.RUNNER_TEMP || '.', `other-${LANE}.json`);
+    const { Keypair } = await import('@solana/web3.js');
+    writeFileSync(otherFile, JSON.stringify(Array.from(Keypair.generate().secretKey)), { mode: 0o600 });
+    const out = await call('wallet.logout').then(() => 'logged out', (err) => `logout refused: ${String(err.message).slice(0, 120)}`);
+    let other = null;
+    if (out === 'logged out') other = (await call(`wallet.importKey --file "${otherFile}"`))?.address;
+    let st;
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(5_000)) {
+      st = await call(`deploy.status ${started.jobId}`).catch(() => st);
+      if (st && ['done', 'error', 'cancelled'].includes(st.phase)) break;
+    }
+    const ended = st?.phase ?? 'unknown';
+    let otherMoney = null;
+    if (other) {
+      otherMoney = await money();
+      await call('wallet.logout');
+      await call(`wallet.importKey --file "${KEYFILE}"`);
+    }
+    rmSync(otherFile, { force: true });
+    assert((await call('wallet.get'))?.address === me, 'could not sign back in with the lane wallet');
+    assert(['done', 'error', 'cancelled'].includes(ended), `deploy still "${ended}" 10 min after the wallet switch`);
+    if (otherMoney) assert(otherMoney.sol === 0 && otherMoney.dvpn === 0, `the other wallet shows ${otherMoney.sol} SOL ${otherMoney.dvpn} tDVPN after the switch`);
+    const n = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+    let fate = 'no record left (money back before funding)';
+    if (n) {
+      const on = await waitStatus(started.nodeId, 'online', 240_000).then(() => true, () => false);
+      if (on) {
+        live.push(started.nodeId);
+        fate = 'node online on the first wallet';
+      } else {
+        await call(`nodes.remove ${started.nodeId}`, 600_000);
+        let left;
+        for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(10_000)) {
+          left = (await call('nodes.list')).find((x) => x.id === started.nodeId);
+          if (!left || left.removalStage === 'unbonding') break;
+        }
+        assert(!left || left.removalStage === 'unbonding', `removal after the wallet switch stuck at "${left?.removalStage ?? left?.status}"`);
+        fate = `node read "${n.status}", removed (${left ? 'bond unbonding' : 'record gone'})`;
+      }
+    }
+    return `${out}${other ? ', other wallet signed in' : ''} mid-deploy: deploy ended "${ended}"; back on the lane wallet: ${fate}`;
+  },
   // C2 (memory/TEST-LIST.md): the Docker engine that runs this lane's nodes is stopped (service and socket) with
   // nodes in the profile. Every read still answers within a minute, no node keeps reading "online" for 5 min, the app
   // does not crash, and once the engine is back every node is online again (its container restarts with the engine).
@@ -691,6 +747,55 @@ const ACTIONS = {
     assert(!problem, problem);
     return `${note}; JSON files whole, ${before.length} node(s) and the wallet kept, saves work once there is room; profile put back`;
   },
+  // C7 (memory/TEST-LIST.md), second half: the profile folder is read-only (Linux: chmod a-w on the folder and its
+  // files). The app starts or stops with a message, a settings save is answered (never a hang), and once the folder is
+  // writable again the app starts with every node and the wallet, and saves work.
+  async readOnlyProfile() {
+    if (process.platform !== 'linux' || !STOP_APP || !START_APP) return 'skipped: Linux with --stop-app/--start-app only (checked)';
+    const dir = profileDir();
+    const before = (await call('nodes.list')).map((n) => n.id).sort();
+    const walletBefore = (await call('wallet.get'))?.address;
+    const sh = (cmd) => execFileSync('bash', ['-c', cmd], { stdio: 'inherit' });
+    cli.close();
+    execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+    let problem = '';
+    let note = '';
+    try {
+      sh(`chmod -R a-w '${dir}'`);
+      let up = true;
+      try {
+        execFileSync('bash', [START_APP], { stdio: 'inherit' });
+        await connectCli();
+      } catch (err) {
+        up = false;
+        note = `read-only: the app did not start (${String(err.message).slice(0, 80)})`;
+      }
+      if (up) {
+        const r = await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 7 })}'`, 60_000)
+          .then(() => 'saved', (err) => (/timed? ?out/i.test(err.message) ? 'hang' : `refused: ${String(err.message).slice(0, 120)}`));
+        if (r === 'hang') problem = 'read-only: a settings save got no answer in 60 s';
+        note = `read-only: app up, settings save ${r}`;
+        cli.close();
+        execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+      }
+    } catch (err) {
+      problem = problem || `read-only round: ${err.message}`;
+    } finally {
+      sh(`chmod -R u+w '${dir}'`);
+    }
+    execFileSync('bash', [START_APP], { stdio: 'inherit' });
+    await connectCli();
+    const ids = (await call('nodes.list')).map((n) => n.id).sort();
+    if (!problem && before.some((x) => !ids.includes(x))) problem = 'writable again: nodes missing from the list';
+    const w = await call('wallet.get').catch((err) => ({ error: err.message }));
+    if (!problem && w?.address !== walletBefore) problem = `writable again: wallet reads ${w?.address ?? w?.error}`;
+    await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 0 })}'`).catch((err) => {
+      if (!problem) problem = `writable again: settings save refused: ${err.message}`;
+    });
+    for (const l of live) await waitStatus(l, 'online', 300_000);
+    assert(!problem, problem);
+    return `${note}; writable again: ${before.length} node(s) and the wallet kept, saves work`;
+  },
   // C5 (memory/TEST-LIST.md): the app starts with no way to the chain (its only RPC is the fault proxy, hanging every
   // call), then the network comes back. The CLI comes up, reads answer within 2 min (an answer or a plain error, never
   // a hang), every node is still listed, and once the network is back the balance reads right without a restart.
@@ -755,6 +860,37 @@ const ACTIONS = {
     for (const l of live) await waitStatus(l, 'online', 300_000);
     assert(!problem, problem);
     return `${note}; ${before.length} node(s) listed; balance right once the network was back, no restart`;
+  },
+  // D4 (memory/TEST-LIST.md): a send signed with an expired blockhash (proxy stale-hash: the next blockhash answer is
+  // one at least 90 s old), or whose confirmation answers come 90 s late (slow-confirm). 0.01 tDVPN to this lane's node
+  // key lands exactly once or not at all, and the app's answer says which: never twice, never "ok" with nothing landed.
+  async staleSend(id) {
+    if (!PROXY) return 'skipped: no --proxy (checked)';
+    const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
+    assert(to, 'node has no key address');
+    const fault = rand() < 0.5 ? 'stale-hash' : 'slow-confirm';
+    const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
+    // stale-hash needs a blockhash the proxy saw 90 s ago: make the app read one, then wait.
+    if (fault === 'stale-hash') {
+      await call('wallet.refreshBalance').catch((err) => console.log(`warm-up read: ${err.message}`));
+      await call(`wallet.send --to ${to} --amount 0.000001`, 180_000).catch((err) => console.log(`warm-up send: ${err.message}`));
+      await sleep(95_000);
+    }
+    const [t0, w0] = [await tokenBalance(to), (await money()).dvpn];
+    await mode(`fail=${fault}&scope=app&times=1`);
+    let answer;
+    try {
+      answer = await call(`wallet.send --to ${to} --amount 0.01`, 300_000).then((r) => (r?.ok === false ? `refused: ${r.error}` : 'ok'), (err) => `error: ${String(err.message).slice(0, 160)}`);
+    } finally {
+      await mode('fail=none');
+    }
+    await sleep(30_000);
+    const got = Math.round(((await tokenBalance(to)) - t0) * 1e6) / 1e6;
+    const w1 = (await money()).dvpn;
+    assert(got === 0 || got === 0.01, `${fault}: the node key received ${got} for one send of 0.01`);
+    assert(Math.abs(w0 - w1 - got) < 1e-6, `${fault}: wallet ${w0} → ${w1}, node key +${got}`);
+    assert(!(answer === 'ok' && got === 0), `${fault}: the app answered ok, nothing landed`);
+    return `${fault}: send ${got ? 'landed once' : 'did not land'}; the app answered ${answer.slice(0, 120)}`;
   },
   // D1 (memory/TEST-LIST.md): the first RPC (the fault proxy) answers every call with 429, 503, or never (hang), drawn.
   // The app must carry on through its next RPC: reads answer, a 0.01 tDVPN send to a node key of this lane lands once,
@@ -1097,7 +1233,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'readOnlyProfile', 'staleSend', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

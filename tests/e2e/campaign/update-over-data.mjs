@@ -214,7 +214,10 @@ try {
     }
     if (userDataDir) {
       // C9: the app wrote its own files under the given profile path, and its log reads back as UTF-8.
-      for (const name of ['Local State', 'store.json', 'wallet.secret', 'cli-endpoint.json']) {
+      // "Local State" holds the safeStorage key on Windows only (macOS keeps it in the keychain, Linux in the secret
+      // service) and Chromium writes it lazily, so a killed Mac/Linux app may never have one: not a profile-path fault.
+      const names = ['store.json', 'wallet.secret', 'cli-endpoint.json', ...(process.platform === 'win32' ? ['Local State'] : [])];
+      for (const name of names) {
         check(fs.existsSync(path.join(userDataDir, name)), `${name} written under the profile path`);
       }
       const log = await fsp.readFile(path.join(userDataDir, 'logs', 'app.log'), 'utf8').catch((err) => `unreadable: ${err.message}`);

@@ -213,6 +213,25 @@ jobs:
           if pgrep -fl 'Sentinel Node Manager Solana'; then echo "FAIL something still running"; bad=1; else echo "PASS nothing left running"; fi
           if [ -e "$DATA/wallet.secret" ] && [ -e "$DATA/store.json" ]; then echo "PASS wallet and store kept"; else echo "FAIL wallet or store gone"; bad=1; fi
           exit $bad
+      # M3 (memory/TEST-LIST.md), Mac: a person without admin rights drags the app into ~/Applications, here a folder
+      # with spaces, non-ASCII and brackets; another starts it straight from the mounted dmg (read-only volume).
+      # Each run uses its own fresh profile so it starts like a first install.
+      - name: M3 install folder with spaces and non-ASCII, and the app run from the dmg
+        run: |
+          D="$HOME/Applications/Mes Outils Ü 测试 (x)"
+          mkdir -p "$D" "$RUNNER_TEMP/dmg"
+          hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/new.dmg"
+          ditto "$RUNNER_TEMP/dmg/$(basename "$APP")" "$D/$(basename "$APP")"
+          bad=0
+          n=0
+          for A in "$D/$(basename "$APP")" "$RUNNER_TEMP/dmg/$(basename "$APP")"; do
+            n=$((n + 1)); echo "== $A"
+            EXE="$A/Contents/MacOS/Sentinel Node Manager Solana"
+            node tests/e2e/campaign/update-over-data.mjs --phase seed --app "$EXE" --state "$RUNNER_TEMP/m3-$n.json" --log "$RUNNER_TEMP/app-m3-seed-$n.log" --user-data "$RUNNER_TEMP/m3 profile Ü $n" || bad=1
+            node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/m3-$n.json" --log "$RUNNER_TEMP/app-m3-verify-$n.log" --user-data "$RUNNER_TEMP/m3 profile Ü $n" --expect-version "$NEW_VERSION" || bad=1
+          done
+          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          exit $bad
       - name: App logs
         if: failure()
         run: |

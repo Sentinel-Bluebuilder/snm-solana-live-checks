@@ -335,7 +335,7 @@ jobs:
               'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
           fi
           CHAOS_PROXY=""
-          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault|offlineStart'; then
+          if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault|offlineStart|staleSend'; then
             # D2 (memory/TEST-LIST.md): the app's own RPC through the fault proxy of this commit (mode drop-send); deployed
             # nodes keep the public server (the app never hands a node a private address). Only the upstream's host is printed.
             HOST=127.0.0.1 PORT=18899 UPSTREAM="$DEVNET_RPC_URL" node tools/rpc-load/proxy.mjs > "$RUNNER_TEMP/proxy.log" 2>&1 &

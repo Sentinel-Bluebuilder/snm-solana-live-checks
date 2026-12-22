@@ -63,13 +63,13 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 |----------|--------|
 | RPC calls, credits, response bytes, by method and caller | M |
 | Docker calls by path and caller | M |
-| SSH sessions and commands by caller | A |
+| SSH sessions and commands by caller | M (eff5 lanes 4/5: a new connection + 2 login probes each round; fixed 1127d4a, one kept connection per server) |
 | Other HTTP by host | M |
 | Window network requests | A |
 | Programs started, by caller | A |
 | Timer firings by caller | M |
-| Database commits by writer; settings-file writes by writer | M |
-| Screen calls (IPC) and their bytes; pushed updates and their bytes | M |
+| Database commits by writer; settings-file writes by writer | M (eff5 lane 5 away: 3.4/min = recordUsage, the payments upsert that changes nothing unless an address moves, recordSample; kept: grouping saves at most 2 small WAL flushes a minute) |
+| Screen calls (IPC) and their bytes; pushed updates and their bytes | M (per channel in `DATA-INVENTORY.md`; fixed ab77e30 log tail, c362bb2 live stats while away) |
 | CPU: background process, window, GPU; idle wake-ups | M |
 | Memory of each app process | M |
 | Node container CPU and memory | A |

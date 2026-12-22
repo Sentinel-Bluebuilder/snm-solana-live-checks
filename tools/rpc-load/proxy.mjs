@@ -2,7 +2,7 @@
 // Every request goes through here, so the count does not depend on the app's own counter.
 //   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
 // GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
-// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|none[&scope=app][&times=N] sets a fault (scope=app: the
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|stale-hash|slow-confirm|none[&scope=app][&times=N] sets a fault (scope=app: the
 // Docker containers keep their server). /stats okAt: per source, the time of its last good answer.
 // WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
 // the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
@@ -22,6 +22,11 @@ let stats;
 let fault = 'none';
 let faultScope = 'all';
 let dropSendsLeft = 0;
+// D4 (memory/TEST-LIST.md): stale-hash answers the next N getLatestBlockhash calls with one seen at least 90 s ago
+// (expired or about to: a send signed with it cannot land), then clears itself; slow-confirm holds every
+// getSignatureStatuses answer 90 s. Both leave the counting and the default path as they are.
+let staleLeft = 0;
+const seenHashes = []; // { at, value } of getLatestBlockhash answers, oldest first (kept 10 min)
 let phase = 'start';
 const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
 function reset() {
@@ -122,6 +127,32 @@ async function forward(req, res, body) {
       b.bytesByMethod ??= {};
       for (const m of methods) b.bytesByMethod[m] = (b.bytesByMethod[m] ?? 0) + Math.round(text.length / methods.length);
     }
+    let out = text;
+    if (r.status === 200 && methods.length === 1 && methods[0] === 'getLatestBlockhash') {
+      try {
+        const j = JSON.parse(text.toString());
+        if (j?.result?.value?.blockhash) {
+          seenHashes.push({ at: Date.now(), value: j.result.value });
+          while (seenHashes.length && Date.now() - seenHashes[0].at > 600_000) seenHashes.shift();
+          if (hit(source) && fault === 'stale-hash') {
+            const old = seenHashes.find((h) => Date.now() - h.at >= 90_000);
+            if (old) {
+              j.result.value = old.value;
+              out = Buffer.from(JSON.stringify(j));
+              staleLeft -= 1;
+              console.log(`stale-hash: answered a blockhash ${Math.round((Date.now() - old.at) / 1000)} s old (${staleLeft} left)`);
+              if (staleLeft <= 0) fault = 'none';
+            } else console.log('stale-hash: no blockhash 90 s old seen yet, answered the fresh one');
+          }
+        }
+      } catch (err) {
+        console.log(`blockhash answer not read: ${err.message}`);
+      }
+    }
+    if (hit(source) && fault === 'slow-confirm' && methods.includes('getSignatureStatuses')) {
+      await new Promise((r2) => setTimeout(r2, 90_000));
+      if (res.writableEnded || req.socket.destroyed) return;
+    }
     if (hit(source) && fault === 'drop-send' && methods.includes('sendTransaction')) {
       // The transaction reached the chain, but its answer is lost: the caller must find out by itself, never send twice.
       dropSendsLeft -= 1;
@@ -131,7 +162,7 @@ async function forward(req, res, body) {
       return;
     }
     res.writeHead(r.status, headers);
-    res.end(text);
+    res.end(out);
   } catch (err) {
     res.writeHead(502);
     res.end(`upstream ${upstream.host}: ${err.message}`);
@@ -235,6 +266,7 @@ const server = http.createServer((req, res) => {
     faultScope = url.searchParams.get('scope') ?? 'all';
     // drop-send: only the next N sends lose their answer (default 1); then the fault clears itself.
     dropSendsLeft = Number(url.searchParams.get('times') ?? 1) || 1;
+    staleLeft = dropSendsLeft;
     console.log(`fault ${fault} (${faultScope})`);
     res.end(fault);
     return;
