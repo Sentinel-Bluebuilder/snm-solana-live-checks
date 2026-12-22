@@ -50,7 +50,7 @@ jobs:
           test -L "$RUNNER_TEMP/dmg/Applications"
           APP=$(basename "$(ls -d "$RUNNER_TEMP"/dmg/*.app)")
           ditto "$RUNNER_TEMP/dmg/$APP" "/Applications/$APP"
-          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          bash "$GITHUB_WORKSPACE/.github/live/detach-dmg.sh" "$RUNNER_TEMP/dmg"
           xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "/Applications/$APP"
           # Unsigned, so macOS must ask ("Open Anyway"). It must not call the app damaged.
           spctl --assess --type execute -vv "/Applications/$APP" 2>&1 | tee "$RUNNER_TEMP/spctl.txt" || true

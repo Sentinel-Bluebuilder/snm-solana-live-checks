@@ -1129,7 +1129,8 @@ const ACTIONS = {
       await sleep(7_000);
     }
     for (const [what, args] of [
-      ['512-byte plain memo', `--amount 0.000001 --memo "${plain512}"`],
+      // D7: the largest transaction the app builds: SOL transfer + token account create + token transfer + 512-byte memo.
+      ['512-byte plain memo with SOL (largest send)', `--amount 0.000001 --sol 0.000001 --memo "${plain512}"`],
       ['short emoji memo', `--amount 0.000001 --memo "${emojiShort}"`],
       ['empty memo', '--amount 0.000001 --memo ""'],
     ]) {

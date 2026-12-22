@@ -15,7 +15,13 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { getCurrentFuseWire, FuseV1Options, FuseState } = require('@electron/fuses');
+const { getCurrentFuseWire, FuseV1Options } = require('@electron/fuses');
+// FuseState is not re-exported by the package index (1.8.0): read it from its constants file.
+const { FuseState } = require('@electron/fuses/dist/constants');
+if (!FuseState || FuseState.ENABLE === undefined) {
+  console.error('FAIL cannot load FuseState from @electron/fuses');
+  process.exit(1);
+}
 
 const bin = process.argv[2];
 if (!bin || !existsSync(bin)) {

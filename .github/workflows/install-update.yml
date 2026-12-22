@@ -164,7 +164,7 @@ jobs:
             hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" "$1"
             rm -rf "$APP"   # Finder's "Replace"
             ditto "$RUNNER_TEMP/dmg/$(basename "$APP")" "$APP"
-            hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+            bash "$GITHUB_WORKSPACE/.github/live/detach-dmg.sh" "$RUNNER_TEMP/dmg"
           }
           declare -f install_dmg > "$RUNNER_TEMP/install_dmg.sh"
           install_dmg "$RUNNER_TEMP/old.dmg"
@@ -230,7 +230,7 @@ jobs:
             node tests/e2e/campaign/update-over-data.mjs --phase seed --app "$EXE" --state "$RUNNER_TEMP/m3-$n.json" --log "$RUNNER_TEMP/app-m3-seed-$n.log" --user-data "$RUNNER_TEMP/m3 profile Ü $n" || bad=1
             node tests/e2e/campaign/update-over-data.mjs --phase verify --app "$EXE" --state "$RUNNER_TEMP/m3-$n.json" --log "$RUNNER_TEMP/app-m3-verify-$n.log" --user-data "$RUNNER_TEMP/m3 profile Ü $n" --expect-version "$NEW_VERSION" || bad=1
           done
-          hdiutil detach -quiet "$RUNNER_TEMP/dmg"
+          bash "$GITHUB_WORKSPACE/.github/live/detach-dmg.sh" "$RUNNER_TEMP/dmg"
           exit $bad
       - name: App logs
         if: failure()
