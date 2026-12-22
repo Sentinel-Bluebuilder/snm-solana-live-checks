@@ -69,8 +69,9 @@ describe('a clean-up step the server refuses', () => {
   it('is an error, so the node key is not reported as deleted', async () => {
     const rt = await open();
     s.answer = () => ({ err: 'rm: cannot remove: Read-only file system', code: 1 });
-    await expect(rt.removeHome()).rejects.toThrow(/Read-only file system/);
-    await expect(rt.removeFile('ctl/keys/owner.json')).rejects.toThrow(/Read-only file system/);
+    // Still an error, now in plain words (sweep-P P1-3): the read-only disk is named, not the shell's text.
+    await expect(rt.removeHome()).rejects.toThrow(/The disk on .* is read-only/);
+    await expect(rt.removeFile('ctl/keys/owner.json')).rejects.toThrow(/The disk on .* is read-only/);
   });
 
   it('a container that cannot be deleted is an error', async () => {
@@ -99,7 +100,10 @@ describe('a clean-up step the server refuses', () => {
       s.answer = (cmd) => (/ufw status/.test(cmd) ? { out: 'Status: active' } : a);
     };
     ufw({ out: 'ERROR: Could not write rules', code: 1 });
-    await expect(rt.closePorts([41000])).rejects.toThrow(/Could not write rules/);
+    // Still an error; the step and the server are named, ufw's own words go to the log (sweep-P P1-2).
+    const refused = rt.closePorts([41000]);
+    await expect(refused).rejects.toThrow(/Closing ports 41000\/tcp .* failed/);
+    await expect(refused).rejects.not.toThrow(/Could not write rules/);
     ufw({ out: 'Could not delete non-existent rule', code: 1 });
     await expect(rt.closePorts([41000])).resolves.toBeUndefined();
   });

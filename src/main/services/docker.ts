@@ -474,6 +474,21 @@ export function localBuildxVersion(): Promise<{ ok: boolean; output: string }> {
 
 export const HAS_IMAGE_TIMEOUT_MS = 30_000;
 
+/**
+ * Remove a node image no node uses any more (a node moved to a newer one). Never forced: Docker refuses while any
+ * container, running or stopped, was made from it, so another node on that image keeps it. False when refused.
+ */
+export async function removeImage(tag: string): Promise<boolean> {
+  const c = await getClient();
+  try {
+    await withDockerTimeout(() => c.getImage(tag).remove(), 60_000, 'remove a superseded node image');
+    return true;
+  } catch (err) {
+    log.info('superseded node image kept', { tag, err: (err as Error).message });
+    return false;
+  }
+}
+
 export async function hasImage(tag: string): Promise<boolean> {
   const c = await getClient();
   try {

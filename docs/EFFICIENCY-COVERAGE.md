@@ -158,6 +158,7 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | The daily sample trim after days away | **S**: `db-growth.test.ts` + `metrics.test.ts`; fixed: one pause of 3.4 s for 9 days -> a day a pass, a minute apart (~0.3 s each; up to ~2 s when a checkpoint falls in it) |
 | Statements prepared again each round | **S**: `db-growth.test.ts`; fixed: 16 a round of 3 nodes (sample insert, last revenue, slot and day totals, usage state) -> 0 (`sql-cache.ts`) |
 | Readers that hold the WAL (checkpoint starvation, sqlite.org `wal.html`) | **X** + **S**: every `.iterate()` (exports, history, payments) is read to its end in one synchronous task, so no snapshot outlives it; `write-batch.test.ts` checks a truncating checkpoint completes after a view read, and a half-read iterator (control) blocks it |
+| Superseded node images on a server (disk outside the database) | **S**: `action-faults.test.ts`; fixed: a node moved to the current image left the old one for good (one full image an update; only dangling images were pruned) -> removed after the move, never forced, so another node's image stays |
 | Research: other apps' SQLite and cache practice | `docs/RESEARCH-DB-CACHE.md` (13 MB db + 16 MB cache sources) |
 | The window's heaviest reads while a round writes, at 6 months | **X**: one process, one JS thread: a read waits at most for the one statement running; the wallet view reads on its own WAL connection (never blocked by a writer) and commits the round's batch first, so it sees every write |
 

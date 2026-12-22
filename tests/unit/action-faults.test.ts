@@ -39,6 +39,7 @@ const w = vi.hoisted(() => ({
   /** The node account is closed and its bond waits in the unbonding account. */
   closed: false,
   log: [] as string[],
+  removedImages: [] as string[],
 }));
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp/snm-actions', isPackaged: true }, BrowserWindow: { getAllWindows: () => [] }, safeStorage: { isEncryptionAvailable: () => true } }));
@@ -135,6 +136,7 @@ vi.mock('../../src/main/services/node-runtime', async (original) => {
         prepare: async () => undefined,
         imageReady: async () => step('imageReady', () => true),
         buildImage: async () => undefined,
+        removeImage: async (tag: string) => step(`remove image ${tag}`, () => (w.removedImages.push(tag), true)),
         listHomes: async () => [],
         readFile: async (f: string) => step(`read ${f}`, () => w.files[f] ?? ''),
         writeFile: async (f: string, text: string) => step(`write ${f}`, () => void (w.files[f] = text)),
@@ -170,7 +172,7 @@ const { NODE_CONFIG, SERVICE_CONFIGS } = await import('../fixtures/node-home');
 const record = () => w.store.nodes[0] as DeployedNode;
 
 const setUp = (): void => {
-  Object.assign(w, { at: 0, cut: 0, mode: 'before', dead: false, stays: false, noSync: false, kill: false, killed: false, skewMs: 0, listedAgoSec: 60, closed: false, log: [] });
+  Object.assign(w, { at: 0, cut: 0, mode: 'before', dead: false, stays: false, noSync: false, kill: false, killed: false, skewMs: 0, listedAgoSec: 60, closed: false, log: [], removedImages: [] });
   w.files = { 'config.toml': "[rpc]\nurl = 'https://api.devnet.solana.com'\n", 'node/config.toml': patchNodeConfig(NODE_CONFIG, { apiAddrs: [HOST], apiPort: 41000 }) };
   for (const [type, text] of Object.entries(SERVICE_CONFIGS)) w.files[`node/${type}/config.toml`] = text;
   w.container = { running: true, ports: [41000, 41001, 41002, 41003, 41004], config: w.files['node/config.toml'] };
@@ -341,6 +343,22 @@ describe("this computer's clock jumps after a start", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     await look();
     same('status', record().status, 'loading');
+  });
+});
+
+describe('a node moved to the current image', () => {
+  it('leaves no superseded node image behind on its server (data efficiency pass 3, DB11)', async () => {
+    record().imageTag = 'node-manager/dvpnd:prebuilt-0.3.9';
+    const out = await finish(manager.updateNodePricing(ID, 0.005, 0.006, { leaseHourlyPriceDVPN: 0.007 }));
+    same('change', [out.ok, out.error], [true, undefined]);
+    expect(record().imageTag).toBe('node-manager/dvpnd:prebuilt-0.3.11');
+    expect(w.removedImages).toEqual(['node-manager/dvpnd:prebuilt-0.3.9']);
+  });
+
+  it('a node already on the current image removes nothing', async () => {
+    const out = await finish(manager.updateNodePricing(ID, 0.005, 0.006, { leaseHourlyPriceDVPN: 0.007 }));
+    same('change', [out.ok, out.error], [true, undefined]);
+    expect(w.removedImages).toEqual([]);
   });
 });
 

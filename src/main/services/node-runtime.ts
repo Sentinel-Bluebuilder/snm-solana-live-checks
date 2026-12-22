@@ -29,6 +29,7 @@ import {
   execInside,
   getClient,
   hasImage,
+  removeImage,
   isRunning,
   nodeCommand,
   plainStartError,
@@ -87,6 +88,8 @@ export interface NodeRuntime {
   prepare(): Promise<void>;
   imageReady(): Promise<boolean>;
   buildImage(onLog: (line: string) => void, signal?: AbortSignal): Promise<void>;
+  /** Remove an image no container uses any more (never forced); false when Docker keeps it. */
+  removeImage?(tag: string): Promise<boolean>;
   /** Write a file under the node home (relative path), mode 0600 by default. */
   writeFile(rel: string, content: string, mode?: number): Promise<void>;
   /** Several files that belong together (mode 0600): a cut connection leaves all of the old ones or all of the new ones. */
@@ -192,6 +195,10 @@ class LocalRuntime implements NodeRuntime {
 
   buildImage(onLog: (line: string) => void, signal?: AbortSignal): Promise<void> {
     return ensureImage(this.imageTag, onLog, signal);
+  }
+
+  removeImage(tag: string): Promise<boolean> {
+    return removeImage(tag);
   }
 
   // File access falls back to sudo when the node container (root) owns the files: rootful
@@ -589,6 +596,12 @@ class RemoteRuntime implements NodeRuntime {
   async imageReady(): Promise<boolean> {
     const r = await this.sh(`${this.docker(['image', 'inspect', this.imageTag])} >/dev/null 2>&1 && echo yes || echo no`, 30_000);
     return r.output.trim().endsWith('yes');
+  }
+
+  async removeImage(tag: string): Promise<boolean> {
+    const r = await this.sh(`${this.docker(['image', 'rm', tag])} 2>&1`, 60_000);
+    if (r.exitCode !== 0) log.info('superseded node image kept', { host: this.label, tag, output: r.output.trim().slice(-300) });
+    return r.exitCode === 0;
   }
 
   async buildImage(onLog: (line: string) => void, signal?: AbortSignal): Promise<void> {

@@ -1152,7 +1152,12 @@ async function patchAndRestart(
         await startOnHost(node, rt, () => rt.restartContainer());
         return { runtimeId: node.runtimeId, imageTag };
       }
-      return { runtimeId: await startOnHost(node, rt, () => rt.startContainer(nodePorts(node))), imageTag };
+      const runtimeId = await startOnHost(node, rt, () => rt.startContainer(nodePorts(node)));
+      // The node left its old image: it stayed on the server for good, one full image an update (DB11).
+      if (node.imageTag && imageTag !== node.imageTag) {
+        await rt.removeImage?.(node.imageTag).catch((err: unknown) => log.info('superseded node image not removed', { id: node.id, tag: node.imageTag, err: (err as Error).message }));
+      }
+      return { runtimeId, imageTag };
     } catch (err) {
       if (after === before) throw err;
       throw new Error(`${(err as Error).message.replace(/\.?$/, '.')} The new settings are already saved on the server. The node uses them from its next start.`);
