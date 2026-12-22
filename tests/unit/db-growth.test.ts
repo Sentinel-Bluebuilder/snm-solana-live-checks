@@ -295,6 +295,24 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
       console.log(`[db-growth] one hour of rounds, 20 nodes: ${written.toFixed(1)} MB into the log (${(written / NODES).toFixed(2)} MB per node an hour)`);
       expect(written).toBeGreaterThan(1);
       expect(written / NODES).toBeLessThan(3);
+      // Which pages one round writes: each WAL frame names its page (24-byte header, then the page); dbstat names the
+      // table or index of each page.
+      checkpoint();
+      await inWriteBatch(async () => {
+        for (let i = 0; i < NODES; i++) for (const write of Object.values(writers)) write(nodeId(i), i, hour + 60 * MIN, 60);
+      });
+      const walFile = await fs.readFile(`${file}-wal`);
+      const pageSize = walFile.readUInt32BE(8);
+      const pages: number[] = [];
+      for (let at = 32; at + 24 + pageSize <= walFile.length; at += 24 + pageSize) pages.push(walFile.readUInt32BE(at));
+      try {
+        const owner = new Map((db.prepare('SELECT pageno, name FROM dbstat').all() as Array<{ pageno: number; name: string }>).map((r) => [r.pageno, r.name]));
+        const by = new Map<string, number>();
+        for (const pg of pages) by.set(owner.get(pg) ?? (pg === 1 ? 'header' : 'free list'), (by.get(owner.get(pg) ?? (pg === 1 ? 'header' : 'free list')) ?? 0) + 1);
+        console.log(`[db-growth] one round of 20 nodes: ${pages.length} page writes (${new Set(pages).size} distinct): ${[...by].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+      } catch (err) {
+        console.log(`[db-growth] no dbstat: ${(err as Error).message}`);
+      }
     } finally {
       db.pragma('wal_autocheckpoint = 1000');
       checkpoint();

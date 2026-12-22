@@ -265,3 +265,10 @@ Measured on the 6-month, 20-node database of `db-growth.test.ts`; each fix fails
 
 Kept: free pages after the trims (13%, reused by new rows; a VACUUM would rewrite the whole file); rc1's database opens
 in main in 66 ms at 6 months.
+
+Why 17 MB an hour when a round saves ~200 bytes a node: SQLite writes whole 4 KB pages. One round of 20 nodes writes 98
+pages (WAL frames mapped to tables through `dbstat`): ~32 in the sample index (sorted by node, so each node's new row
+is on its own page), ~44 for each node's 15-minute slot and day totals, the rest 1-4 each in the session tables. About
+14 KB a node a minute, 0.9 MB an hour, all on the local disk. Writing the slot and day totals once a slot instead of
+every minute would cut it ~3 times; **kept every minute (owner, 2026-12-22)**: the money figures on screen stay what is
+saved, and a crash loses at most 2 s.

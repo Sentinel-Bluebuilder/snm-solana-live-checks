@@ -736,6 +736,40 @@ const ACTIONS = {
     assert(!problems.length, problems.join('; '));
     return `empty wallet: deploy and send refused by name (${said.join('; ')}); lane wallet and its nodes back`;
   },
+  // B11 (memory/TEST-LIST.md): many nodes on one server, port blocks packed end to end and of mixed sizes (one
+  // protocol = 5 ports; every third node runs two protocols, a block of its own size). Fills the lane up to
+  // --max-deploys (12 = 10 more nodes, 22 = 20). Before each deploy, one into the block just used must be refused
+  // before any money moves. Then every node of the lane is online at once.
+  async denseHost() {
+    const n = MAX_DEPLOYS - deploys;
+    if (n < 3) return `skipped: ${n} deploy(s) left under --max-deploys (checked)`;
+    let port = BASE_PORT + 2000;
+    const t = Date.now();
+    const sizes = [];
+    for (let i = 0; i < n; i++) {
+      if (i > 0) {
+        const before = await money();
+        const r = await call(`deploy.start --moniker cl${LANE}-overlap --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard ` +
+          `--port ${port - 1} --host ${PUBLIC_IP} --skip-port-check ${WHERE}`, 120_000)
+          .then((x) => (x?.ok === false ? `refused: ${x.error}` : `accepted (job ${x?.jobId})`), (err) => `refused: ${err.message}`);
+        assert(r.startsWith('refused'), `a deploy into the port block of node ${i} was not refused: ${r.slice(0, 160)}`);
+        await sameMoney(before, 'the refused overlapping deploy');
+      }
+      const protocols = i % 3 === 2 ? 'wireguard,v2ray' : '';
+      await deployOne({ protocols, port });
+      if (protocols) sixNode = undefined; // two protocols, not the six of sixProtocols
+      const rec = (await call('nodes.list')).find((x) => x.id === live[live.length - 1]);
+      const size = Number(rec?.portCount) || 5;
+      sizes.push(size);
+      port += size;
+    }
+    const list = await call('nodes.list');
+    const ours = list.filter((x) => live.includes(x.id));
+    const notOnline = ours.filter((x) => x.status !== 'online').map((x) => `${x.id.slice(0, 8)} ${x.status}`);
+    assert(!notOnline.length, `with ${ours.length} nodes on the host, not online: ${notOnline.join(', ')}`);
+    return `${n} more nodes on this host (${ours.length} running at once), port blocks of ${[...new Set(sizes)].join(' and ')} packed end to end, ` +
+      `each overlapping deploy refused before money; all online after ${Math.round((Date.now() - t) / 60_000)} min`;
+  },
   // D8 (memory/TEST-LIST.md): "Find my nodes" over a wallet history of thousands of transactions (the devnet funder,
   // about 9,000, read only: needs no key and saves nothing). The scan pages it all within 10 min, counts what an
   // independent read counts, and the app answers other calls while it runs. No money moves.

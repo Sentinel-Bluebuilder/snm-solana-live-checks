@@ -120,7 +120,7 @@ jobs:
           for lane in $(node -e "console.log(JSON.parse(process.env.LANES).join(' '))"); do
             addr=$(node scripts/campaign/derive-lane.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lane "$lane")
             node scripts/campaign/fund.mjs --from env:CAMPAIGN_KEYFILE --to "$addr" --sol "${{ inputs.sol }}" --dvpn "${{ inputs.dvpn }}" \
-              --memo "snm-campaign ${{ inputs.rc }} lane-$lane run-${{ github.run_id }}" --step "fund lane-$lane" --cap-sol 0.6 --cap-dvpn 5
+              --memo "snm-campaign ${{ inputs.rc }} lane-$lane run-${{ github.run_id }}" --step "fund lane-$lane" --cap-sol 2 --cap-dvpn 25
             sleep 7
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
