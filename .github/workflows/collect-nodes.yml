@@ -114,6 +114,19 @@ jobs:
         run: |
           w=${{ needs.plan.outputs.wait }}
           if [ "$w" -gt 0 ]; then echo "sleeping ${w}s"; sleep "$w"; fi
+      # The lanes run swept the lane wallet to 0 SOL: without a fee float the last removal steps are refused
+      # ("too little SOL for the network fees", collect 50963583726 lane 5). Tops up only what is missing; the sweep
+      # job takes the rest back. Lanes start 7 s apart so the campaign wallet never sends two at once.
+      - name: Give the lane wallet SOL for the removal fees
+        env:
+          CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
+          DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
+          LEDGER_CSV: ${{ runner.temp }}/ledger-collect-fund.csv
+        run: |
+          sleep $(( ${{ matrix.lane }} * 7 ))
+          addr=$(node scripts/campaign/derive-lane.mjs --campaign env:CAMPAIGN_KEYFILE --rc "${{ inputs.rc }}" --lane "${{ matrix.lane }}")
+          node scripts/campaign/fund.mjs --from env:CAMPAIGN_KEYFILE --to "$addr" --sol 0.02 --dvpn 0 --cap-sol 0.05 \
+            --memo "snm-campaign ${{ inputs.rc }} lane-${{ matrix.lane }} collect run-${{ github.run_id }}" --step "collect fees lane-${{ matrix.lane }}"
       - name: Finish every removal the lane left
         env:
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
