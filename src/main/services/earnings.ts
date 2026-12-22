@@ -2,6 +2,7 @@ import { prepareTrafficRevenue } from './traffic-revenue';
 import type Database from 'better-sqlite3';
 import { log } from './logger';
 import { getDB } from './metrics';
+import { batchWrites } from './write-batch';
 import { isWalletView, walletView } from './wallet-db';
 import { withWalletScope } from './wallet-scope';
 import { readStore } from './store';
@@ -73,6 +74,7 @@ export function readDb(): Database.Database | null {
 function db(): Database.Database | null {
   const handle = ready?.open ? ready : getDB();
   if (!handle) return null;
+  batchWrites(handle);
   try {
     if (ready === handle) {
       const zone = timeZone();

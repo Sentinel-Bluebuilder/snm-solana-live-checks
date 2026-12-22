@@ -150,8 +150,8 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | `userData` by file: database, WAL, store, backups, logs (capped at 5 files), crash dumps (local only) | live |
 | Node container: log size (capped 20 MB x 3), disk, image download on an update | live |
 | Node database copy (images before 0.3.10 leave session details out; `node-records.ts` copies the node's whole database, up to 128 MB) | **S**: `node-records.test.ts`; fixed: a quick copy repeated for every new session (8 MB database: 520 MB an hour) -> at most 64 MB an hour |
-| WAL and free pages after the daily trims (no `journal_size_limit`, no `auto_vacuum`) | `db-growth.test.ts` (pass 3 step A2) |
-| Bytes written to disk per hour, per state | `db-growth.test.ts` + live WAL growth (step A3) |
+| WAL and free pages after the daily trims | **S**: `db-growth.test.ts`; fixed: the WAL file kept the size of the biggest write (18 MB, 132 MB after an import) -> 4 MB (`journal_size_limit`); free pages 13%, reused, kept |
+| Bytes written to disk per hour, per state | **S**: `db-growth.test.ts`; fixed: each writer committed alone, 92 MB an hour for 20 nodes -> 17 MB with one batch a round (`write-batch.ts`); live WAL growth in eff7 |
 | Upgrade from rc1's schema on a 6-month database: migration time | seeded test (step A4) |
 | Wallet databases (`wallet-db.ts`): handles, memory, first read with 10 wallets and switches | test (step A5) |
 | The window's heaviest reads while a round writes, at 6 months | `db-growth.test.ts` (step A6) |

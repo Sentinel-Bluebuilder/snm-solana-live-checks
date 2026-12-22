@@ -40,6 +40,13 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 - **Open:** 27 ms to the first earnings read. `daysInStep` (whole-ledger sums) costs ~10 ms of it.
 - **Each minute's statements** on growing tables find their rows by index (`EXPLAIN QUERY PLAN`, no `SCAN`).
 
+## Writing to disk (`metrics.sqlite`)
+WAL mode, `journal_size_limit` 4 MB (the WAL file was left at the size of the biggest write: 18 MB after the trims,
+132 MB after a 6-month import). A status round's writes go in one batch, committed within 2 s and at the round's end
+(`write-batch.ts`); outside a round each write commits alone. One hour of rounds for 20 nodes: 92 MB into the WAL,
+unbatched; 17 MB in one batch a round (`db-growth.test.ts`). Free pages after the trims: 31 of 234 MB, reused by new
+rows (no `auto_vacuum`, kept).
+
 ## In-memory Maps, Sets and arrays (`src/main`, module level)
 
 **Bounded: keyed by node, job, command, server, port or wallet; or cleared when the work ends.**

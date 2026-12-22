@@ -55,6 +55,7 @@ import { PREBUILT_IMAGE_TAG } from './prebuilt-image';
 import { addEvent } from './events';
 import { assertWalletScope, markNode, nodeBelongsTo, nodeWallet, ownNodes, payoutAddress, scopedNodeIds, withWalletScope } from './wallet-scope';
 import { recordSample, purgeNode, history, lastRevenue } from './metrics';
+import { inWriteBatch } from './write-batch';
 import { lifetimeEarned, markRemoved, noteFeeRate, prepareEarnings, recordPayout, recordReading, recordTraffic, recordWithdrawal, unpaidEarned } from './earnings';
 import { observedTransfer, type TrafficReading } from './traffic-sample';
 import { checkPayments, resumePayments } from './payments';
@@ -2844,7 +2845,8 @@ export async function pollNodesNow(): Promise<void> {
   // Status checks run side by side: one at a time, 1,000 nodes took hours a pass (a dead server alone
   // holds a check up to 90 s). liveStatus caps them at STATUS_CHECKS_AT_ONCE app-wide, so this queues
   // rather than opening 1,000 sessions.
-  await Promise.all(nodes.filter((n) => !n.removalStage).map((n) => checkOne(n)));
+  // One write batch for the round (write-batch.ts): its writers share pages, each commit wrote them again.
+  await inWriteBatch(() => Promise.all(nodes.filter((n) => !n.removalStage).map((n) => checkOne(n))));
 }
 
 export function stopPoller(): void {

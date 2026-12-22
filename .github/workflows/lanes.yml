@@ -632,11 +632,17 @@ jobs:
           CAMPAIGN_KEYFILE: ${{ secrets.CAMPAIGN_KEYFILE }}
           DEVNET_RPC_URL: ${{ secrets.DEVNET_RPC_URL }}
           LANES: ${{ inputs.lanes }}
+          SINCE: ${{ needs.fund.outputs.since }}
         run: |
           set -o pipefail # a failed money check must fail this job, not be hidden by tee (probe2, 12-20)
+          # since is the fund step's first line: empty = the fund job stopped before any transfer (lanes 50973135646)
+          if [ -z "$SINCE" ]; then
+            echo "::notice::money check skipped: fund never started, no money moved in this run" | tee "$RUNNER_TEMP/money.txt"
+            exit 0
+          fi
           lo=$(node -e "console.log(Math.min(...JSON.parse(process.env.LANES)))")
           hi=$(node -e "console.log(Math.max(...JSON.parse(process.env.LANES)))")
-          node scripts/campaign/money-check.mjs --since "${{ needs.fund.outputs.since }}" --campaign env:CAMPAIGN_KEYFILE \
+          node scripts/campaign/money-check.mjs --since "$SINCE" --campaign env:CAMPAIGN_KEYFILE \
             --rc "${{ inputs.rc }}" --lanes "$lo-$hi" --saved "$RUNNER_TEMP/saved" | tee "$RUNNER_TEMP/money.txt"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

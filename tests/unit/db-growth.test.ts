@@ -224,4 +224,80 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     expect(explained).toBeGreaterThan(3);
     expect(scans).toEqual([]);
   });
+
+  it('keeps its write-ahead log and free pages small after big writes and the trims (data efficiency pass 3)', async () => {
+    const m = await import('../../src/main/services/metrics');
+    const db = m.getDB()!;
+    const file = path.join(process.env['SENTINEL_TEST_USERDATA']!, 'metrics', 'metrics.sqlite');
+    const pragma = (p: string): number => Number(Object.values(db.prepare(`PRAGMA ${p}`).get() as object)[0]);
+    const walMb = async (): Promise<number> => (await fs.stat(`${file}-wal`).catch(() => ({ size: 0 }))).size / 1_048_576;
+    // An hour of rounds of 20 nodes after the seed, the trims and the reads above: what an app that ran for months
+    // leaves on disk next to the database.
+    const { flushWrites } = await import('../../src/main/services/write-batch');
+    for (let minute = 1; minute <= 60; minute++) {
+      for (let i = 0; i < NODES; i++) m.recordSample({ nodeId: nodeId(i), ts: NOW + minute * MIN, peers: 3, bytesIn: 1e9, bytesOut: 2e9, earningsUdvpn: 5_000_000, reachable: true });
+      flushWrites();
+    }
+    const freeMb = (pragma('freelist_count') * pragma('page_size')) / 1_048_576;
+    const wal = await walMb();
+    console.log(`[db-growth] after an hour of rounds: WAL ${wal.toFixed(1)} MB on disk, free pages ${freeMb.toFixed(1)} MB of ${fileMb.toFixed(1)} MB`);
+    // The log is copied into the database at each checkpoint but its file keeps the size of the biggest write ever,
+    // unless a size limit truncates it.
+    expect(wal).toBeLessThan(8);
+    expect(freeMb).toBeLessThan(fileMb * 0.25);
+  }, 120_000);
+
+  it('writes a bounded number of bytes an hour for 20 nodes: the log of one hour of every per-minute writer (data efficiency pass 3)', async () => {
+    const m = await import('../../src/main/services/metrics');
+    const e = await import('../../src/main/services/earnings');
+    const u = await import('../../src/main/services/usage');
+    const db = m.getDB()!;
+    const file = path.join(process.env['SENTINEL_TEST_USERDATA']!, 'metrics', 'metrics.sqlite');
+    const start = NOW + 2 * 60 * MIN;
+    const writers: Record<string, (id: string, i: number, at: number, minute: number) => void> = {
+      sample: (id, _i, at, minute) => m.recordSample({ nodeId: id, ts: at, peers: 3, bytesIn: 1e9 + minute, bytesOut: 2e9 + minute, earningsUdvpn: 5_000_000, reachable: true }),
+      reading: (id, i, at, minute) => e.recordReading({ id, moniker: `node-${i}`, name: `node-${i}`, country: 'DE', target: 'remote', host: `203.0.113.${i}` } as never, at, 5.1 + minute / 1000),
+      traffic: (id, _i, at) => e.recordTraffic(id, at, 1_000_000),
+      usage: (id, i, at, minute) => u.recordUsage(id, at, u.sessionInputs([{ id: `live-${i}`, status: 'active', protocol: 'wireguard', credential: 'channel', basis: 1, user: 'user1',
+        created_at: Math.floor((start - 10 * MIN) / 1000), updated_at: Math.floor(at / 1000), usage: { rx_bytes: 1_000 * minute, tx_bytes: 500 * minute, seconds: 600 + 60 * minute } }])),
+    };
+    const walBytes = async (): Promise<number> => (await fs.stat(`${file}-wal`).catch(() => ({ size: 0 }))).size;
+    // The batch timer commits between rounds; here, after each minute.
+    const { flushWrites, inWriteBatch } = await import('../../src/main/services/write-batch');
+    const checkpoint = (): void => {
+      flushWrites();
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    };
+    checkpoint();
+    db.pragma('wal_autocheckpoint = 0');
+    try {
+      // Each writer alone, for the log: where the bytes come from.
+      const each: string[] = [];
+      for (const [k, [name, write]] of Object.entries(writers).entries()) {
+        checkpoint();
+        const hour = start + k * 60 * MIN;
+        for (let minute = 0; minute < 60; minute++) {
+          for (let i = 0; i < NODES; i++) write(nodeId(i), i, hour + minute * MIN, minute);
+          flushWrites();
+        }
+        each.push(`${name} ${((await walBytes()) / 1_048_576).toFixed(1)}`);
+      }
+      console.log(`[db-growth] by writer alone, MB an hour for 20 nodes: ${each.join(', ')}`);
+      // The real hour: every writer of each node every minute, one batch a round. Before the batch: 92 MB.
+      checkpoint();
+      const hour = start + 5 * 60 * MIN;
+      for (let minute = 0; minute < 60; minute++) {
+        await inWriteBatch(async () => {
+          for (let i = 0; i < NODES; i++) for (const write of Object.values(writers)) write(nodeId(i), i, hour + minute * MIN, minute);
+        });
+      }
+      const written = (await walBytes()) / 1_048_576;
+      console.log(`[db-growth] one hour of rounds, 20 nodes: ${written.toFixed(1)} MB into the log (${(written / NODES).toFixed(2)} MB per node an hour)`);
+      expect(written).toBeGreaterThan(1);
+      expect(written / NODES).toBeLessThan(3);
+    } finally {
+      db.pragma('wal_autocheckpoint = 1000');
+      checkpoint();
+    }
+  }, 300_000);
 });

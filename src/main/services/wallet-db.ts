@@ -1,3 +1,4 @@
+import { flushWrites } from './write-batch';
 import Database from 'better-sqlite3';
 import { scopedNodeIds } from './wallet-scope';
 
@@ -19,6 +20,8 @@ export function closeWalletView(): void {
 export function walletView(handle: Database.Database): Database.Database {
   const allowed = scopedNodeIds();
   if (!allowed) return handle;
+  // A second connection sees only what is committed.
+  flushWrites();
   if (view && view.of !== handle) {
     closeWalletView();
   }

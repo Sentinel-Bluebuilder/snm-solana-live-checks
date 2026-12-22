@@ -1,3 +1,4 @@
+import { batchWrites, flushWrites } from './write-batch';
 import Database from 'better-sqlite3';
 import { app } from 'electron';
 import path from 'node:path';
@@ -22,6 +23,7 @@ let db: Database.Database | null = null;
 let dbFailed = false;
 
 export function closeMetrics(): void {
+  flushWrites();
   closeWalletView();
   trimmedAt = 0;
   if (db?.open) db.close();
@@ -31,7 +33,10 @@ export function closeMetrics(): void {
 
 /** The metrics database; null when the sqlite binding cannot load (the time series is then off). */
 export function getDB(): Database.Database | null {
-  if (db) return db;
+  if (db) {
+    batchWrites(db);
+    return db;
+  }
   if (dbFailed) return null;
   let instance: Database.Database | undefined;
   try {
@@ -45,6 +50,9 @@ export function getDB(): Database.Database | null {
     opened.pragma('mmap_size = 268435456');
     opened.pragma('cache_size = -32768');
     opened.pragma('journal_mode = WAL');
+    // After a checkpoint the log file is cut back to 4 MB; without it the file kept the size of the biggest write ever
+    // (18 MB after the trims, db-growth.test.ts; data efficiency pass 3).
+    opened.pragma('journal_size_limit = 4194304');
     opened.exec(`
       CREATE TABLE IF NOT EXISTS node_samples (
         node_id         TEXT    NOT NULL,
@@ -70,6 +78,7 @@ export function getDB(): Database.Database | null {
       }
     })();
     db = opened;
+    batchWrites(db);
     return db;
   } catch (err) {
     instance?.close();

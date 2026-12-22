@@ -5,6 +5,7 @@ import { daemonSessionList, daemonSessionPages, type DaemonSession } from './dvp
 import { log } from './logger';
 import type { NodeRuntime } from './node-runtime';
 import { getDB } from './metrics';
+import { batchWrites } from './write-batch';
 import { readStore } from './store';
 import { isWalletView, walletView } from './wallet-db';
 import { withWalletScope } from './wallet-scope';
@@ -290,6 +291,7 @@ function readDb(): Database.Database | null {
 function db(): Database.Database | null {
   const handle = ready?.open ? ready : getDB();
   if (!handle) return null;
+  batchWrites(handle);
   try {
     if (ready !== handle) {
       createTables(handle);
