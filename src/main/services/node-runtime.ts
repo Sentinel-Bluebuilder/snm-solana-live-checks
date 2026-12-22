@@ -406,6 +406,11 @@ const PACKAGES_UNAVAILABLE = /Unable to locate package|Failed to fetch .* 404|Un
 const OS_UNSUPPORTED = /Unsupported distribution|is not supported|apt-get: (command )?not found/i;
 // curl's own words for a host it cannot reach: (6) name not resolved, (7) no connection, (28) timed out, (35) TLS failed.
 const DOWNLOAD_UNREACHABLE = /curl: \((6|7|28|35)\)/;
+// P1 (memory/TEST-LIST.md section 6): more server failures known by their words, said plainly for every command.
+const HUB_RATE_LIMIT = /toomanyrequests|pull rate limit/i;
+const READ_ONLY_FS = /read-only file system|EROFS/i;
+const NAME_UNRESOLVED = /Temporary failure in name resolution|Could not resolve host|no such host/i;
+const SELINUX_DENIED = /avc:\s+denied/i;
 
 class RemoteRuntime implements NodeRuntime {
   readonly kind = 'remote' as const;
@@ -494,6 +499,17 @@ class RemoteRuntime implements NodeRuntime {
       log.warn('server docker stopped', { host: this.label, command: command.slice(0, 200) });
       throw new Error(`Docker is not running on ${this.label}. Start it on the server (sudo systemctl start docker) and try again.`);
     }
+    const said = `${r.stdout}${r.stderr}`;
+    const known = r.code === 0 ? null
+      : HUB_RATE_LIMIT.test(said) ? `${this.label} was refused by Docker Hub: too many image downloads from its address. Wait an hour, or sign the server in to Docker Hub (docker login), then try again.`
+        : READ_ONLY_FS.test(said) ? `The disk on ${this.label} is read-only, so nothing can be written there. Fix the server's disk (it may need a check and a reboot), then try again.`
+          : NAME_UNRESOLVED.test(said) ? `${this.label} cannot look up internet addresses (DNS). Fix the server's DNS settings, then try again.`
+            : SELINUX_DENIED.test(said) ? `SELinux on ${this.label} blocked a step of the node. Allow containers there (or set SELinux to permissive), then try again.`
+              : null;
+    if (known) {
+      log.warn('server step failed', { host: this.label, command: command.slice(0, 200), output: said.slice(-300) });
+      throw new Error(known);
+    }
     return { exitCode: r.code, output: `${r.stdout}${r.stderr}`, stdout: r.stdout, stderr: r.stderr };
   }
 
@@ -507,10 +523,19 @@ class RemoteRuntime implements NodeRuntime {
     return r;
   }
 
+  /**
+   * A server step that failed for a reason the app does not know by its words: said plainly, the server's own output
+   * kept in the log for support (P1: the raw text reached the deploy screen and the activity list).
+   */
+  private failed(step: string, r: ExecResult): Error {
+    log.warn('server step failed', { host: this.label, step, exitCode: r.exitCode, output: r.output.trim().slice(-600) });
+    return new Error(`${step} on ${this.label} failed. The server's own words are in the app's log. Check the server's disk, network and Docker, then try again.`);
+  }
+
   /** A clean-up step that failed must say so: "removed" may not hide a node key that is still on the server. */
   private async remove(what: string, command: string, timeoutMs: number): Promise<void> {
     const r = await this.sh(command, timeoutMs);
-    if (r.exitCode !== 0) throw new Error(`could not remove ${what} on ${this.label}: ${r.output.trim().slice(-200) || `exit ${r.exitCode}`}`);
+    if (r.exitCode !== 0) throw this.failed(`Removing ${what}`, r);
   }
 
   private docker(args: string[]): string {
@@ -519,7 +544,7 @@ class RemoteRuntime implements NodeRuntime {
 
   async prepare(): Promise<void> {
     const r = await this.sh(`${this.sudo}mkdir -p ${shellQuote([this.homeOnHost])}`, 15_000);
-    if (r.exitCode !== 0) throw new Error(`could not create ${this.homeOnHost}: ${r.output.trim()}`);
+    if (r.exitCode !== 0) throw this.failed(`Creating the node's folder ${this.homeOnHost}`, r);
   }
 
   /** Install Docker if missing (get.docker.com), as the Cosmos app did. */
@@ -558,7 +583,7 @@ class RemoteRuntime implements NodeRuntime {
           `(docs.docker.com/engine/install) or use a supported release, then deploy again.`,
       );
     }
-    if (r.exitCode !== 0) throw new Error(`Docker install failed: ${r.output.trim().slice(-400)}`);
+    if (r.exitCode !== 0) throw this.failed('Installing Docker', r);
   }
 
   async imageReady(): Promise<boolean> {
@@ -595,7 +620,7 @@ class RemoteRuntime implements NodeRuntime {
               `Check the server's internet access or firewall, then deploy again.`,
           );
         }
-        throw new Error(`Loading the node image on ${this.label} failed (exit ${r.exitCode}): ${r.output.trim().slice(-600)}`);
+        throw this.failed('Loading the node image', r);
       }
       onLog(`[remote] ${PREBUILT_IMAGE_TAG} ready on ${this.label} (${PREBUILT_IMAGE_SOURCE})`);
       return;
@@ -607,13 +632,13 @@ class RemoteRuntime implements NodeRuntime {
     onLog(`[remote] uploading build context (${(tarball.length / 1e6).toFixed(1)} MB)`);
     const made = await this.sh('mktemp -d /tmp/dvpnd-ctx-XXXXXXXX', 30_000);
     const ctx = made.stdout.trim();
-    if (made.exitCode !== 0 || !/^\/tmp\/dvpnd-ctx-[A-Za-z0-9]{8}$/.test(ctx)) throw new Error(`could not create a build folder on ${this.label}: ${made.output.trim().slice(-200)}`);
+    if (made.exitCode !== 0 || !/^\/tmp\/dvpnd-ctx-[A-Za-z0-9]{8}$/.test(ctx)) throw this.failed('Creating a build folder', made);
     await uploadBuffer(this.client, `${ctx}/context.tgz`, tarball);
     const recipe = await buildRecipe();
     await uploadFile(this.client, `${ctx}/dvpnd.Dockerfile`, recipe.dockerfile);
     await uploadFile(this.client, `${ctx}/dvpnd.Dockerfile.dockerignore`, recipe.dockerignore);
     const extract = await this.sh(`mkdir -p ${ctx}/src && tar -xzf ${ctx}/context.tgz -C ${ctx}/src`, 120_000);
-    if (extract.exitCode !== 0) throw new Error(`extracting build context failed: ${extract.output.trim().slice(-300)}`);
+    if (extract.exitCode !== 0) throw this.failed('Unpacking the image build files', extract);
     const buildArgs = Object.entries(await imageBuildArgs()).flatMap(([k, v]) => ['--build-arg', `${k}=${v}`]);
     let r: ExecResult;
     // A stalled download (e.g. MTU, Q0405) is cancelled after BUILD_IDLE_LIMIT_MS of silence, not at 45 min.
@@ -684,13 +709,13 @@ class RemoteRuntime implements NodeRuntime {
       log.warn('upload arrived incomplete', { host: this.label, files: Object.keys(files), disk: r.output.trim().slice(-200) });
       throw new Error(`${this.label} did not receive the whole file: its disk is probably full. Nothing was changed on the server. Free some space and try again.`);
     }
-    if (r.exitCode !== 0) throw new Error(`writing ${Object.keys(files).join(', ')} on ${this.label} failed: ${r.output.trim()}`);
+    if (r.exitCode !== 0) throw this.failed(`Writing the node's ${Object.keys(files).join(', ')}`, r);
   }
 
   async readFile(rel: string): Promise<string> {
     assertRel(rel);
     const r = await this.asRoot(readScript(this.homeOnHost, rel));
-    if (r.exitCode !== 0) throw new Error(`reading ${rel} on ${this.label} failed: ${r.output.trim()}`);
+    if (r.exitCode !== 0) throw this.failed(`Reading the node's ${rel}`, r);
     // stdout only: sudo / shell noise on stderr must never be written back into a TOML file.
     return r.stdout;
   }
@@ -698,7 +723,7 @@ class RemoteRuntime implements NodeRuntime {
   async removeFile(rel: string): Promise<void> {
     assertRel(rel);
     const r = await this.asRoot(removeScript(this.homeOnHost, rel));
-    if (r.exitCode !== 0) throw new Error(`could not remove ${rel} on ${this.label}: ${r.output.trim().slice(-200) || `exit ${r.exitCode}`}`);
+    if (r.exitCode !== 0) throw this.failed(`Removing the node's ${rel}`, r);
   }
 
   async removeHome(): Promise<void> {
@@ -980,7 +1005,7 @@ class RemoteRuntime implements NodeRuntime {
     const range = RemoteRuntime.range(ports);
     for (const proto of ['tcp', 'udp']) {
       const r = await this.sh(`${this.sudo}ufw allow ${range}/${proto} comment ${shellQuote([`sentinel-node ${this.nodeId.slice(0, 8)}`])}`, 30_000);
-      if (r.exitCode !== 0) throw new Error(`could not open ${range}/${proto} in ufw: ${r.output.trim().slice(-200)}`);
+      if (r.exitCode !== 0) throw this.failed(`Opening ports ${range}/${proto} in the server's firewall (ufw)`, r);
     }
     return { opened: true, detail: `ufw: allowed ${range}/tcp and ${range}/udp` };
   }
@@ -996,7 +1021,7 @@ class RemoteRuntime implements NodeRuntime {
     for (const proto of ['tcp', 'udp']) {
       const r = await this.sh(`${this.sudo}ufw --force delete allow ${range}/${proto} 2>&1`, 30_000);
       if (/Rule deleted|Could not delete non-existent rule/i.test(r.output)) continue;
-      if (r.exitCode !== 0) throw new Error(`could not close ${range}/${proto} in ufw: ${r.output.trim().slice(-200)}`);
+      if (r.exitCode !== 0) throw this.failed(`Closing ports ${range}/${proto} in the server's firewall (ufw)`, r);
       log.warn('ufw rule removal: unexpected output', { range, proto, out: r.output.trim().slice(-200) });
     }
   }

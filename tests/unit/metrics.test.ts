@@ -150,8 +150,29 @@ describeMaybe('metrics store', () => {
     closeMetrics();
     vi.resetModules();
     const again = await import('../../src/main/services/metrics');
-    again.recordSample({ nodeId: 'a', ts: now, peers: 0, bytesIn: 0, bytesOut: 0, earningsUdvpn: 0, reachable: true });
+    // A pass deletes at most a day of each node's oldest samples and, while more is left, runs again a minute later:
+    // a week's catch-up was one pause of seconds on the main process (db-growth.test.ts, data efficiency pass 3).
+    const Database = require('better-sqlite3');
+    const prepare = Database.prototype.prepare;
+    let passes = 0;
+    Database.prototype.prepare = function (sql: string, ...rest: unknown[]) {
+      if (/SELECT MIN\(ts\) FROM node_samples WHERE node_id = \? AND ts != \?/.test(sql)) passes++;
+      return prepare.call(this, sql, ...rest);
+    };
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let minute = 0; minute < 10; minute++) {
+        vi.setSystemTime(now + minute * 61_000);
+        again.recordSample({ nodeId: 'a', ts: now, peers: 0, bytesIn: 0, bytesOut: 0, earningsUdvpn: 0, reachable: true });
+      }
+    } finally {
+      vi.useRealTimers();
+      Database.prototype.prepare = prepare;
+    }
     expect((again.getDB()!.prepare('SELECT node_id n, ts, earnings_udvpn e FROM node_samples ORDER BY n, ts').all() as Array<{ n: string; ts: number; e: number }>)
       .map((r) => `${r.n}:${Math.round((now - r.ts) / day)}d:${r.e}`)).toEqual(['a:50d:500', 'a:1d:0', 'a:0d:0']);
+    // Caught up after a few passes; the kept revenue row (older than 32 days) does not make it run every minute.
+    expect(passes).toBeGreaterThan(1);
+    expect(passes).toBeLessThan(6);
   });
 });

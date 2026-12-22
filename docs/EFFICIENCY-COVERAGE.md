@@ -154,6 +154,9 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | Bytes written to disk per hour, per state | **S**: `db-growth.test.ts`; fixed: each writer committed alone, 92 MB an hour for 20 nodes -> 17 MB with one batch a round (`write-batch.ts`); live WAL growth in eff7 |
 | Upgrade from rc1's schema on a 6-month database: migration time | **S**: `db-growth.test.ts`; the one change (drop of the second sample index) opens in 66 ms; its pages stay free in the file and are reused (no VACUUM: it would rewrite 234 MB) |
 | Wallet databases (`wallet-db.ts`): handles, memory, reads and switches | **S**: `wallet-db-refill.test.ts`; one read-only view connection, swapped only with the main handle; fixed: its wallet node list was refilled on every read (1,000 inserts a read at 1,000 nodes) -> only when the nodes change |
+| Planner statistics (`PRAGMA optimize`, sqlite.org advice for long-lived connections) | **S**: `db-growth.test.ts`; fixed: never run -> at open (`0x10002`), after the daily trim and at close; first run ~1.9 s once, then ~0 ms |
+| The daily sample trim after days away | **S**: `db-growth.test.ts` + `metrics.test.ts`; fixed: one pause of 3.4 s for 9 days -> a day a pass, a minute apart (~0.3 s each; up to ~2 s when a checkpoint falls in it) |
+| Research: other apps' SQLite and cache practice | `docs/RESEARCH-DB-CACHE.md` (13 MB db + 16 MB cache sources) |
 | The window's heaviest reads while a round writes, at 6 months | **X**: one process, one JS thread: a read waits at most for the one statement running; the wallet view reads on its own WAL connection (never blocked by a writer) and commits the round's batch first, so it sees every write |
 
 ## 8. Cache correctness and freshness (A; efficiency must never cost correctness)

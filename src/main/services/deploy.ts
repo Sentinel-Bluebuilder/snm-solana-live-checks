@@ -743,7 +743,11 @@ async function runDeploy(
       ], layout),
       { timeoutMs: 120_000, signal, onLog: (l) => push('keygen', 50, 'Initializing node', l) },
     );
-    if (init.exitCode !== 0) throw new Error(`Setting up the node failed: ${init.output.trim().slice(-500)}`);
+    if (init.exitCode !== 0) {
+      // P1: the node program's own words go to the log, not to the deploy screen and the activity list.
+      log.warn('dvpnd init failed', { id: node.id, exitCode: init.exitCode, output: init.output.trim().slice(-800) });
+      throw new Error("Setting up the node failed. The node program's own words are in the app's log. Try again; nothing was paid for this step.");
+    }
     const initJson = parseInitJson(init.output);
     // The node id (and so the PDA) is known from here on. Persist it BEFORE
     // open_node so a crash or cancel mid-open can still find the account.
@@ -839,7 +843,8 @@ async function runDeploy(
       cancelCheck();
       if (!(await rt.isRunning())) {
         const tail = (await rt.logs(60)).join('\n');
-        throw new Error(`The node daemon exited during start-up. Last logs:\n${tail.slice(-1500) || '(no output)'}`);
+        log.warn('node daemon exited during start-up', { id: node.id, logs: tail.slice(-1500) || '(no output)' });
+        throw new Error("The node program stopped during start-up. Its last lines are in the app's log and under Container logs on the node. Start the node again, or remove it.");
       }
       // Looked at over plain RPC; dvpnctl (a container run each time) only confirms what that shows.
       // The account is minutes old, so any listing is this daemon's. Comparing with this computer's clock failed a paid deploy when it ran ahead.
@@ -996,11 +1001,13 @@ export function parseInitJson(output: string): InitJson {
     const j = JSON.parse(t) as InitJson & { key_name?: string };
     if (!j.key && typeof j.key_name === 'string') j.key = j.key_name;
     if (!/^[0-9a-f]{64}$/.test(j.id) || !j.key || !j.tls_sha256) {
-      throw new Error(`dvpnd init output is missing fields: ${t.slice(0, 200)}`);
+      log.warn('dvpnd init result is missing fields', { line: t.slice(0, 300) });
+      throw new Error("The node program did not report the new node's identity. Its output is in the app's log. Try again.");
     }
     return j;
   }
-  throw new Error(`dvpnd init printed no result JSON: ${output.trim().slice(-300)}`);
+  log.warn('dvpnd init printed no result JSON', { output: output.trim().slice(-500) });
+  throw new Error("The node program did not report the new node's identity. Its output is in the app's log. Try again.");
 }
 
 export function cancelDeploy(jobId: string): boolean {

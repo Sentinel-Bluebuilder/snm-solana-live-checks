@@ -79,6 +79,35 @@ const ROWS: Array<{ state: string; code: number; stderr: string; want: RegExp; n
     want: new RegExp(`Docker is not running on ${HOST.replace(/\./g, '\\.')}.*systemctl start docker`),
     not: /unix:\/\/\/var\/run\/docker\.sock/,
   },
+  // P1 (memory/TEST-LIST.md section 6): further server states, each said plainly for every action.
+  {
+    state: 'Docker Hub rate limit',
+    code: 1,
+    stderr: 'Error response from daemon: toomanyrequests: You have reached your pull rate limit. You may increase the limit by authenticating and upgrading: https://www.docker.com/increase-rate-limit\n',
+    want: new RegExp(`${HOST.replace(/\./g, '\\.')} was refused by Docker Hub.*docker login`),
+    not: /toomanyrequests|increase-rate-limit/,
+  },
+  {
+    state: 'read-only disk',
+    code: 1,
+    stderr: 'Error response from daemon: mkdir /var/lib/docker/overlay2/abc: read-only file system\n',
+    want: new RegExp(`The disk on ${HOST.replace(/\./g, '\\.')} is read-only.*try again`),
+    not: /overlay2/,
+  },
+  {
+    state: 'no DNS',
+    code: 1,
+    stderr: 'Error response from daemon: Get "https://registry-1.docker.io/v2/": dial tcp: lookup registry-1.docker.io on 127.0.0.53:53: no such host\n',
+    want: new RegExp(`${HOST.replace(/\./g, '\\.')} cannot look up internet addresses \\(DNS\\)`),
+    not: /registry-1|127\.0\.0\.53/,
+  },
+  {
+    state: 'SELinux denial',
+    code: 1,
+    stderr: 'docker: Error response from daemon: OCI runtime create failed: type=AVC msg=audit(1734850000.1:42): avc:  denied  { write } for pid=1 comm="dvpnd"\n',
+    want: new RegExp(`SELinux on ${HOST.replace(/\./g, '\\.')} blocked a step`),
+    not: /avc|OCI runtime/,
+  },
   {
     state: 'disk full',
     code: 1,
@@ -160,3 +189,13 @@ describe('failure catalogue: downloading the node image on the server', () => {
   });
 });
 
+// P1: a server step that fails for a reason the app does not know by its words is said plainly; the server's own
+// output goes to the log only (before: "Docker install failed: <the installer's last 400 characters>").
+describe('failure catalogue: unknown server failures', () => {
+  it('an install failing for an unknown reason names the step and the server, without the installer\'s words', async () => {
+    h.install = { code: 1, stderr: '+ sh -c curl -fsSL https://download.docker.com/linux/ubuntu/gpg\ngpg: no valid OpenPGP data found.\n' };
+    const msg = await failure((rt) => rt.ensureDocker(() => undefined));
+    expect(msg).toMatch(new RegExp(`Installing Docker on ${HOST.replace(/\./g, '\\.')} failed.*app's log.*try again`));
+    expect(msg).not.toMatch(/gpg|OpenPGP|\+ sh/);
+  });
+});

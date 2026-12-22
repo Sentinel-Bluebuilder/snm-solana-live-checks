@@ -313,6 +313,9 @@ async function phase(name, fn) {
       restarted, window: appAfter.window ?? null, mainRssMb: appAfter.mainRssMb ?? null, appMemMb: appAfter.appMemMb ?? null,
       files: appAfter.files ?? null,
       cpuMainSec: delta('cpuMainMs') === null ? null : +(delta('cpuMainMs') / 1000).toFixed(2), cpuSec,
+      // Disk (DB2): write calls (all OS), bytes to the device (Linux), and the largest WAL seen in the phase.
+      fsWrites: delta('fsWrites'), fsReads: delta('fsReads'), diskWriteBytes: delta('diskWriteBytes'), diskReadBytes: delta('diskReadBytes'),
+      walMaxBytes: Math.max(0, ...(appAfter.series ?? []).filter((x) => x.t >= t0).map((x) => Number(x.walBytes) || 0)),
       idleWakeupsPerSec: appAfter.idleWakeups ?? null,
       netBytes, handles: appAfter.handles ?? null, userDataBytes: appAfter.userDataBytes ?? null,
       // The 30 s samples taken during this phase (memory, CPU, handles, disk): growth per hour comes from these.

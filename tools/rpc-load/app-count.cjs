@@ -396,6 +396,21 @@ if (OUT) {
     counted.mainRssMb = Math.round(process.memoryUsage().rss / 1048576);
     const cpu = process.cpuUsage();
     counted.cpuMainMs = Math.round((cpu.user + cpu.system) / 1000);
+    // Disk, as the OS counts it: write and read calls on every OS; on Linux also the bytes that reached the device
+    // (database checkpoints included), which the WAL size alone does not show (data efficiency pass 3, DB2).
+    const ru = process.resourceUsage();
+    counted.fsWrites = ru.fsWrite;
+    counted.fsReads = ru.fsRead;
+    if (process.platform === 'linux') {
+      try {
+        const io = fs.readFileSync('/proc/self/io', 'utf8');
+        counted.diskWriteBytes = Number(/^write_bytes: (\d+)/m.exec(io)?.[1] ?? NaN);
+        counted.diskReadBytes = Number(/^read_bytes: (\d+)/m.exec(io)?.[1] ?? NaN);
+      } catch (err) {
+        counted.diskWriteBytes = null;
+        counted.diskUnreadable = err.message;
+      }
+    }
     try {
       // Seconds of CPU since each process started, summed per kind (Browser, Tab, GPU, Utility).
       const byType = {};
@@ -414,6 +429,11 @@ if (OUT) {
     try {
       const home = app.getPath('userData');
       for (const f of fs.readdirSync(home)) if (/\.(sqlite|db)(-wal|-shm)?$|^store\.json$/.test(f)) files[f] = fs.statSync(path.join(home, f)).size;
+      // The ledgers live in userData/metrics/: missed before, so the live WAL size was never seen.
+      const metricsDir = path.join(home, 'metrics');
+      if (fs.existsSync(metricsDir)) for (const f of fs.readdirSync(metricsDir)) if (/\.sqlite(-wal|-shm)?$/.test(f)) files['metrics/' + f] = fs.statSync(path.join(metricsDir, f)).size;
+      const wal = files['metrics/metrics.sqlite-wal'] ?? 0;
+      counted.walMaxBytes = Math.max(counted.walMaxBytes ?? 0, wal);
     } catch (err) {
       files.unreadable = err.message;
     }
@@ -452,7 +472,8 @@ if (OUT) {
     lastSample = Date.now();
     const handles = counted.handles && typeof counted.handles === 'object' ? Object.values(counted.handles).reduce((a, n) => a + (Number(n) || 0), 0) : null;
     const disk = counted.userDataBytes && typeof counted.userDataBytes === 'object' ? Object.values(counted.userDataBytes).reduce((a, n) => a + (Number(n) || 0), 0) : null;
-    counted.series.push({ t: lastSample, rssMb: counted.mainRssMb, appMemMb: counted.appMemMb, cpuMainMs: counted.cpuMainMs, cpu: counted.cpuSecByType, handles, diskBytes: disk });
+    counted.series.push({ t: lastSample, rssMb: counted.mainRssMb, appMemMb: counted.appMemMb, cpuMainMs: counted.cpuMainMs, cpu: counted.cpuSecByType, handles, diskBytes: disk,
+      walBytes: counted.files?.['metrics/metrics.sqlite-wal'] ?? null, fsWrites: counted.fsWrites ?? null, diskWriteBytes: counted.diskWriteBytes ?? null });
     if (counted.series.length > 1440) counted.series.shift();
   };
   if (CMD) setInterval(windowCmd, 2000).unref();

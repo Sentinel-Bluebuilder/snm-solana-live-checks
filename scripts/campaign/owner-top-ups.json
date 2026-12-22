@@ -2,6 +2,8 @@
   "note": "Memo-less transfers the owner made by hand INTO the campaign wallet. The money check counts a listed signature as a top-up only when it adds SOL to the campaign wallet, is paid for by the sender and takes no tDVPN out. Add a signature here only after tracing its sender to an owner wallet.",
   "signatures": {
     "4U4Zwkr63S3YooWC9sK8Bwnyz36V5Hh3GkiK3E5kmePErnBi5zPqpUE9WHB1tLhDAP7oxFjD3g2mbzKRrD61gk6Y": "2026-12-22T03:27:01Z +0.495 SOL from DY9g3W… (funded by the funder 12-14, laptop test wallet)",
-    "4T6yhSSgsUXTdAtHErpsy1qBsz1B6ecutUERweannxz32kowrkGxE2axSLQu4NMJM44wtp7kuFMUqNKHeAaRV3Ga": "2026-12-22T03:27:09Z +0.891 SOL from GZP8v8… (laptop test node key from 12-10)"
+    "4T6yhSSgsUXTdAtHErpsy1qBsz1B6ecutUERweannxz32kowrkGxE2axSLQu4NMJM44wtp7kuFMUqNKHeAaRV3Ga": "2026-12-22T03:27:09Z +0.891 SOL from GZP8v8… (laptop test node key from 12-10)",
+    "2a1cWysXSYQ8JSASbYRexbBA2QPycC2PbSsVgmNxqu142UgEsmpcbZbLoZt32aVdwQtYw37vkwRi8wRHqw6knndr": "2026-12-22 +5 SOL from dev2JBjy… (owner sent it in chat: \"done\")",
+    "5N3GCL9oNbzXaTMURKJXK4tbDPHpyqAezNM7FwFAdw7omKE6ANKSTL8q8GZ4M2REW7QneHCwi7MHCpB7jG657hFj": "2026-12-22 +5 SOL from dev2JBjy… (owner sent it in chat: \"done\")"
   }
 }

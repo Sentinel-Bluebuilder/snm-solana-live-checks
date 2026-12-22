@@ -24,11 +24,22 @@ let dbFailed = false;
 
 export function closeMetrics(): void {
   flushWrites();
+  optimize(db, 'close');
   closeWalletView();
   trimmedAt = 0;
   if (db?.open) db.close();
   db = null;
   dbFailed = false;
+}
+
+/** `PRAGMA optimize`: nearly always a no-op; ANALYZE with SQLite's own time limit where the statistics are old. */
+function optimize(handle: Database.Database | null, when: string, mask = ''): void {
+  if (!handle?.open) return;
+  try {
+    handle.pragma(mask ? `optimize=${mask}` : 'optimize');
+  } catch (err) {
+    log.debug('metrics: optimize failed', { when, err: (err as Error).message });
+  }
 }
 
 /** The metrics database; null when the sqlite binding cannot load (the time series is then off). */
@@ -78,6 +89,9 @@ export function getDB(): Database.Database | null {
       }
     })();
     db = opened;
+    // Statistics for the query planner, as SQLite advises a connection that stays open (sqlite.org pragma.html): a
+    // limited ANALYZE of tables that need it now, and `optimize` after each daily trim and at close.
+    optimize(db, 'open', '0x10002');
     batchWrites(db);
     return db;
   } catch (err) {
@@ -97,6 +111,9 @@ export function getDB(): Database.Database | null {
 /** The longest chart window is 30 days (windowToMs): older samples are never read again, but for lastRevenue. */
 const KEEP_SAMPLES_MS = 32 * 86_400_000;
 const TRIM_EVERY_MS = 86_400_000;
+/** A pass deletes at most this much of each node's oldest samples, and when more is left runs again after TRIM_AGAIN_MS. */
+const TRIM_DAY_MS = 86_400_000;
+const TRIM_AGAIN_MS = 60_000;
 let trimmedAt = 0;
 
 /**
@@ -117,13 +134,33 @@ function trimSamples(handle: Database.Database, now: number): void {
          UNION ALL SELECT (SELECT MIN(node_id) FROM node_samples WHERE node_id > n.id) FROM n WHERE n.id IS NOT NULL)
        SELECT id FROM n WHERE id IS NOT NULL`,
     ).pluck().all() as string[];
-    const keep = handle.prepare(
-      'SELECT MAX(ts) FROM node_samples WHERE node_id = ? AND earnings_udvpn > 0',
+    const cutoff = now - KEEP_SAMPLES_MS;
+    // The last reading with revenue is kept only when nothing newer has revenue: looked for from the newest row back,
+    // which nearly always ends at once (it read all 32 days of each node).
+    const recent = handle.prepare(
+      'SELECT 1 FROM node_samples WHERE node_id = ? AND ts >= ? AND earnings_udvpn > 0 ORDER BY ts DESC LIMIT 1',
     ).pluck();
+    const keep = handle.prepare(
+      'SELECT MAX(ts) FROM node_samples WHERE node_id = ? AND ts < ? AND earnings_udvpn > 0',
+    ).pluck();
+    // The kept row is left out, or a node whose only old row is the kept one would read as behind for ever.
+    const oldest = handle.prepare('SELECT MIN(ts) FROM node_samples WHERE node_id = ? AND ts != ?').pluck();
     const drop = handle.prepare('DELETE FROM node_samples WHERE node_id = ? AND ts < ? AND ts != ?');
     let gone = 0;
-    for (const id of nodes) gone += drop.run(id, now - KEEP_SAMPLES_MS, (keep.get(id) as number | null) ?? -1).changes;
-    if (gone) log.info('metrics: old samples trimmed', { rows: gone, keptDays: KEEP_SAMPLES_MS / 86_400_000 });
+    let behind = false;
+    for (const id of nodes) {
+      // At most one day a node a pass: after a week away the catch-up was one pause of seconds (db-growth.test.ts).
+      const kept = recent.get(id, cutoff) ? -1 : ((keep.get(id, cutoff) as number | null) ?? -1);
+      const first = oldest.get(id, kept) as number | null;
+      if (first === null || first >= cutoff) continue;
+      const upTo = Math.min(cutoff, first + TRIM_DAY_MS);
+      if (upTo < cutoff) behind = true;
+      gone += drop.run(id, upTo, kept).changes;
+    }
+    // Still behind: the next pass in a minute, not tomorrow.
+    if (behind) trimmedAt = now - TRIM_EVERY_MS + TRIM_AGAIN_MS;
+    if (gone) log.info('metrics: old samples trimmed', { rows: gone, keptDays: KEEP_SAMPLES_MS / 86_400_000, behind });
+    if (!behind) optimize(handle, 'daily');
   } catch (err) {
     log.debug('metrics trim failed', { err: (err as Error).message });
   }

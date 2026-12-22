@@ -145,7 +145,8 @@ export async function captureRemoteSpecs(creds: SSHCredentials): Promise<NodeSpe
 async function sshOne(client: Client, cmd: string): Promise<string> {
   const res = await runRemote(client, cmd, undefined, { timeoutMs: 15_000 });
   if (res.code !== 0) {
-    throw new Error(`'${cmd}' exited ${res.code}: ${(res.stderr || res.stdout).slice(-200)}`);
+    log.warn('specs command failed', { cmd, code: res.code, output: (res.stderr || res.stdout).slice(-200) });
+    throw new Error(`The server did not answer a hardware check (${cmd}). The details are in the app's log.`);
   }
   return res.stdout;
 }

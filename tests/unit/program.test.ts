@@ -88,7 +88,9 @@ describe('dvpnd init output', () => {
     expect(j.api_port).toBe(20000);
   });
   it('rejects output without a result', () => {
-    expect(() => parseInitJson('error: home exists')).toThrow(/no result JSON/);
+    expect(() => parseInitJson('error: home exists')).toThrow(/did not report the new node's identity/);
+    // P1: the program's own words stay in the log.
+    expect(() => parseInitJson('error: home exists')).not.toThrow(/home exists/);
   });
 });
 

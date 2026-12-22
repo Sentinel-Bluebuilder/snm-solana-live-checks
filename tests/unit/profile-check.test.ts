@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { profileWriteMessage, profileWriteProblem } from '../../src/main/profile-check';
+import { profileWriteMessage, profileWriteProblem, startFailureMessage } from '../../src/main/profile-check';
 
 // ─── Data folder write check (chaos readOnlyProfile, run 50955600810: the app left silently) ───
 
@@ -38,5 +38,27 @@ describe('profileWriteProblem', () => {
     expect(profileWriteProblem(DIR, 'linux', failing('ENOSPC') as never)).toBeNull();
     expect(warn).toHaveBeenCalledOnce();
     warn.mockRestore();
+  });
+});
+
+// ─── P4: start-up that fails after the check opens a dialog, never a process with no window ───
+describe('startFailureMessage', () => {
+  const LOGS = '/home/u/.config/Sentinel Node Manager/logs';
+  const coded = (code: string) => Object.assign(new Error(`${code}: raw words`), { code });
+  it('a full disk names the folder and says to free space', () => {
+    const msg = startFailureMessage(coded('ENOSPC'), DIR, LOGS);
+    expect(msg).toContain(DIR);
+    expect(msg).toMatch(/full.*Free some space/);
+    expect(msg).not.toMatch(/raw words|ENOSPC/);
+  });
+  it('a refused write gives the data-folder message', () => {
+    expect(startFailureMessage(coded('EACCES'), DIR, LOGS)).toBe(profileWriteMessage(DIR));
+    expect(startFailureMessage(coded('EPERM'), DIR, LOGS)).toBe(profileWriteMessage(DIR));
+  });
+  it('anything else points at the log, without the error text', () => {
+    const msg = startFailureMessage(new Error('SQLITE_CORRUPT: database disk image is malformed'), DIR, LOGS);
+    expect(msg).toContain(LOGS);
+    expect(msg).not.toMatch(/SQLITE|malformed/);
+    expect(startFailureMessage(null, DIR, LOGS)).toContain(LOGS);
   });
 });

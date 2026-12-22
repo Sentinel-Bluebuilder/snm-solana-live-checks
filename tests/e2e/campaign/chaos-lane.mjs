@@ -16,6 +16,7 @@ import { execFileSync, execSync } from 'node:child_process';
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
+import { appRssMb } from './app-memory.mjs';
 import { closeCovers, pickRound } from './chaos-menu.mjs';
 import { attachWhere, journey, pages } from '../journeys/journey.mjs';
 
@@ -104,9 +105,7 @@ async function connectCli() {
 function appRss() {
   if (!APP_PID_FILE) return null;
   try {
-    const pid = readFileSync(APP_PID_FILE, 'utf8').trim();
-    const tree = execSync(`ps -o rss= --ppid ${pid} -p ${pid} 2>/dev/null || true`).toString().trim().split(/\s+/).map(Number).filter(Boolean);
-    return Math.round(tree.reduce((a, b) => a + b, 0) / 1024);
+    return appRssMb(APP_PID_FILE);
   } catch (err) {
     console.log(`        · memory read failed: ${err.message}`);
     return null;
@@ -874,12 +873,26 @@ const ACTIONS = {
       sh(`sudo mount -t tmpfs -o size=${used + 2048}k,uid=$(id -u),gid=$(id -g),mode=0700 snm-full '${dir}'`);
       sh(`cp -a '${keep}/.' '${dir}/' && (dd if=/dev/zero of='${dir}/.filler' bs=64k 2>/dev/null || true) && df -k '${dir}' | tail -1`);
       let up = true;
+      const logFile = path.join(process.env.RUNNER_TEMP || '.', 'app.log');
+      const logFrom = existsSync(logFile) ? statSync(logFile).size : 0;
       try {
         execFileSync('bash', [START_APP], { stdio: 'inherit' });
         await connectCli();
       } catch (err) {
         up = false;
-        note = `disk full: the app did not start (${String(err.message).slice(0, 80)})`;
+        // P4: not starting on a full disk is fine only when the app says why (a dialog, also on stderr); a process
+        // with no window and nothing said is the silent start C7 was.
+        const said = existsSync(logFile) ? readFileSync(logFile, 'utf8').slice(logFrom) : '';
+        if (!/cannot start|is full|cannot write to its data folder/i.test(said)) {
+          const tail = said.trim().split('\n').slice(-3).join(' | ').slice(0, 200);
+          problem = `disk full: the app did not start and said nothing about the disk (${String(err.message).slice(0, 60)}; log: ${tail || 'empty'})`;
+        }
+        note = `disk full: the app refused to start, saying why`;
+        try {
+          execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
+        } catch (stopErr) {
+          console.log(`stop after refused start: ${stopErr.message}`);
+        }
       }
       if (up) {
         const r = await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 7 })}'`, 60_000)

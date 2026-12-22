@@ -6,7 +6,7 @@ import { registerIpcHandlers } from './ipc';
 import { guardIpc, guardPermissions } from './services/window-guard';
 import { clearSecretClipboard } from './services/secret-clipboard';
 import { fixedWindowSize } from './window-size';
-import { profileWriteProblem } from './profile-check';
+import { profileWriteProblem, startFailureMessage } from './profile-check';
 import { externalLinkAllowed, inWindowNavigationAllowed } from './external-link';
 import { attachGlobalHandlers, log, logDir } from './services/logger';
 import { applySavedLogins } from './services/node-manager';
@@ -379,6 +379,13 @@ app.whenReady().then(async () => {
   if (!lockedAtStart) openWindow();
 }).catch((err) => {
   log.error('whenReady init failed', { err: String(err) });
+  // P4: no window had opened, so without this the app stayed running with nothing on screen.
+  if (BrowserWindow.getAllWindows().length === 0) {
+    const said = startFailureMessage(err, app.getPath('userData'), logDir());
+    console.error(said);
+    dialog.showErrorBox('Sentinel Node Manager cannot start', said);
+    app.exit(1);
+  }
 });
 
 function openWindow(): void {

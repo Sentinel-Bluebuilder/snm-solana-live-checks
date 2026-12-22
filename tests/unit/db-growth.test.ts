@@ -319,6 +319,44 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     }
   }, 300_000);
 
+  it('keeps planner statistics: PRAGMA optimize at open, after the daily trim and at close, quickly (data efficiency pass 3, sqlite.org pragma.html)', async () => {
+    const m = await import('../../src/main/services/metrics');
+    m.closeMetrics();
+    let db = m.getDB()!;
+    const stats = (): string[] => {
+      try {
+        return (db.prepare('SELECT DISTINCT tbl FROM sqlite_stat1 ORDER BY tbl').pluck().all() as string[]);
+      } catch (err) {
+        if (!/no such table/.test((err as Error).message)) throw err;
+        return [];
+      }
+    };
+    // The seed ends 9 days before today: the first passes catch up a day each, a minute apart, as after a week away.
+    // Each is one pause of the main process; the optimize runs once caught up.
+    const pauses: number[] = [];
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      for (let pass = 0; pass < 20; pass++) {
+        vi.setSystemTime(Date.now() + 61_000);
+        const t = performance.now();
+        m.recordSample({ nodeId: nodeId(0), ts: Date.now(), peers: 1, bytesIn: 1, bytesOut: 1, earningsUdvpn: 0, reachable: true });
+        pauses.push(Math.round(performance.now() - t));
+        // Caught up: at most each node's kept revenue row is older than 32 days.
+        const old = (db.prepare('SELECT COUNT(*) FROM node_samples WHERE ts < ?').pluck().get(Date.now() - 32 * DAY) as number);
+        if (old <= NODES) break;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    console.log(`[db-growth] catch-up trim: ${pauses.length} passes, longest ${Math.max(...pauses)} ms (${pauses.join(', ')}); statistics for ${stats().join(', ')}`);
+    expect(stats()).toEqual(expect.arrayContaining(['node_samples', 'use_sessions', 'earn_slots']));
+    expect(Math.max(...pauses)).toBeLessThan(2_500 * SLOW);
+    // The plans of each minute stay on their indexes with the statistics (checked again by the test above on reopen).
+    m.closeMetrics();
+    db = m.getDB()!;
+    expect(stats().length).toBeGreaterThan(2);
+  }, 300_000);
+
   it('opens a database of rc1 (with its second sample index) in under 5 s, and the drop leaves no lasting cost (data efficiency pass 3)', async () => {
     const m = await import('../../src/main/services/metrics');
     const file = path.join(process.env['SENTINEL_TEST_USERDATA']!, 'metrics', 'metrics.sqlite');

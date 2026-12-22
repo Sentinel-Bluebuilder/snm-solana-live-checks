@@ -32,3 +32,20 @@ export function profileWriteProblem(dir: string, platform: NodeJS.Platform = pro
     return null;
   }
 }
+
+// ─── Start-up that failed after the check ───
+// Anything thrown while the app starts (a full disk, a store or vault it cannot write) used to end in one log line
+// and a process with no window (P4, memory/TEST-LIST.md section 6). The person now reads the cause and the next step.
+
+/** What to show when start-up failed with `err`; `dir` is the data folder, `logs` the log folder. */
+export function startFailureMessage(err: unknown, dir: string, logs: string): string {
+  const code = (err as NodeJS.ErrnoException | null)?.code ?? '';
+  if (code === 'ENOSPC') {
+    return `Sentinel Node Manager cannot start: the disk that holds its data folder ${dir} is full. Free some space on it, `
+      + 'then open the app again. Your nodes, wallet and settings are unchanged.';
+  }
+  if (DENIED.has(code) || code === 'EPERM') return profileWriteMessage(dir);
+  return `Sentinel Node Manager could not finish starting. The cause is in its log, in ${logs}. Open the app again; `
+    + 'if this repeats, send that log to support. Your nodes, wallet and settings are unchanged.';
+}
+
