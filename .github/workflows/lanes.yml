@@ -381,6 +381,7 @@ jobs:
             XDG_CONFIG_HOME="$PROF" node tests/e2e/campaign/measure-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --public-ip "$PUBLIC_IP" \
               --lane "${{ matrix.lane }}" --proxy "http://${MEASURE_HOST:-172.17.0.1}:18899" --proxy2 "http://${MEASURE_HOST:-172.17.0.1}:18898" --app-source "${MEASURE_HOST:-}" \
               --counts "$RUNNER_TEMP/app-count.json" --cdp 9333 \
+              --keep-keys "$RUNNER_TEMP/lane-keep/keys" --keep-list "$RUNNER_TEMP/lane-save/saved-nodes-${{ matrix.lane }}.json" \
               --out "$RUNNER_TEMP/measure-lane-${{ matrix.lane }}.json" --summary "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
               --variant "${{ startsWith(inputs.variant, '{') && fromJSON(inputs.variant)[format('{0}', matrix.lane)] || !startsWith(inputs.variant, '{') && inputs.variant || 'one' }}" --ssh-user "$SNM_LIVE_SSH_USER" --ssh-key "$SNM_LIVE_SSH_KEY" \
               --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" --start-old "$RUNNER_TEMP/app-start-old.sh" \

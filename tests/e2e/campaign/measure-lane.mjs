@@ -30,7 +30,8 @@
 // statements and commits, store.json writes, screen IPC, outside HTTP) and its settings.rpcUsage.
 // Both sides of a before/after pair run THIS file and the same proxy and hook: only the app differs.
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { AppCli, sleep, waitEndpoint } from '../ci-lib.mjs';
 
 const argv = process.argv.slice(2);
@@ -41,6 +42,9 @@ const opt = (name, dflt) => {
 const KEYFILE = opt('keyfile');
 const PUBLIC_IP = opt('public-ip');
 const LANE = Number(opt('lane', '0'));
+// Where lanes.yml's save-lane-nodes.mjs keeps node keys at the end: written here too, right after each deploy.
+const KEEP_KEYS = opt('keep-keys');
+const KEEP_LIST = opt('keep-list');
 const PROXY = opt('proxy', 'http://172.17.0.1:18899');
 const COUNTS = opt('counts');
 const CDP_PORT = Number(opt('cdp', '9333'));
@@ -551,10 +555,36 @@ await phase('setup', async () => {
   return `wallet ${String(w?.address ?? '?').slice(0, 6)}…, every RPC through the proxy`;
 });
 
+// Each node key is saved as soon as the node exists, in the files save-lane-nodes.mjs writes at the end: a CLI that
+// stops answering later (eff5b lane 2, rc1 locked for good) no longer leaves a bond with the runner. The end save
+// overwrites these when the CLI still answers; when it cannot connect, these stay.
+async function keepNodeKeys() {
+  if (!KEEP_KEYS || !KEEP_LIST) return;
+  mkdirSync(KEEP_KEYS, { recursive: true, mode: 0o700 });
+  const operators = [];
+  const nodes = [];
+  for (const n of (await call('nodes.list', 60_000)) ?? []) {
+    if (!n.operatorAddress) continue;
+    try {
+      await call(`nodes.exportKey ${n.id} --file ${path.join(KEEP_KEYS, `${n.operatorAddress}.json`)}`, 30_000);
+      operators.push(n.operatorAddress);
+      nodes.push({ id: n.id, operator: n.operatorAddress, removalStage: n.removalStage ?? null });
+    } catch (err) {
+      console.log(`      · key of ${n.id.slice(0, 8)} not saved yet: ${err.message}`);
+    }
+  }
+  mkdirSync(path.dirname(KEEP_LIST), { recursive: true });
+  writeFileSync(KEEP_LIST, JSON.stringify({ lane: LANE, operators, nodes }, null, 2));
+}
+
 await phase('deploy', async () => {
   const out = [];
   for (let i = 0; i < NODES; i++) {
-    out.push(`${(await deployNode(i)).slice(0, 8)} online`);
+    try {
+      out.push(`${(await deployNode(i)).slice(0, 8)} online`);
+    } finally {
+      await keepNodeKeys().catch((err) => console.log(`      · node keys not saved yet: ${err.message}`));
+    }
     await sleep(TX_GAP_MS);
   }
   online = true;
@@ -792,7 +822,14 @@ if (VARIANT === 'states') {
     const before = await call('settings.get');
     const marks = {};
     for (const [label, v] of [['min', 1], ['max', 100_000]]) {
-      await call(`settings.set --json '${JSON.stringify(Object.fromEntries(keys.map((k) => [k, v])))}'`);
+      // rc1 clamps a value out of range; main refuses it and names the range ("from 10 to 600"): then that bound.
+      for (const k of keys) {
+        await call(`settings.set --json '${JSON.stringify({ [k]: v })}'`).catch(async (err) => {
+          const range = /from (\d+) to (\d+)/.exec(err.message);
+          if (!range) throw err;
+          await call(`settings.set --json '${JSON.stringify({ [k]: Number(range[label === 'min' ? 1 : 2]) })}'`);
+        });
+      }
       const got = await call('settings.get');
       marks[label] = Object.fromEntries(keys.map((k) => [k, got?.[k] ?? null]));
       await fetch(`${PROXY}/mark?phase=intervals-${label}`, { method: 'POST' });
