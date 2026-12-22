@@ -2,7 +2,7 @@
 // Every request goes through here, so the count does not depend on the app's own counter.
 //   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
 // GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
-// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|stale-hash|slow-confirm|none[&scope=app][&times=N] sets a fault (scope=app: the
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|stale-hash|slow-confirm|slow|none[&scope=app][&times=N][&ms=N] sets a fault (scope=app: the
 // Docker containers keep their server). /stats okAt: per source, the time of its last good answer.
 // WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
 // the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
@@ -26,6 +26,8 @@ let dropSendsLeft = 0;
 // (expired or about to: a send signed with it cannot land), then clears itself; slow-confirm holds every
 // getSignatureStatuses answer 90 s. Both leave the counting and the default path as they are.
 let staleLeft = 0;
+// D3: slow answers every call after `slowMs` (default 8 s): a server that works, slowly.
+let slowMs = 8_000;
 const seenHashes = []; // { at, value } of getLatestBlockhash answers, oldest first (kept 10 min)
 let phase = 'start';
 const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
@@ -149,6 +151,10 @@ async function forward(req, res, body) {
         console.log(`blockhash answer not read: ${err.message}`);
       }
     }
+    if (hit(source) && fault === 'slow') {
+      await new Promise((r2) => setTimeout(r2, slowMs));
+      if (res.writableEnded || req.socket.destroyed) return;
+    }
     if (hit(source) && fault === 'slow-confirm' && methods.includes('getSignatureStatuses')) {
       await new Promise((r2) => setTimeout(r2, 90_000));
       if (res.writableEnded || req.socket.destroyed) return;
@@ -267,6 +273,7 @@ const server = http.createServer((req, res) => {
     // drop-send: only the next N sends lose their answer (default 1); then the fault clears itself.
     dropSendsLeft = Number(url.searchParams.get('times') ?? 1) || 1;
     staleLeft = dropSendsLeft;
+    slowMs = Number(url.searchParams.get('ms') ?? 8_000) || 8_000;
     console.log(`fault ${fault} (${faultScope})`);
     res.end(fault);
     return;

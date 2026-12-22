@@ -39,11 +39,13 @@ if (@($m.results | Where-Object { $_.how -eq 'answered' }).Count -ge 1) { Write-
 else { Write-Output "FAIL control: this user gets no answer either (probe broken?): $($m.results | ConvertTo-Json -Compress)"; $fail = 1 }
 
 $other = "snml4$(Get-Random -Maximum 99999)"
-$pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + 'aA1!'
+# 14 characters at most: for a longer one net user asks "Do you want to continue (Y/N)?" and, with no one to answer,
+# fails (cli-os 50947090894).
+$pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 10 | ForEach-Object { [char]$_ }) + 'aA1!'
 $secure = ConvertTo-SecureString $pw -AsPlainText -Force
 # net user, not New-LocalUser: the LocalAccounts module fails to load in PowerShell 7 on the runner (cli-os 50944435171).
-net user $other $pw /add | Out-Null
-if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL could not create the second user'; exit 1 }
+$made = net user $other $pw /add 2>&1
+if ($LASTEXITCODE -ne 0) { Write-Output "FAIL could not create the second user: $(($made | Out-String).Trim())"; exit 1 }
 try {
   $theirs = Join-Path $dir 'theirs.json'
   $cred = New-Object System.Management.Automation.PSCredential(".\$other", $secure)

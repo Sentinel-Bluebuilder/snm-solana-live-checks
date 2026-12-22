@@ -129,6 +129,9 @@ export function walletCoversDeploys(bal: { sol: number; dvpn: number }, deploys:
 }
 // Last DeployProgress per job, kept so CLI clients can poll `deploy.status`.
 const lastProgress = new Map<string, DeployProgress>();
+/** The balance read before a deploy: past this, the deploy is refused (H5b). */
+const BALANCE_CHECK_MS = 30_000;
+
 const TERMINAL_PHASES = new Set<DeployProgress['phase']>(['done', 'error', 'cancelled']);
 
 export function getDeployProgress(jobId: string): DeployProgress | null {
@@ -268,11 +271,21 @@ async function startDeployHeld(
   const releaseFunding = holdFunding(deployWallet);
   hold.release = releaseFunding;
   let bal;
+  let balanceTimer: NodeJS.Timeout | undefined;
   try {
-    bal = await fetchBalances(deployWallet);
+    // H5b (cli-os 50917465768, macOS with no way to devnet): this read had no deadline of its own and the first
+    // deploy.start gave no answer for over 60 s. A deploy is refused within 30 s instead; nothing has been paid.
+    bal = await Promise.race([
+      fetchBalances(deployWallet),
+      new Promise<never>((_, reject) => {
+        balanceTimer = setTimeout(() => reject(new Error(`no RPC server answered within ${BALANCE_CHECK_MS / 1000} s`)), BALANCE_CHECK_MS);
+      }),
+    ]);
   } catch (err) {
     releaseFunding();
     throw new Error(`Could not check your wallet balance before deploying. Check your connection and try again. Details: ${(err as Error).message}`);
+  } finally {
+    clearTimeout(balanceTimer);
   }
   const reserved = unfundedDeploys.get(deployWallet) ?? 1;
   const othersWaiting = reserved - 1;

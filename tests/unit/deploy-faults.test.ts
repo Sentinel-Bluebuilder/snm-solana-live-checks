@@ -32,6 +32,8 @@ const w = vi.hoisted(() => ({
   steps: [] as string[],
   /** The store hands out a new object each time, so nothing rides on a shared one (audit 18). */
   copyStore: false,
+  /** The wallet's balance read never answers (H5b: no way to any RPC, macOS). */
+  balanceHang: false,
 }));
 
 /** One thing that can be interrupted: a command on the server, a transaction, a save. */
@@ -136,7 +138,9 @@ vi.mock('../../src/main/services/wallet', async (original) => ({
   refreshWalletBalance: async () => undefined,
   generateNodeKey: async () => ({ mnemonic: 'x', address: KEY, keypair: { publicKey: new PublicKey(KEY), secretKey: new Uint8Array(64) } }),
   fetchBalances: async (a: string) =>
-    a === APP
+    a === APP && w.balanceHang
+      ? new Promise<never>(() => undefined)
+      : a === APP
       ? { sol: 5, dvpn: w.chain.app / 1e6, dvpnBase: BigInt(w.chain.app), lamports: 5e9, hasTokenAccount: true }
       : { sol: 0, dvpn: w.chain.key / 1e6, dvpnBase: BigInt(w.chain.key), lamports: w.chain.keyLamports, hasTokenAccount: w.chain.keyAccount },
   sendFrom: async (_a: unknown, _to: string, tokens: number) =>
@@ -391,6 +395,23 @@ describe('deploy guards before any payment (worker A sweep 2026-12-16)', () => {
       expect(w.chain.app).toBe(START);
     } finally {
       w.copyStore = false;
+    }
+  });
+
+  // H5b (cli-os 50917465768, macOS, no way to devnet): the first deploy.start gave no answer in 60 s; the balance
+  // read before it had no deadline of its own. It must refuse within 30 s, with nothing paid.
+  it('refuses within 30 s when the balance read before the deploy never answers', async () => {
+    fresh();
+    w.balanceHang = true;
+    try {
+      const { startDeploy } = await import('../../src/main/services/deploy');
+      const started = startDeploy({ target: 'remote', ssh: creds, moniker: 'alpha', serviceType: 'wireguard', port: 41000, gigabytePriceDVPN: 1, hourlyPriceDVPN: 1 } as never, () => undefined);
+      const refused = expect(started).rejects.toThrow(/Could not check your wallet balance/);
+      await forward(31_000);
+      await refused;
+      expect(w.count.fund).toBe(0);
+    } finally {
+      w.balanceHang = false;
     }
   });
 

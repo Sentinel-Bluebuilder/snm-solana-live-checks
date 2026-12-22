@@ -910,7 +910,8 @@ const ACTIONS = {
     if (!PROXY) return 'skipped: no --proxy (checked)';
     const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
     assert(to, 'node has no key address');
-    const fault = ['429', '503', 'hang'][Math.floor(rand() * 3)];
+    // D3: 'slow' is a first RPC that answers everything, 8 s late: reads and the send must still be done in time.
+    const fault = ['429', '503', 'hang', 'slow'][Math.floor(rand() * 4)];
     const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
     const t0 = await tokenBalance(to);
     const w0 = (await money()).dvpn;

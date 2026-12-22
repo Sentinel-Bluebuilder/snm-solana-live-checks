@@ -526,7 +526,9 @@ async function lookAround(minutes) {
  * The app's servers: the proxy first. A node deployed over SSH is refused a private address (the app hands it only
  * public servers), so history adds the devnet server second; settings.rpcUsage shows any app call that went there.
  */
-const rpcUrls = () => (OVER_SSH && process.env.DEVNET_RPC_URL ? [PROXY, process.env.DEVNET_RPC_URL] : [PROXY]);
+// A node on a server needs an RPC it can reach: the counting proxy stays first (the app's own calls), the public one
+// second. Variant many puts its 4th node over SSH too (eff5b lanes 6/7: refused, "every RPC server is a private address").
+const rpcUrls = () => ((OVER_SSH || NODES > LOCAL_MAX) && process.env.DEVNET_RPC_URL ? [PROXY, process.env.DEVNET_RPC_URL] : [PROXY]);
 const windowCmd = (cmd) => writeFileSync(WINDOW_CMD, cmd);
 
 // ─── Run ───

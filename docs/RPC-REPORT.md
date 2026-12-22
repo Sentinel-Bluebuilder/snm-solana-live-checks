@@ -175,3 +175,35 @@ Checked and left as they are:
 - Payment scans of removed nodes run once per start, only when amounts are unexplained.
 - SQLite `synchronous` stays FULL. NORMAL measured no gain on Windows and can lose the last commits on power loss.
 - Docker status reads (about 9 a minute for one node, a local socket) watch the running node and stay as they are.
+
+# Pass 3: every resource, in every state (2026-12-22)
+
+Pass 3 counted everything the app uses, by caller: RPC, Docker, SSH, programs started, timers, database commits,
+settings-file writes, screen calls and pushes with their bytes, CPU and memory per process. It also checked every
+table, in-memory map, cache and screen channel once (`docs/DATA-INVENTORY.md`, kept true by a test). The list of what
+was covered and how is `docs/EFFICIENCY-COVERAGE.md`.
+
+## Fixed (each with a test that fails on the old code)
+
+| What | Found by | Effect |
+|---|---|---|
+| A background round read 60 container log lines of every node and pushed them with each status, also while hidden. Now only for the node page that is open (ab77e30) | Mac lanes 8/9 (50885717713) | Window pushes on Windows, old -> new (50924497865): 35.9 -> 1.0 KB a minute nobody there (-97%), 34.2 -> 1.3 with someone there (-96%) |
+| The System page's 1 s readings went on while nobody was there (c362bb2) | Mac lane 8, away: 1,497 in 25 min | None while away; back within 2 s |
+| A local status check inspected each container twice (f7a2e74) | Mac lane 8, away: 100 of 450 Docker calls | One inspect a node a round |
+| A status check on a server opened a new SSH connection and ran 2 login probes every round (1127d4a) | eff5 lane 5: 25 connections in 25 min, 1 node | One kept connection per server, closed after 150 s unused |
+| A node check that changed nothing saved the whole `store.json` (62b1518) | offline count | No write unless a value changed |
+| The home page got every node account in full (8c00401) | scale check, 1,100 nodes | ~150 KB -> under 50 KB a call, same figures |
+| The network snapshot read whole node accounts (53ca970) | scale check | 71 of 337 bytes an account (~600 -> ~220 KB a read at 1,100 nodes) |
+| A server that did not answer was tried every round while the window was hidden (be7b179) | 50 servers down, simulated | After 3 silent rounds, at the hidden pace |
+| A duplicate index on `node_samples`; the daily trim read the whole table; `use_pending` kept rows of never-labelled sessions for ever (10909bf) | data inventory | 327 -> 244 MB at 6 months x 20 busy nodes |
+| The 24 h and 30 d Users lists read every session on record (2a1d054) | 6-month seed | 290 -> 3 ms and 300 -> 50 ms at 182,000 sessions |
+
+Checked and left as they are:
+- 3 database commits a minute per round (usage, the payments upsert that changes nothing unless an address moves, the
+  per-minute sample). Grouping them would save at most 2 small WAL flushes a minute.
+- 3 Docker or SSH commands a node a minute read the node's sessions: the screens and the usage ledger need them.
+- `store.json` stays pretty-printed (19% of its size) for readability.
+
+## Live, old -> new
+eff6 (lanes 0/1 full, 4/5 ssh; rc1 against main with every fix) is running; its table goes here, next to eff5 (rc1
+against main before these fixes).
