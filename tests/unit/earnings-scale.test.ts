@@ -109,16 +109,17 @@ describeMaybe(`earnings ledger with ${NODES} nodes and ${DAYS} days`, () => {
     delete process.env['SENTINEL_TEST_USERDATA'];
   });
 
-  /** The middle of three runs: one slow run is the machine, three are the query. */
+  /** The fastest of five runs: a busy CI runner only ever adds time, so the minimum is the query's own cost.
+   *  (The middle of three failed CI 50973794233 at 312 ms, a run where every query was 1.5-2x its usual time.) */
   function timed<T>(what: string, run: () => T): { value: T; ms: number } {
     const times: number[] = [];
     let value!: T;
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 5; i++) {
       const t0 = performance.now();
       value = run();
       times.push(performance.now() - t0);
     }
-    const ms = times.sort((a, b) => a - b)[1];
+    const ms = Math.min(...times);
     console.log(`[earnings-scale] ${what}: ${ms.toFixed(0)} ms`);
     return { value, ms };
   }

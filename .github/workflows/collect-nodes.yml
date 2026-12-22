@@ -17,6 +17,11 @@ on:
       max_min:
         description: Minutes per lane to finish its removals
         default: '45'
+      kill_at:
+        description: 'A5/A6: kill -9 the app once, as the first node reaches this removal stage, then restart (none = no kill)'
+        default: none
+        type: choice
+        options: [none, withdraw-bond, sweep]
 
 permissions:
   contents: read
@@ -138,7 +143,14 @@ jobs:
           xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
           pid=$!
           node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
-          node tests/e2e/campaign/collect-lane-nodes.mjs --lane "${{ matrix.lane }}" --max-min "${{ inputs.max_min }}"
+          # A5/A6: the kill -9 and restart the collector runs at the drawn stage (same env, same session bus)
+          cat > "$RUNNER_TEMP/app-restart.sh" <<'EOR'
+          pkill -9 -f '[Ee]lectron \. --no-sandbox'
+          for i in $(seq 1 20); do pgrep -f '[Ee]lectron \. --no-sandbox' >/dev/null || break; sleep 1; done
+          xvfb-run -a npx --no-install electron . --no-sandbox >> "$RUNNER_TEMP/app.log" 2>&1 &
+          EOR
+          node tests/e2e/campaign/collect-lane-nodes.mjs --lane "${{ matrix.lane }}" --max-min "${{ inputs.max_min }}" \
+            --kill-at "${{ inputs.kill_at || 'none' }}" --restart "$RUNNER_TEMP/app-restart.sh"
           RC=$?
           pkill -TERM -f '[Ee]lectron \. --no-sandbox'; kill "$pid" 2>/dev/null
           for i in $(seq 1 30); do pgrep -f '[Ee]lectron \. --no-sandbox' >/dev/null || break; sleep 1; done
