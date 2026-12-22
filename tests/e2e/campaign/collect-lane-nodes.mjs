@@ -6,7 +6,7 @@
 // time and 12 s apart (the CLI paces withdrawBond/forgetServer at 0.1/s), until the app lists no node.
 // Exits 0 when every node is gone, 1 when some are still listed at the deadline (named with stage and last error).
 import { connectCli, sleep } from '../../../scripts/e2e/nm032/nm032-cli.mjs';
-import { collectDone, collectStep } from './collect-step.mjs';
+import { collectDone, collectRpcSettings, collectStep } from './collect-step.mjs';
 import { rpc } from '../ci-lib.mjs';
 
 const MINT = 'Hen2LVP6KooGaXEvdSyCHWghsEY4gLLn7wix8z6zHFSa';
@@ -28,6 +28,8 @@ const short = (n) => `${n.id.slice(0, 8)} (${n.operatorAddress ?? 'no key'})`;
 const cli = await connectCli();
 let list = [];
 try {
+  await cli.call(`settings.set --json '${JSON.stringify(collectRpcSettings(process.env.DEVNET_RPC_URL))}'`, 60_000);
+  console.log(`lane ${LANE}: RPC set to the devnet server (the lane's proxy is gone)`);
   for (let pass = 1; ; pass += 1) {
     list = (await cli.call('nodes.list', 60_000)) ?? [];
     for (const n of list) if (n.operatorAddress) keys.add(n.operatorAddress);

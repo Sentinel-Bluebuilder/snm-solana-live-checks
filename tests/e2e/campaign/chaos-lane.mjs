@@ -647,6 +647,51 @@ const ACTIONS = {
     }
     return `${out}${other ? `, other wallet signed in (deploy.status there: ${underOther})` : ''} mid-deploy: deploy ended "${ended}"; back on the lane wallet: ${fate}`;
   },
+  // G6 removal half (memory/TEST-LIST.md): log out and sign in another wallet while a removal runs. The removal
+  // reaches unbonding (or is gone) within 10 min of coming back, the other wallet is never charged, and the lane
+  // wallet is signed in again with the node list whole.
+  async switchDuringRemove(id) {
+    const me = (await call('wallet.get'))?.address;
+    const others = (await call('nodes.list')).map((n) => n.id).filter((x) => x !== id).sort().join(',');
+    const pending = call(`nodes.remove ${id}`, 600_000).catch((err) => `remove call: ${String(err.message).slice(0, 80)}`);
+    let stage;
+    for (const until = Date.now() + 3 * 60_000; Date.now() < until; await sleep(300)) {
+      stage = (await call('nodes.list')).find((x) => x.id === id)?.removalStage;
+      if (stage) break;
+    }
+    const otherFile = path.join(process.env.RUNNER_TEMP || '.', `other-${LANE}.json`);
+    const { Keypair } = await import('@solana/web3.js');
+    writeFileSync(otherFile, JSON.stringify(Array.from(Keypair.generate().secretKey)), { mode: 0o600 });
+    const out = await call('wallet.logout').then(() => 'logged out', (err) => `logout refused: ${String(err.message).slice(0, 120)}`);
+    let otherMoney = null;
+    let listUnderOther = null;
+    if (out === 'logged out') {
+      await call(`wallet.importKey --file "${otherFile}"`);
+      listUnderOther = (await call('nodes.list').catch(() => [])).some((x) => x.id === id);
+      await sleep(120_000);
+      otherMoney = await money();
+      await call('wallet.logout');
+      await call(`wallet.importKey --file "${KEYFILE}"`);
+    }
+    rmSync(otherFile, { force: true });
+    live.splice(live.indexOf(id), 1);
+    assert((await call('wallet.get'))?.address === me, 'could not sign back in with the lane wallet');
+    const said = await Promise.race([pending, sleep(1_000).then(() => 'still running')]);
+    let n;
+    const past = ['unbonding', 'withdraw-bond', 'sweep', 'done'];
+    for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(10_000)) {
+      n = (await call('nodes.list')).find((x) => x.id === id);
+      if (!n || past.includes(n.removalStage)) break;
+      // A removal the switch stopped is picked up again by Remove, as a person would press it.
+      if (n.removalError) await call(`nodes.remove ${id}`, 600_000).catch((err) => console.log(`  remove again: ${String(err.message).slice(0, 160)}`));
+    }
+    assert(!n || past.includes(n.removalStage), `removal stuck at "${n?.removalStage}" (error: ${n?.removalError?.message?.slice(0, 120) ?? '-'}) 10 min after coming back`);
+    if (otherMoney) assert(otherMoney.sol === 0 && otherMoney.dvpn === 0, `the other wallet shows ${otherMoney.sol} SOL ${otherMoney.dvpn} tDVPN after the switch`);
+    assert(listUnderOther !== true, 'the other wallet listed the lane wallet\'s node');
+    const after = (await call('nodes.list')).map((x) => x.id).filter((x) => x !== id).sort().join(',');
+    assert(after === others, 'the other nodes of the lane wallet changed across the switch');
+    return `${out} at removal stage "${stage ?? 'none yet'}", other wallet signed in 2 min (node not listed there, nothing charged); back: removal ${n ? `at "${n.removalStage}"` : 'finished'}${typeof said === 'string' ? ` (${said})` : ''}`;
+  },
   // D8 (memory/TEST-LIST.md): "Find my nodes" over a wallet history of thousands of transactions (the devnet funder,
   // about 9,000, read only: needs no key and saves nothing). The scan pages it all within 10 min, counts what an
   // independent read counts, and the app answers other calls while it runs. No money moves.
@@ -1321,7 +1366,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'readOnlyProfile', 'staleSend', 'longHistory', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

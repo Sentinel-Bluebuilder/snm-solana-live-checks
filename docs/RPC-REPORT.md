@@ -205,5 +205,38 @@ Checked and left as they are:
 - `store.json` stays pretty-printed (19% of its size) for readability.
 
 ## Live, old -> new
-eff6 (lanes 0/1 full, 4/5 ssh; rc1 against main with every fix) is running; its table goes here, next to eff5 (rc1
-against main before these fixes).
+
+The same lanes as Pass 2's, with a real node and 6 real paid sessions on devnet: eff5 (50899773657: rc1 against main
+a28a1c3, before these fixes) and eff6 (50944020554: rc1 against main 73a61d7, with every fix). Both money checks: 0
+problems, apart from two eff5 lanes whose node keys my test driver failed to save (bonds, explained). Per minute,
+25 minutes with nobody there:
+
+**Two nodes on this computer (variant full)**
+
+| Resource | rc1 (eff6 lane 0) | main before (eff5 lane 1) | main with the fixes (eff6 lane 1) |
+|---|---|---|---|
+| App RPC calls | 0.8 | 0.6 | 0.7 |
+| Docker calls | 17.3 | 18.0 | **13.4** |
+| Pushes to the window | 60.9 KB | 52.5 KB | **1.9 KB** |
+| Screen reads (IPC) | 2.7 KB | 2.0 KB | **0.3 KB** |
+| Settings-file writes | 0.52 | 0.48 | **0.32** |
+| Database commits | 7.0 | 6.4 | 6.2 |
+| Main process CPU | 0.12 s | 0.10 s | **0.08 s** |
+
+**One node on a server over SSH (variant ssh)**
+
+| Resource | rc1 (eff6 lane 4) | main before (eff5 lane 5) | main with the fixes (eff6 lane 5) |
+|---|---|---|---|
+| App RPC calls | 0.6 | 0.6 | 0.6 |
+| New SSH connections | 1 | 1 | **0** (one kept) |
+| Login probes (`id`, `$HOME`) | 2 | 2 | **0** |
+| Commands as root | 6 | 6 | **4** |
+| Pushes to the window | 36.8 KB | 26.3 KB | **1.1 KB** |
+| Screen reads (IPC) | 1.7 KB | 1.2 KB | **0.3 KB** |
+| Settings-file writes | 0.52 | 0.52 | **0.36** |
+| Database commits | 4.2 | 3.4 | 3.4 |
+| Main process CPU | 0.12 s | 0.10 s | 0.10 s |
+
+Someone at the window (15 min): pushes 59.9 -> 2.2 KB a minute (full) and 34.9 -> 1.3 (ssh). Windows (50924497865,
+SSH, main with the log fix only): 35.9 -> 1.0 KB a minute away. The app's RPC was already at its pace and stays there:
+the calls left are each job's pace from `poll.ts`. Memory stays in the same band (main process 236-256 MB on Linux).

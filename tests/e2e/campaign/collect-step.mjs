@@ -17,3 +17,13 @@ export function collectStep(n) {
 export function collectDone(list) {
   return Array.isArray(list) && list.length === 0;
 }
+
+/**
+ * The restored profile may list only the lane's own RPC (a counting or fault proxy on the lane runner, gone with it):
+ * collect talks to the real devnet server only. No server given: refuse, never keep the dead proxy.
+ * @param {string | undefined} url DEVNET_RPC_URL
+ */
+export function collectRpcSettings(url) {
+  if (!url) throw new Error('collect needs DEVNET_RPC_URL: the lane profile may point at its dead proxy');
+  return { rpcUrls: [url] };
+}
