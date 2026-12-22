@@ -166,6 +166,33 @@ describe('the write batch of a status round', () => {
     closeWalletView();
   });
 
+  it('a read through the wallet view leaves the WAL free: a truncating checkpoint completes after it (sqlite.org wal.html, checkpoint starvation)', async () => {
+    vi.doMock('../../src/main/services/wallet-scope', () => ({ scopedNodeIds: () => new Set(['n']) }));
+    const { walletView, closeWalletView } = await import('../../src/main/services/wallet-db');
+    db.exec('CREATE TABLE s (node_id TEXT, v INTEGER)');
+    db.pragma('wal_autocheckpoint = 0');
+    const add = db.prepare("INSERT INTO s VALUES ('n', ?)");
+    for (let i = 0; i < 5_000; i++) add.run(i);
+    const view = walletView(db);
+    let n = 0;
+    // As the exports read: an iterator run to its end in one go.
+    for (const _ of view.prepare('SELECT v FROM s').iterate()) n++;
+    expect(n).toBe(5_000);
+    // A partly read iterator is ended by break (return), which resets the statement and ends its read.
+    for (const _ of view.prepare('SELECT v FROM s').iterate()) break;
+    const [result] = db.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number; log: number; checkpointed: number }>;
+    expect(result).toEqual({ busy: 0, log: 0, checkpointed: 0 });
+    expect(fs.statSync(`${file}-wal`).size).toBe(0);
+    // Control: an iterator left half read holds its snapshot, and the same checkpoint cannot finish.
+    add.run(1);
+    const open = view.prepare('SELECT v FROM s').iterate();
+    open.next();
+    add.run(2);
+    expect((db.pragma('wal_checkpoint(TRUNCATE)') as Array<{ busy: number }>)[0].busy).toBe(1);
+    open.return?.();
+    closeWalletView();
+  });
+
   it('closing the database in a round saves the round (closeMetrics)', async () => {
     await b.inWriteBatch(async () => {
       write(1);

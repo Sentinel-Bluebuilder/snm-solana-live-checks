@@ -319,6 +319,43 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     }
   }, 300_000);
 
+  it('prepares no statement again in a round after the first: each kept, as usage.ts sql() keeps them (data efficiency pass 3, DB6)', async () => {
+    const m = await import('../../src/main/services/metrics');
+    const e = await import('../../src/main/services/earnings');
+    const u = await import('../../src/main/services/usage');
+    const round = (at: number): void => {
+      for (let i = 0; i < 3; i++) {
+        const id = nodeId(i);
+        m.recordSample({ nodeId: id, ts: at, peers: 3, bytesIn: 1e9, bytesOut: 2e9, earningsUdvpn: 5_000_000, reachable: true });
+        e.recordReading({ id, moniker: `node-${i}`, name: `node-${i}`, country: 'DE', target: 'remote', host: `203.0.113.${i}` } as never, at, 5.2);
+        e.recordTraffic(id, at, 1_000_000);
+        u.recordUsage(id, at, u.sessionInputs([{ id: `p-${i}`, status: 'active', protocol: 'wireguard', credential: 'channel', basis: 1, user: 'user1',
+          created_at: Math.floor((at - 10 * MIN) / 1000), updated_at: Math.floor(at / 1000), usage: { rx_bytes: 1_000, tx_bytes: 500, seconds: 600 } }]));
+        m.lastRevenue(id);
+      }
+    };
+    const at = NOW + 20 * 60 * MIN;
+    // Two rounds first: a statement whose text depends on the row count (usage.ts multi-row inserts) is kept per shape.
+    round(at);
+    round(at + MIN);
+    const Database = require('better-sqlite3');
+    const prepare = Database.prototype.prepare;
+    const again: string[] = [];
+    Database.prototype.prepare = function (sql: string, ...rest: unknown[]) {
+      again.push(String(sql).replace(/\s+/g, ' ').trim().slice(0, 90));
+      return prepare.call(this, sql, ...rest);
+    };
+    try {
+      round(at + 2 * MIN);
+    } finally {
+      Database.prototype.prepare = prepare;
+    }
+    const counts = new Map<string, number>();
+    for (const q of again) counts.set(q, (counts.get(q) ?? 0) + 1);
+    console.log(`[db-growth] statements prepared again in a round of 3 nodes: ${again.length}\n  ${[...counts].sort((a, b) => b[1] - a[1]).map(([q, n]) => `${n} x ${q}`).join('\n  ')}`);
+    expect(again).toEqual([]);
+  }, 120_000);
+
   it('keeps planner statistics: PRAGMA optimize at open, after the daily trim and at close, quickly (data efficiency pass 3, sqlite.org pragma.html)', async () => {
     const m = await import('../../src/main/services/metrics');
     m.closeMetrics();

@@ -5,5 +5,11 @@
     "4T6yhSSgsUXTdAtHErpsy1qBsz1B6ecutUERweannxz32kowrkGxE2axSLQu4NMJM44wtp7kuFMUqNKHeAaRV3Ga": "2026-12-22T03:27:09Z +0.891 SOL from GZP8v8… (laptop test node key from 12-10)",
     "2a1cWysXSYQ8JSASbYRexbBA2QPycC2PbSsVgmNxqu142UgEsmpcbZbLoZt32aVdwQtYw37vkwRi8wRHqw6knndr": "2026-12-22 +5 SOL from dev2JBjy… (owner sent it in chat: \"done\")",
     "5N3GCL9oNbzXaTMURKJXK4tbDPHpyqAezNM7FwFAdw7omKE6ANKSTL8q8GZ4M2REW7QneHCwi7MHCpB7jG657hFj": "2026-12-22 +5 SOL from dev2JBjy… (owner sent it in chat: \"done\")"
+  },
+  "shares": {
+    "5rxWabL1emaB7bKJNxjqZJhh7kucEShbfZmYMHryaXm4JwL9N4mdCJDj9D3i5UoEWryMNemqtxhc2KrUHy5cnNs2": {
+      "to": "416AxJqruQZjMJzRPhnJ8FamEDRSqK3PRj1rKfe6dnf9",
+      "note": "2026-12-22 -5 SOL to the efficiency project #47 (owner in chat: \"just send 5 for now\")"
+    }
   }
 }

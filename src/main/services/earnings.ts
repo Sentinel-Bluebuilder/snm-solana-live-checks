@@ -1,3 +1,4 @@
+import { statement } from './sql-cache';
 import { prepareTrafficRevenue } from './traffic-revenue';
 import type Database from 'better-sqlite3';
 import { log } from './logger';
@@ -217,8 +218,8 @@ const HOUR_ADD = 'INSERT INTO earn_dayhours (day_ts, hour, earned) VALUES (?, ?,
  */
 function addSlot(handle: Database.Database, nodeId: string, slot: number, earned: number, bytes: number, gap: boolean): void {
   const day = bucketStart(slot, 'day');
-  handle.prepare(SLOT_ADD).run(nodeId, slot, earned, bytes, gap ? 1 : 0);
-  handle.prepare(DAY_ADD).run(nodeId, day, earned, bytes, gap ? 1 : 0, earned > 0 ? slot : 0);
+  statement(handle, SLOT_ADD).run(nodeId, slot, earned, bytes, gap ? 1 : 0);
+  statement(handle, DAY_ADD).run(nodeId, day, earned, bytes, gap ? 1 : 0, earned > 0 ? slot : 0);
   if (earned > 0) handle.prepare(HOUR_ADD).run(day, new Date(slot).getHours(), earned);
 }
 

@@ -494,8 +494,7 @@ export function recordUsage(nodeId: string, nowMs: number, sessions: readonly Us
         sql(handle, 'UPDATE use_sessions SET read_at = MAX(read_at, ?) WHERE node_id = ? AND session_id IN (SELECT value FROM json_each(?))').run(now, nodeId, JSON.stringify(seen));
       }
       batch.write(handle);
-      handle
-        .prepare(`INSERT INTO use_state (node_id, read_at, incomplete, imported, as_of) VALUES (?, ?, ?, 1, ?)
+      sql(handle, `INSERT INTO use_state (node_id, read_at, incomplete, imported, as_of) VALUES (?, ?, ?, 1, ?)
           ON CONFLICT(node_id) DO UPDATE SET read_at = MAX(read_at, excluded.read_at), imported = 1, as_of = excluded.as_of,
             incomplete = ${read.full && read.asOf ? 'excluded.incomplete' : 'MAX(incomplete, excluded.incomplete)'}`)
         .run(nodeId, nowMs, read.complete === false ? 1 : 0, read.asOf ?? 0);

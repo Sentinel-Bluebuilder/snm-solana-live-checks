@@ -1,3 +1,4 @@
+import { statement } from './sql-cache';
 import { batchWrites, flushWrites } from './write-batch';
 import Database from 'better-sqlite3';
 import { app } from 'electron';
@@ -171,7 +172,7 @@ export function recordSample(sample: MetricsSample): void {
   if (!handle) return; // disabled (sqlite bindings unavailable)
   trimSamples(handle, Date.now());
   try {
-    const stmt = handle.prepare(
+    const stmt = statement(handle,
       `INSERT OR REPLACE INTO node_samples
         (node_id, ts, peers, bytes_in, bytes_out, earnings_udvpn, chain_height, reachable, transfer_in, transfer_out)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -198,7 +199,7 @@ export function lastRevenue(nodeId: string): { dvpn: number; at: string } | unde
   const handle = getDB();
   if (!handle) return undefined;
   try {
-    const r = handle.prepare('SELECT ts, earnings_udvpn e FROM node_samples WHERE node_id = ? AND earnings_udvpn > 0 ORDER BY ts DESC LIMIT 1').get(nodeId) as { ts: number; e: number } | undefined;
+    const r = statement(handle, 'SELECT ts, earnings_udvpn e FROM node_samples WHERE node_id = ? AND earnings_udvpn > 0 ORDER BY ts DESC LIMIT 1').get(nodeId) as { ts: number; e: number } | undefined;
     return r ? { dvpn: r.e / 1_000_000, at: new Date(r.ts).toISOString() } : undefined;
   } catch (err) {
     log.debug('metrics revenue read failed', { err: (err as Error).message });

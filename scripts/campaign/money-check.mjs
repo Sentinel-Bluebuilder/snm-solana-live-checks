@@ -20,6 +20,7 @@ import {
 
 const SYSTEM = '11111111111111111111111111111111';
 const OWNER_TOP_UPS = ownerTopUpSigs();
+const OWNER_SHARES = ownerShares();
 
 async function history(conn, addr, sinceSec) {
   const out = [];
@@ -98,6 +99,13 @@ export function isTopUp({ memo, wallet, campaign, feePayer, solDelta, dvpnDelta,
     && solDelta > 0 && dvpnDelta >= 0n;
 }
 
+/** Transfers out of the campaign wallet the owner ordered, signature -> receiving address (owner-top-ups.json). */
+export function ownerShares() {
+  const file = new URL('./owner-top-ups.json', import.meta.url);
+  const shares = JSON.parse(readFileSync(file, 'utf8')).shares ?? {};
+  return new Map(Object.entries(shares).map(([sig, v]) => [sig, v.to]));
+}
+
 /** Signatures of memo-less transfers the owner made by hand into the campaign wallet (owner-top-ups.json). */
 export function ownerTopUpSigs() {
   const file = new URL('./owner-top-ups.json', import.meta.url);
@@ -139,6 +147,10 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
     const others = keys.filter((k) => k !== wallet && !k.startsWith('11111111') && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute') && !k.startsWith('Sysvar'));
     if (kind === 'UNEXPLAINED' && campaignLaneOf(memoOf(tx), campaign, others)) kind = 'known';
     if (kind === 'UNEXPLAINED' && isTopUp({ memo: memoOf(tx), wallet, campaign: campaign?.publicKey.toBase58() ?? null, feePayer: keys[0], solDelta, dvpnDelta: postTok - preTok, sig: s.signature, ownerTopUps: OWNER_TOP_UPS })) kind = 'topup';
+    // A share the owner told the campaign to hand to another project's wallet (owner-top-ups.json "shares"): SOL out
+    // of the campaign wallet only, to exactly the listed address, no tDVPN.
+    if (kind === 'UNEXPLAINED' && OWNER_SHARES.has(s.signature) && wallet === (campaign?.publicKey.toBase58() ?? null)
+      && solDelta < 0 && postTok === preTok && others.length === 1 && others[0] === OWNER_SHARES.get(s.signature)) kind = 'share';
     rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0, others });
   }
   // A transfer to an address that itself signs dvpn program transactions is the app funding a node's own key
@@ -183,6 +195,7 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
     nodeKeys: { sol: lamportsToSol(sum('node-key', 'solDelta')), tdvpn: baseToDvpn(sum('node-key', 'dvpnDelta')), keys: [...nodeKeys] },
     returned: { sol: lamportsToSol(sum('returned', 'solDelta')), tdvpn: baseToDvpn(sum('returned', 'dvpnDelta')), via: [...returned] },
     topUps: { sol: lamportsToSol(sum('topup', 'solDelta')), tdvpn: baseToDvpn(sum('topup', 'dvpnDelta')) },
+    shares: { sol: lamportsToSol(sum('share', 'solDelta')) },
     unexplained: rows.filter((r) => r.kind === 'UNEXPLAINED').map((r) => r.sig),
     complete: startSol + sumSol === now.lamports && startDvpn + sumDvpn === now.base,
   };

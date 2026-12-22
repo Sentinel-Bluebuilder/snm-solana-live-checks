@@ -6,7 +6,7 @@ import { Keypair } from '@solana/web3.js';
 // @ts-expect-error plain .mjs script, no types
 import { deriveLane } from '../../scripts/campaign/lib.mjs';
 // @ts-expect-error plain .mjs script, no types
-import { campaignLaneOf, isTopUp, knownLaneAddresses, ownerTopUpSigs } from '../../scripts/campaign/money-check.mjs';
+import { campaignLaneOf, isTopUp, knownLaneAddresses, ownerShares, ownerTopUpSigs } from '../../scripts/campaign/money-check.mjs';
 
 const campaign = Keypair.fromSeed(new Uint8Array(32).fill(7));
 const addr = (rc: string, n: number) => deriveLane(campaign, rc, n).publicKey.toBase58();
@@ -108,6 +108,9 @@ describe('an owner top-up into the campaign wallet', () => {
   it('the committed owner list holds the 12-22 hand top-ups', () => {
     const list: Set<string> = ownerTopUpSigs();
     expect(list.has('4U4Zwkr63S3YooWC9sK8Bwnyz36V5Hh3GkiK3E5kmePErnBi5zPqpUE9WHB1tLhDAP7oxFjD3g2mbzKRrD61gk6Y')).toBe(true);
-    expect(list.size).toBe(2);
+    expect(list.size).toBe(4);
+  });
+  it('the owner-ordered share to the efficiency project is listed with its receiving address', () => {
+    expect(ownerShares().get('5rxWabL1emaB7bKJNxjqZJhh7kucEShbfZmYMHryaXm4JwL9N4mdCJDj9D3i5UoEWryMNemqtxhc2KrUHy5cnNs2')).toBe('416AxJqruQZjMJzRPhnJ8FamEDRSqK3PRj1rKfe6dnf9');
   });
 });
