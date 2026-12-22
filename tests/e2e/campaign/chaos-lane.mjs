@@ -698,6 +698,44 @@ const ACTIONS = {
     assert(after === others, 'the other nodes of the lane wallet changed across the switch');
     return `${out} at removal stage "${stage ?? 'none yet'}", other wallet signed in 2 min (node not listed there, nothing charged); back: removal ${n ? `at "${n.removalStage}"` : 'finished'}${typeof said === 'string' ? ` (${said})` : ''}`;
   },
+  // D5 (memory/TEST-LIST.md): a wallet with no SOL at all. Deploy and send are refused at once, by name (SOL, how
+  // much), before anything is paid or half done; no raw program error. Free: the empty wallet is made here and dropped.
+  async emptyWallet() {
+    const me = (await call('wallet.get'))?.address;
+    const nodesBefore = (await call('nodes.list')).map((n) => n.id).sort().join(',');
+    const file = path.join(process.env.RUNNER_TEMP || '.', `empty-${LANE}.json`);
+    const { Keypair } = await import('@solana/web3.js');
+    writeFileSync(file, JSON.stringify(Array.from(Keypair.generate().secretKey)), { mode: 0o600 });
+    const RAW = /Simulation failed|custom program error|0x[0-9a-f]{1,4}\b|insufficient lamports|AccountNotFound|Attempt to debit/i;
+    const said = [];
+    const problems = [];
+    try {
+      await call('wallet.logout');
+      await call(`wallet.importKey --file "${file}"`);
+      const t = Date.now();
+      const dep = await call(`deploy.start --moniker cl${LANE}-empty --gb 0.002 --hr 0.001 --lease 0.001 --service wireguard ` +
+        `--port ${BASE_PORT + 10 * portSlot++} --host ${PUBLIC_IP} --skip-port-check ${WHERE}`, 120_000)
+        .then((r) => (r?.ok === false ? `refused: ${r.error}` : `accepted (job ${r?.jobId})`), (err) => `refused: ${err.message}`);
+      said.push(`deploy ${Math.round((Date.now() - t) / 1000)} s`);
+      if (!/^refused: .*needs at least [\d.]+ SOL/.test(dep)) problems.push(`deploy with no SOL: ${dep.slice(0, 200)}`);
+      else if (RAW.test(dep)) problems.push(`deploy refusal shows a raw error: ${dep.slice(0, 200)}`);
+      const jobs = await call('deploy.status').catch(() => []);
+      if (Array.isArray(jobs) && jobs.filter(Boolean).length) problems.push(`the refused deploy left ${jobs.length} job(s) listed`);
+      const send = await call(`wallet.send --to ${me} --amount 0.01`, 120_000)
+        .then((r) => (r?.ok === false ? `refused: ${r.error}` : `answered ${JSON.stringify(r).slice(0, 80)}`), (err) => `refused: ${err.message}`);
+      if (!/^refused: .*(SOL|fee|tDVPN|balance|enough)/i.test(send)) problems.push(`send with no SOL: ${send.slice(0, 200)}`);
+      else if (RAW.test(send)) problems.push(`send refusal shows a raw error: ${send.slice(0, 200)}`);
+      said.push(`send: ${send.slice(9, 90)}`);
+    } finally {
+      await call('wallet.logout').catch((err) => problems.push(`logout from the empty wallet: ${err.message}`));
+      await call(`wallet.importKey --file "${KEYFILE}"`);
+      rmSync(file, { force: true });
+    }
+    assert((await call('wallet.get'))?.address === me, 'could not sign back in with the lane wallet');
+    assert((await call('nodes.list')).map((n) => n.id).sort().join(',') === nodesBefore, 'the node list changed across the empty wallet');
+    assert(!problems.length, problems.join('; '));
+    return `empty wallet: deploy and send refused by name (${said.join('; ')}); lane wallet and its nodes back`;
+  },
   // D8 (memory/TEST-LIST.md): "Find my nodes" over a wallet history of thousands of transactions (the devnet funder,
   // about 9,000, read only: needs no key and saves nothing). The scan pages it all within 10 min, counts what an
   // independent read counts, and the app answers other calls while it runs. No money moves.
@@ -1372,7 +1410,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'emptyWallet', 'killRemove', 'killWithdraw', 'killSend'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

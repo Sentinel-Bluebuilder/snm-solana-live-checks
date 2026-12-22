@@ -8,7 +8,7 @@
 //    run says so instead of passing it).
 // Exit 1 on any failure.
 import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdtempSync, openSync, readSync, writeSync, closeSync, statSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, openSync, readSync, writeSync, closeSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,6 +96,31 @@ function portOpen(port) {
     sock.on('error', () => resolve(false));
   });
 }
+// The packaged main script, as package.json names it (e.g. out/main/index.cjs).
+function mainEntry() {
+  const main = require('../../package.json').main;
+  if (!main) throw new Error('package.json has no "main"');
+  return main.replace(/^\.\//, '');
+}
+// Offset in the archive of a byte in the middle of `rel`. Archive layout: uint32 4, uint32 header pickle size,
+// then the pickle (uint32 payload size, uint32 JSON length, JSON); file data starts at 8 + header pickle size.
+function asarFileByte(archive, rel) {
+  const fd = openSync(archive, 'r');
+  const head = Buffer.alloc(16);
+  readSync(fd, head, 0, 16, 0);
+  const pickleSize = head.readUInt32LE(4);
+  const jsonLen = head.readUInt32LE(12);
+  const json = Buffer.alloc(jsonLen);
+  readSync(fd, json, 0, jsonLen, 16);
+  closeSync(fd);
+  let node = JSON.parse(json.toString('utf8'));
+  for (const part of rel.split('/')) {
+    node = node.files?.[part];
+    if (!node) throw new Error(`${rel} is not in ${archive}`);
+  }
+  if (node.unpacked || node.offset === undefined || !node.size) throw new Error(`${rel} has no packed content in ${archive}`);
+  return 8 + pickleSize + Number(node.offset) + Math.floor(node.size / 2);
+}
 const profile = mkdtempSync(path.join(os.tmpdir(), 'fuses-'));
 
 // ─── 2. Behaviour ───
@@ -125,9 +150,10 @@ if (process.platform === 'linux') {
   const dest = path.join(copy, path.basename(appDir));
   cpSync(appDir, dest, { recursive: true, verbatimSymlinks: true });
   const asar = path.join(dest, asarRel);
-  // Change one byte well past the header (inside a file's content), so the archive still parses.
-  const size = statSync(asar).size;
-  const at = Math.floor(size * 0.6);
+  // Change one byte inside the main entry script, so the archive still parses. Electron checks each file's hash only
+  // when the file is read: a byte at a fixed share of the archive (the old 60 %) can land in a file the app never
+  // opens at start-up, and the app then starts (Mac, rc10). The main script is always read first.
+  const at = asarFileByte(asar, mainEntry());
   const fd = openSync(asar, 'r+');
   const b = Buffer.alloc(1);
   readSync(fd, b, 0, 1, at);
