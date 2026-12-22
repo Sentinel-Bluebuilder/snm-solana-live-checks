@@ -81,6 +81,7 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 - `deploy.ts`: `TERMINAL_PHASES`
 - `image-source.ts`: `SKIP_DIRS`
 - `open-simulation.ts`: `sampleEvents`
+- `profile-check.ts`: `DENIED`
 - `redact-phrase.ts`: `WORDS`
 - `settings.ts`: `ALLOWED_SETTINGS_KEYS`
 - `simulation-queue.ts`: `SAMPLE_READS_FIRST`, `SAMPLE_READS_SHARED`

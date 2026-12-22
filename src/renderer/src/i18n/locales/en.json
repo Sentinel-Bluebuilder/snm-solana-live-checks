@@ -2959,6 +2959,7 @@
   "Failed to decrypt backup: {decrypt}": "Failed to decrypt backup: {decrypt}",
   "CLI server is not running. Start it first.": "CLI server is not running. Start it first.",
   "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.": "The command-line client needs Node.js. Install it from https://nodejs.org and restart the app.",
+  "Sentinel Node Manager cannot write to its data folder {dir}. Give this user write access to the folder (it may have been copied from another user, or be on a read-only disk), then open the app again. Your nodes, wallet and settings in it are unchanged.": "Sentinel Node Manager cannot write to its data folder {dir}. Give this user write access to the folder (it may have been copied from another user, or be on a read-only disk), then open the app again. Your nodes, wallet and settings in it are unchanged.",
   "no node key in this folder (left alone)": "no node key in this folder (left alone)",
   "no open node on chain for this key (removed or never opened; left alone)": "no open node on chain for this key (removed or never opened; left alone)",
   "Recovered {length} node{s} from {host}": "Recovered {length} node{s} from {host}",
