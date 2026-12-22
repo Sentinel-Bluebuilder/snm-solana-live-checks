@@ -41,7 +41,9 @@ else { Write-Output "FAIL control: this user gets no answer either (probe broken
 $other = "snml4$(Get-Random -Maximum 99999)"
 $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 20 | ForEach-Object { [char]$_ }) + 'aA1!'
 $secure = ConvertTo-SecureString $pw -AsPlainText -Force
-New-LocalUser -Name $other -Password $secure -NoPasswordNeverExpires:$false -AccountNeverExpires | Out-Null
+# net user, not New-LocalUser: the LocalAccounts module fails to load in PowerShell 7 on the runner (cli-os 50944435171).
+net user $other $pw /add | Out-Null
+if ($LASTEXITCODE -ne 0) { Write-Output 'FAIL could not create the second user'; exit 1 }
 try {
   $theirs = Join-Path $dir 'theirs.json'
   $cred = New-Object System.Management.Automation.PSCredential(".\$other", $secure)
@@ -55,7 +57,7 @@ try {
     else { Write-Output "PASS a second user sees the pipe but gets no answer: $(($t.results | ForEach-Object { $_.how }) -join ', ')" }
   }
 } finally {
-  Remove-LocalUser -Name $other -ErrorAction Continue
+  net user $other /delete | Out-Null
   Remove-Item -Recurse -Force $dir -ErrorAction Continue
 }
 if ($fail -eq 0) { Write-Output 'L4: the CLI pipe refuses a second OS user' } else { Write-Output 'L4: FAILED' }
