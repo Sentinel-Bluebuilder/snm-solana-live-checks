@@ -1051,8 +1051,9 @@ report.finished = new Date().toISOString();
 report.stats = await proxy('/stats');
 report.sources = who;
 save();
-cli.close();
-page.close();
+// Undefined after a restart whose CLI never answered (eff5b lane 2: "reading 'close'" crashed the driver).
+cli?.close();
+page?.close();
 // One line a person can read: calls per minute of each phase, per source.
 for (const [ph, bySource] of Object.entries(report.stats.byPhase ?? {})) {
   const mins = report.phases.find((p) => p.phase === ph)?.minutes || 1;

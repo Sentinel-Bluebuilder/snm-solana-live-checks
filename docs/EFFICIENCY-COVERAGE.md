@@ -149,6 +149,12 @@ Status: **M** = measured live (run id in `docs/RPC-REPORT.md`), **A** = being ad
 | `store.json` size and writes per hour; number of backups kept | live; fixed: quiet checks saved it twice per node per 10 min (62b1518); fields and caps in `docs/DATA-INVENTORY.md` |
 | `userData` by file: database, WAL, store, backups, logs (capped at 5 files), crash dumps (local only) | live |
 | Node container: log size (capped 20 MB x 3), disk, image download on an update | live |
+| Node database copy (images before 0.3.10 leave session details out; `node-records.ts` copies the node's whole database, up to 128 MB) | **S**: `node-records.test.ts`; fixed: a quick copy repeated for every new session (8 MB database: 520 MB an hour) -> at most 64 MB an hour |
+| WAL and free pages after the daily trims (no `journal_size_limit`, no `auto_vacuum`) | `db-growth.test.ts` (pass 3 step A2) |
+| Bytes written to disk per hour, per state | `db-growth.test.ts` + live WAL growth (step A3) |
+| Upgrade from rc1's schema on a 6-month database: migration time | seeded test (step A4) |
+| Wallet databases (`wallet-db.ts`): handles, memory, first read with 10 wallets and switches | test (step A5) |
+| The window's heaviest reads while a round writes, at 6 months | `db-growth.test.ts` (step A6) |
 
 ## 8. Cache correctness and freshness (A; efficiency must never cost correctness)
 

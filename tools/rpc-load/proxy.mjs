@@ -2,7 +2,7 @@
 // Every request goes through here, so the count does not depend on the app's own counter.
 //   UPSTREAM=https://api.devnet.solana.com PORT=18899 [HOST=172.17.0.1] node tools/rpc-load/proxy.mjs
 // GET /stats returns the counts (also per source address and per phase), POST /reset clears them,
-// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|stale-hash|slow-confirm|slow|none[&scope=app][&times=N][&ms=N] sets a fault (scope=app: the
+// POST /mark?phase=<name> starts a phase, /mode?fail=429|503|hang|drop-send|stale-hash|stale-reads|slow-confirm|slow|none[&scope=app][&times=N][&ms=N] sets a fault (scope=app: the
 // Docker containers keep their server). /stats okAt: per source, the time of its last good answer.
 // WebSocket (the node daemon confirms transactions over it) is tunnelled to the same upstream; each JSON-RPC message
 // the client sends on it is counted like an HTTP call (`ws:<method>`), so subscriptions show too.
@@ -29,6 +29,10 @@ let staleLeft = 0;
 // D3: slow answers every call after `slowMs` (default 8 s): a server that works, slowly.
 let slowMs = 8_000;
 const seenHashes = []; // { at, value } of getLatestBlockhash answers, oldest first (kept 10 min)
+// D9: stale-reads answers account reads with what the same request got at least 60 s earlier, until cleared: a
+// server lagging behind, so a transfer landed since is missing from its balances.
+const STALE_READS = new Set(['getBalance', 'getAccountInfo', 'getMultipleAccounts', 'getTokenAccountBalance', 'getTokenAccountsByOwner']);
+const seenReads = new Map(); // method + params -> [{ at, result }], oldest first (kept 10 min)
 let phase = 'start';
 const emptyCount = () => ({ calls: 0, credits: 0, refused: 0, methods: {} });
 function reset() {
@@ -149,6 +153,27 @@ async function forward(req, res, body) {
         }
       } catch (err) {
         console.log(`blockhash answer not read: ${err.message}`);
+      }
+    }
+    if (r.status === 200 && methods.length === 1 && STALE_READS.has(methods[0])) {
+      try {
+        const asked = JSON.parse(body.toString());
+        const key = `${asked.method} ${JSON.stringify(asked.params ?? [])}`;
+        const j = JSON.parse(out.toString());
+        if (j && 'result' in j) {
+          const list = seenReads.get(key) ?? [];
+          list.push({ at: Date.now(), result: j.result });
+          while (list.length && Date.now() - list[0].at > 600_000) list.shift();
+          seenReads.set(key, list);
+          const old = hit(source) && fault === 'stale-reads' ? list.find((x) => Date.now() - x.at >= 60_000) : null;
+          if (old) {
+            j.result = old.result;
+            out = Buffer.from(JSON.stringify(j));
+            console.log(`stale-reads: ${asked.method} answered as ${Math.round((Date.now() - old.at) / 1000)} s ago`);
+          }
+        }
+      } catch (err) {
+        console.log(`read answer not kept: ${err.message}`);
       }
     }
     if (hit(source) && fault === 'slow') {

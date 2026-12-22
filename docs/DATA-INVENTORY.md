@@ -156,5 +156,12 @@ Pushes from the main process (whole run of lane 8, 2 h):
 
 CLI commands answer the same services as these channels; their sizes are those of the matching call.
 
+## Copies of a node's database (`node-records.ts`)
+Images before 0.3.10 list sessions without their payment basis, user and protocol. For those, the app copies the
+node's `data.db` and `data.db-wal` (gzip + base64 over Docker exec or SSH, refused over 128 MB) into a temp folder,
+reads the sessions and deletes it. Paced by both a 1/50 time share and **64 MB an hour per node** (pass 3: a quick
+copy repeated for every new session, 520 MB an hour for an 8 MB database). Kept in memory: `kept` (per node, the
+sessions read), `unreadable` (per node, a day). Images from 0.3.10 report everything: no copy.
+
 ## Still to fill
 - **Caches, live:** the oldest age each screen shows, from the `fresh` phase of eff5.

@@ -160,6 +160,7 @@ jobs:
           sparse-checkout: |
             tools/rpc-load
             tests/e2e/campaign/measure-lane.mjs
+            tests/e2e/ci-lib.mjs
             tests/e2e/campaign/save-lane-nodes.mjs
             .github/live/
           sparse-checkout-cone-mode: false
@@ -179,6 +180,9 @@ jobs:
             || { echo "::error::app commit $(git rev-parse --short HEAD) lacks the CLI helpers or the page hook the measure driver needs"; exit 1; }
           cp .measure-tools/tools/rpc-load/proxy.mjs .measure-tools/tools/rpc-load/app-count.cjs "$RUNNER_TEMP/"
           cp .measure-tools/tests/e2e/campaign/measure-lane.mjs tests/e2e/campaign/measure-lane.mjs
+          # Its CLI client too: rc1's sends no app password and ignores "auth-required", so after the locked phase every
+          # login went out empty, the password stayed on and the node key was not saved (eff5/eff5b lanes 2-3).
+          cp .measure-tools/tests/e2e/ci-lib.mjs tests/e2e/ci-lib.mjs
           # An older app commit (rc1) has no Mac or Windows SSH script (run 50922717513 lane 8: ssh-self-windows.sh
           # missing): the lane's whole runner setup comes from this commit too.
           mkdir -p .github/live && cp -R .measure-tools/.github/live/. .github/live/

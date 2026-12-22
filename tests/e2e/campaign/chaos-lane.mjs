@@ -1033,13 +1033,20 @@ const ACTIONS = {
     if (!PROXY) return 'skipped: no --proxy (checked)';
     const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
     assert(to, 'node has no key address');
-    const fault = rand() < 0.5 ? 'stale-hash' : 'slow-confirm';
+    // D9: stale-reads, an RPC lagging 60 s behind on every balance and account read while the send runs.
+    const fault = ['stale-hash', 'slow-confirm', 'stale-reads'][Math.floor(rand() * 3)];
     const mode = (q) => fetch(`${PROXY}/mode?${q}`, { method: 'POST' }).then((r) => r.text());
     // stale-hash needs a blockhash the proxy saw 90 s ago: make the app read one, then wait.
     if (fault === 'stale-hash') {
       await call('wallet.refreshBalance').catch((err) => console.log(`warm-up read: ${err.message}`));
       await call(`wallet.send --to ${to} --amount 0.000001`, 180_000).catch((err) => console.log(`warm-up send: ${err.message}`));
       await sleep(95_000);
+    }
+    // stale-reads needs reads the proxy saw 60 s ago: the wallet's and the node key's.
+    if (fault === 'stale-reads') {
+      await call('wallet.refreshBalance').catch((err) => console.log(`warm-up read: ${err.message}`));
+      await call(`nodes.status ${id}`).catch((err) => console.log(`warm-up read: ${err.message}`));
+      await sleep(65_000);
     }
     const [t0, w0] = [await tokenBalance(to), (await money()).dvpn];
     await mode(`fail=${fault}&scope=app&times=1`);

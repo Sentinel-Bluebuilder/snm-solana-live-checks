@@ -6,6 +6,13 @@ import { dirname, join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Its own temp folder: node-records-faults.test.ts runs at the same time and makes copies of its own, which the
+// "nothing left behind" checks here would count.
+const ownTmp = mkdtempSync(join(tmpdir(), 'nr-own-'));
+process.env.TMPDIR = ownTmp;
+process.env.TMP = ownTmp;
+process.env.TEMP = ownTmp;
+
 vi.mock('../../src/main/services/logger', () => ({ log: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 
 type Mod = typeof import('../../src/main/services/node-records');
@@ -80,6 +87,32 @@ describe('details of sessions from the database of an older node', () => {
     await m.completeSessions('n', rt, [row('a', 'ticket', 'closed'), row('b', 'ticket')], 2 * later);
     expect(reads).toBe(2);
   });
+
+  it('copies a large database at most 64 MB an hour, however fast the copy is (data efficiency pass 3)', async () => {
+    // The next copy waited 50 times as long as the last one took. On this computer's Docker a copy is quick, so an
+    // 8 MB database of a busy node on an older image was copied again for every new session: ~60 copies, ~480 MB an
+    // hour. Now the bytes count too.
+    node.exec('CREATE TABLE pad (b BLOB)');
+    const fill = node.prepare('INSERT INTO pad VALUES (randomblob(1048576))');
+    for (let i = 0; i < 8; i++) fill.run();
+    node.pragma('wal_checkpoint(TRUNCATE)');
+    let bytes = 0;
+    answer = () => {
+      const output = copy();
+      bytes += Number(output.split('\n')[0]!.split(' ').reduce((a, b) => a + Number(b), 0));
+      return { exitCode: 0, output };
+    };
+    const start = Date.now();
+    const rows: Array<ReturnType<typeof row>> = [];
+    for (let minute = 0; minute < 60; minute++) {
+      const id = `s${minute}`;
+      add(id, 'ticket', 'h1');
+      rows.push(row(id, 'ticket'));
+      await m.completeSessions('n', rt, rows, start + minute * 60_000);
+    }
+    expect(bytes).toBeGreaterThan(8 * 1048576); // it did copy
+    expect(bytes).toBeLessThanOrEqual(64 * 1048576 + 9 * 1048576); // the budget, plus the first copy
+  }, 120_000);
 
   it('does not copy again at every check for a session the database does not have', async () => {
     add('a', 'ticket', 'h1');

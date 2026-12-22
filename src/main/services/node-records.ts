@@ -33,6 +33,11 @@ const MAX_BYTES = 128 * 1024 * 1024;
 const RETRY_MS = 5 * 60_000;
 /** A copy may take at most this share of the time, so a big database is copied less often. */
 const COPY_SHARE = 1 / 50;
+/**
+ * Bytes a node's copies may take an hour. The time share alone let a quick copy (this computer's Docker) repeat for
+ * every new session: an 8 MB database ~60 times, ~480 MB an hour (data efficiency pass 3).
+ */
+const COPY_BYTES_PER_HOUR = 64 * 1024 * 1024;
 const TRIES = 3;
 /** For all tries together. A status check has 90 s for everything it reads, over the same connection. */
 const READ_MS = 30_000;
@@ -103,7 +108,7 @@ export const deleteOldCopiesOnce = (): Promise<void> => (cleaned ??= deleteOldCo
 /** Trying again soon will not help: the database is too large, or of an image with another layout. */
 class NotReadable extends Error {}
 
-async function copyOnce(rt: NodeRuntime, timeoutMs: number): Promise<Map<string, RecordedSession>> {
+async function copyOnce(rt: NodeRuntime, timeoutMs: number): Promise<{ sessions: Map<string, RecordedSession>; bytes: number }> {
   const { exitCode, output } = await rt.exec(['sh', '-c', COPY], timeoutMs);
   if (exitCode === 3) throw new NotReadable('the database of the node is too large to copy');
   const [sizes = '', wal = '', data = ''] = output.split(/\r?\n/);
@@ -113,7 +118,7 @@ async function copyOnce(rt: NodeRuntime, timeoutMs: number): Promise<Map<string,
   const walData = unpack(wal);
   if (walSize > 0 && walData.length === 0) throw new Error('the log of the database is missing in the copy');
   try {
-    return await readRecordedSessions(walData, unpack(data));
+    return { sessions: await readRecordedSessions(walData, unpack(data)), bytes: walSize + dataSize };
   } catch (err) {
     if (/no such (column|table|function)/.test((err as Error).message)) throw new NotReadable((err as Error).message);
     throw err;
@@ -121,7 +126,7 @@ async function copyOnce(rt: NodeRuntime, timeoutMs: number): Promise<Map<string,
 }
 
 /** A copy taken while the node moved its log is refused; the next one is nearly always good. */
-async function copyRecords(rt: NodeRuntime, limitMs: number): Promise<Map<string, RecordedSession>> {
+async function copyRecords(rt: NodeRuntime, limitMs: number): Promise<{ sessions: Map<string, RecordedSession>; bytes: number }> {
   const began = performance.now();
   for (let n = 1; ; n++) {
     try {
@@ -171,11 +176,12 @@ export async function completeSessions<T extends object>(nodeId: string, rt: Nod
     signal?.throwIfAborted();
     const began = performance.now();
     try {
-      const all = await copyRecords(rt, limitMs);
+      const { sessions: all, bytes } = await copyRecords(rt, limitMs);
       signal?.throwIfAborted();
       const sessions = new Map(short.map((r) => [r.id as string, all.get(r.id as string) ?? null]));
       const lost = [...sessions.values()].includes(null);
-      have = { sessions, next: now + (lost ? RETRY_MS : Math.round((performance.now() - began) / COPY_SHARE)) };
+      const paced = Math.max(Math.round((performance.now() - began) / COPY_SHARE), Math.round((bytes / COPY_BYTES_PER_HOUR) * 3_600_000));
+      have = { sessions, next: now + Math.max(lost ? RETRY_MS : 0, paced) };
     } catch (err) {
       signal?.throwIfAborted();
       if (err instanceof NotReadable) unreadable.set(nodeId, { image: rt.imageTag, until: now + UNREADABLE_MS });
