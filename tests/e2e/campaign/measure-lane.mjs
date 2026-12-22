@@ -91,11 +91,14 @@ const TX_GAP_MS = 7_000;
 
 // ─── The app's CLI ───
 let cli;
+/** The app password while the locked phase has one set: setting it closes CLI sessions, and a new one must send it. */
+let cliPassword;
+
 async function connectCli() {
   for (const until = Date.now() + 180_000; ; await sleep(3_000)) {
     const c = new AppCli(await waitEndpoint());
     try {
-      await c.connect();
+      await c.connect(cliPassword);
       cli = c;
       return;
     } catch (err) {
@@ -159,7 +162,9 @@ async function touch() {
   wiggle = (wiggle + 1) % 2;
   await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 400 + wiggle * 40, y: 300 + wiggle * 20 });
 }
-const open = (route) => evaluate(`window.__nmInspect.open(${JSON.stringify(route)}).then(() => location.hash || 'opened')`, 60_000);
+// The hook's answer says whether the page settled, when its data showed (readyMs) and what held it (heldBy, slow
+// reads): eff5 lane 3's Network screen read 10,025 ms, the settle limit, with no word on why.
+const open = (route) => evaluate(`window.__nmInspect.open(${JSON.stringify(route)}).then((r) => JSON.stringify({ hash: location.hash, settled: r?.settled, readyMs: r?.readyMs, heldBy: r?.heldBy, slowReads: (r?.slowReads ?? []).slice(0, 5) }))`, 60_000);
 
 /** What someone looking at the app opens, in order; one a minute. Same list on both sides (routes equal in rc1). */
 const PAGES = [
@@ -700,10 +705,18 @@ if (VARIANT === 'states') {
     const rows = [];
     for (const pg of PAGES.slice(0, 13)) {
       const t = Date.now();
-      const err = await open(pg).then(() => null, (e) => e.message);
+      let settle = null;
+      const err = await open(pg).then((r) => {
+        try {
+          settle = JSON.parse(r);
+        } catch (parseErr) {
+          console.log(`      · ${pg.name}: hook answer not read: ${parseErr.message}`);
+        }
+        return null;
+      }, (e) => e.message);
       const openMs = Date.now() - t;
       await hold(0.5, true);
-      rows.push({ page: pg.tab ? `${pg.name}/${pg.tab}` : pg.section ? `${pg.name}/${pg.section}` : pg.name, openMs, err, ...(await pageMetrics()) });
+      rows.push({ page: pg.tab ? `${pg.name}/${pg.tab}` : pg.section ? `${pg.name}/${pg.section}` : pg.name, openMs, err, settle, ...(await pageMetrics()) });
     }
     const before = await pageMetrics(true);
     for (let i = 0; i < 30; i++) await open(PAGES[i % 13]).catch((err) => console.log(`      · visit ${i}: ${err.message}`));
@@ -718,7 +731,10 @@ if (VARIANT === 'states') {
   // A change on chain: how long until the app shows it, and what reading it cost.
   await phase('fresh', async () => {
     const w0 = await call('wallet.get');
-    const sol0 = Number(w0?.solBalance ?? w0?.sol ?? NaN);
+    // wallet.get answers balanceSOL (eff5 lane 3 read a field that does not exist: NaN, so "never shown").
+    const solOf = (w) => Number(w?.balanceSOL ?? w?.solBalance ?? w?.sol ?? NaN);
+    const sol0 = solOf(w0);
+    if (!Number.isFinite(sol0)) throw new Error(`wallet.get has no SOL balance: ${JSON.stringify(w0).slice(0, 200)}`);
     const t0 = Date.now();
     const sent = await call(`wallet.send --to ${w0.address} --amount 0 --sol 0.001 --memo lane-${LANE}-fresh`, 120_000);
     const sentAt = Date.now();
@@ -726,7 +742,7 @@ if (VARIANT === 'states') {
     for (const until = sentAt + 3 * 60_000; Date.now() < until; await sleep(2_000)) {
       await touch().catch(() => undefined);
       const w = await call('wallet.get').catch(() => null);
-      const sol = Number(w?.solBalance ?? w?.sol ?? NaN);
+      const sol = solOf(w);
       if (Number.isFinite(sol) && sol !== sol0) { shownAfterSec = Math.round((Date.now() - sentAt) / 1000); break; }
     }
     await hold(Math.max(0, 3 * 60_000 - (Date.now() - t0)) / 60_000, true);
@@ -736,13 +752,34 @@ if (VARIANT === 'states') {
   await sleep(TX_GAP_MS);
 
   // The app password set and the app locked, nobody there.
+  // Setting the password (and locking) closes CLI sessions: each step that may close it is retried once on a new
+  // session that sends the password. Whatever fails, the password comes off again, or every later phase is refused
+  // (eff5 lane 3: "cli socket closed mid-request", then 7 phases and the removal refused, node key not saved).
+  const closed = (err) => /socket closed|not connected|ECONNRESET|EPIPE/i.test(err.message);
+  const again = async (line) => {
+    try {
+      return await call(line, 60_000);
+    } catch (err) {
+      if (!closed(err)) throw err;
+      cli?.socket?.destroy();
+      return call(line, 60_000);
+    }
+  };
   await phase('locked', async () => {
-    await call(`security.setPassword --password "${PASS}"`, 60_000);
-    await call('security.lock', 60_000);
-    await hold(STATE_MIN, false);
-    const st = await call('security.status').catch((err) => ({ error: err.message }));
-    await call(`security.unlock --password "${PASS}"`, 60_000);
-    await call(`security.removePassword --password "${PASS}"`, 60_000);
+    let st;
+    try {
+      await call(`security.setPassword --password "${PASS}"`, 60_000).catch((err) => { if (!closed(err)) throw err; });
+      cliPassword = PASS;
+      cli?.socket?.destroy();
+      await again('security.lock').catch((err) => { if (!closed(err)) throw err; });
+      await hold(STATE_MIN, false);
+      st = await again('security.status').catch((err) => ({ error: err.message }));
+    } finally {
+      await again(`security.unlock --password "${PASS}"`).catch((err) => console.log(`      · unlock: ${err.message}`));
+      await again(`security.removePassword --password "${PASS}"`).catch((err) => console.log(`      · password not removed: ${err.message}`));
+      cliPassword = undefined;
+      cli?.socket?.destroy();
+    }
     phaseExtra = { statusWhileLocked: st };
     return `${STATE_MIN} min locked by the app password`;
   });

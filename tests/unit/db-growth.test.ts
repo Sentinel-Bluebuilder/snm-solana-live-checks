@@ -145,6 +145,8 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     const slow: string[] = [];
     // A bad plan is slow every time; a busy runner only sometimes (CI 50910999033: 'all' reads at 305-364 ms on a
     // Linux runner, 112-143 ms on the same kind of machine idle). So a slow middle of three is measured once more.
+    // The rest of the suite running beside it in 3 other forks kept the runner busy for every measure (CI 50931453464:
+    // 'users all' 295-375 ms, ~200 ms on the same runner alone), so `npm run test:unit` runs this file by itself, last.
     const middle = (run: () => unknown): number => {
       const ms: number[] = [];
       for (let k = 0; k < 3; k++) {

@@ -65,9 +65,11 @@ export async function runHostProbe<T>(probe: (signal: AbortSignal) => Promise<T>
  * node with no SSH session) is unknown: the node keeps its state. rc12 marked three healthy nodes
  * not live on one 429.
  */
-export function provesNotLive(status: Pick<NodeLiveStatus, 'reachable' | 'answers' | 'serverDown' | 'chainStatus' | 'listingExpiresAt'>): boolean {
+export function provesNotLive(status: Pick<NodeLiveStatus, 'reachable' | 'answers' | 'serverDown' | 'publicEndpointDown' | 'chainStatus' | 'listingExpiresAt'>): boolean {
   if (status.reachable) return false;
-  if (status.serverDown || status.answers === false) return true;
+  // publicEndpointDown: the node's port refused two connections (nothing listens there), read when the server answered
+  // SSH but its Docker did not (engine stopped). That node read "online" for as long as it stayed listed.
+  if (status.serverDown || status.answers === false || status.publicEndpointDown) return true;
   return listingState(status) === 'not-listed';
 }
 

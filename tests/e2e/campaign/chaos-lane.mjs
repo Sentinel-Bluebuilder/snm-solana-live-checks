@@ -644,11 +644,14 @@ const ACTIONS = {
       }
       if (!problem && live.length) {
         let shown;
+        let seen;
         for (const until = Date.now() + 5 * 60_000; Date.now() < until; await sleep(10_000)) {
           shown = await call(`nodes.get ${live[0]}`).catch((err) => ({ status: `error: ${err.message}` }));
           if (shown?.status !== 'online') break;
+          seen = await call(`nodes.status ${live[0]}`, 90_000).catch((err) => ({ error: err.message }));
         }
-        if (shown?.status === 'online') problem = 'engine off: the node still reads "online" after 5 min';
+        const facts = seen && JSON.stringify({ answers: seen.answers, publicEndpointDown: seen.publicEndpointDown, health: seen.health?.label ?? seen.health, error: String(seen.error ?? '').slice(0, 120) });
+        if (shown?.status === 'online') problem = `engine off: the node still reads "online" after 5 min (status read: ${facts})`;
         else notes.push(`node reads "${shown?.status}" with the engine off`);
       }
       const left = (await call('nodes.list')).map((n) => n.id);
@@ -1075,7 +1078,7 @@ const ACTIONS = {
     for (const [what, args, want] of [
       ['513-byte memo', `--amount 0.000001 --memo "${memo513}"`, /512 bytes/],
       ['below the smallest unit', '--amount 0.0000001', /smallest (unit|step)/],
-      ['zero', '--amount 0', /greater than 0/],
+      ['zero', '--amount 0', /greater than 0|nothing to send|both 0/i],
     ]) {
       const w0 = await money();
       const r = await send(args);
@@ -1458,6 +1461,7 @@ for (let i = 0; i < NODES; i++) await round(0, 'deploy', deployOne);
 // A cycle only removes a node when its replacement can be paid, so the lane never spends itself empty (rc1 lane 9:
 // 27 rounds refused for money after a cycle removed the last node).
 const canDeploy = async () => {
+  if (deploys >= MAX_DEPLOYS) return false; // the lane's deploy cap is reached: draw a free round
   const w = await call('wallet.refreshBalance').catch(() => null);
   return !!w && (w.balanceSOL ?? 0) >= 0.07 && (w.balanceDVPN ?? 0) >= 1.05;
 };

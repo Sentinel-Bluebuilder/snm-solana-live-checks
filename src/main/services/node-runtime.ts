@@ -394,7 +394,13 @@ function udpFree(port: number): Promise<boolean> {
 
 /** The shell of a server without Docker (reinstalled, say): no node container can run there. */
 const NO_DOCKER = /docker: (command )?not found/i;
-const DOCKER_STOPPED = /Cannot connect to the Docker daemon|Is the docker daemon running\?/i;
+// Docker 29 words it "failed to connect to the docker API at unix://…; check if … the daemon is running" (servers run
+// 50931504815, openSUSE Leap), which the older pattern missed: the deploy printed it raw.
+const DOCKER_STOPPED = /Cannot connect to the Docker daemon|Is the docker daemon running\?|failed to connect to the docker API|if the daemon is running/i;
+// What apt or dnf print when the server's package sources cannot give what Docker's installer asks for: a release
+// get.docker.com no longer serves (Ubuntu 20.04: "Unable to locate package docker-model-plugin"), or an ended release
+// whose mirrors answer 404 (Debian 11). Servers run 50931504815.
+const PACKAGES_UNAVAILABLE = /Unable to locate package|Failed to fetch .* 404|Unable to fetch some archives|No match for argument|Nothing provides|has no installation candidate|is not supported|Unsupported distribution/i;
 
 class RemoteRuntime implements NodeRuntime {
   readonly kind = 'remote' as const;
@@ -531,6 +537,14 @@ class RemoteRuntime implements NodeRuntime {
     if (r.exitCode !== 0 && /Could not get lock|Unable to acquire the dpkg|dpkg was interrupted/i.test(r.output)) {
       log.warn('server package manager busy', { host: this.label, output: r.output.trim().slice(-300) });
       throw new Error(`${this.label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.`);
+    }
+    if (r.exitCode !== 0 && PACKAGES_UNAVAILABLE.test(r.output)) {
+      log.warn('server package sources lack Docker', { host: this.label, output: r.output.trim().slice(-400) });
+      throw new Error(
+        `Docker could not be installed on ${this.label}: its package sources do not offer the packages Docker needs, ` +
+          `which happens on an operating system past its support date. Install Docker on the server by hand ` +
+          `(docs.docker.com/engine/install) or use a supported release, then deploy again.`,
+      );
     }
     if (r.exitCode !== 0) throw new Error(`Docker install failed: ${r.output.trim().slice(-400)}`);
   }

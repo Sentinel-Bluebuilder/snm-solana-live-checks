@@ -116,6 +116,9 @@ describe('provesNotLive', () => {
     expect(live.provesNotLive({ reachable: false, chainStatus: 'listed' })).toBe(false); // listed, node not checked
     expect(live.provesNotLive({ reachable: false, chainStatus: 'not-found' })).toBe(true);
   });
+  it('a node whose public port refused twice is not live, even while listed (chaos engineOff: Docker stopped on the server read "online" for ever)', () => {
+    expect(live.provesNotLive({ reachable: false, publicEndpointDown: true, chainStatus: 'listed' })).toBe(true);
+  });
   it('control: a reachable node is never not live', () => {
     expect(live.provesNotLive({ reachable: true, serverDown: true, chainStatus: 'listed' })).toBe(false);
   });

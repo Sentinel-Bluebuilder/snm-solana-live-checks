@@ -65,6 +65,16 @@ const ROWS: Array<{ state: string; code: number; stderr: string; want: RegExp; n
     not: /unix:\/\/\/var\/run\/docker\.sock/,
   },
   {
+    // Docker 29's wording (servers run 50931504815, openSUSE Leap: Docker installed, daemon never started).
+    state: 'Docker installed but stopped (Docker 29 wording)',
+    code: 1,
+    stderr:
+      'failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: ' +
+      'dial unix /var/run/docker.sock: connect: no such file or directory\n',
+    want: new RegExp(`Docker is not running on ${HOST.replace(/\./g, '\\.')}.*systemctl start docker`),
+    not: /unix:\/\/\/var\/run\/docker\.sock/,
+  },
+  {
     state: 'disk full',
     code: 1,
     stderr: 'Error response from daemon: write /var/lib/docker/x: no space left on device\n',
@@ -104,5 +114,18 @@ describe('failure catalogue: installing Docker on the server', () => {
     expect(msg).toMatch(new RegExp(`${HOST.replace(/\./g, '\\.')} is installing system updates.*few minutes`));
     expect(msg).not.toMatch(/lock-frontend/);
   });
+  // Servers run 50931504815: get.docker.com no longer serves Ubuntu 20.04 (a package it asks for is missing), and an
+  // ended Debian 11's security pool answers 404. Both printed apt's last 400 characters as the deploy error.
+  for (const [os, stderr] of [
+    ['Ubuntu 20.04', '+ sh -c DEBIAN_FRONTEND=noninteractive apt-get -y -qq install docker-ce docker-ce-cli containerd.io docker-model-plugin >/dev/null\nE: Unable to locate package docker-model-plugin\n'],
+    ['Debian 11', 'E: Failed to fetch http://security.debian.org/debian-security/pool/updates/main/g/git/git_2.30.2-1%2bdeb11u5_amd64.deb  404  Not Found [IP: 151.101.22.132 80]\nE: Unable to fetch some archives, maybe run apt-get update or try with --fix-missing?\n'],
+  ] as const) {
+    it(`${os}: packages Docker's installer cannot get say so and what to do, without apt's output`, async () => {
+      h.install = { code: 100, stderr };
+      const msg = await failure((rt) => rt.ensureDocker(() => undefined));
+      expect(msg).toMatch(new RegExp(`Docker could not be installed on ${HOST.replace(/\./g, '\\.')}.*docs\.docker\.com`));
+      expect(msg).not.toMatch(/E: |apt-get|debian\.org|\+ sh/);
+    });
+  }
 });
 

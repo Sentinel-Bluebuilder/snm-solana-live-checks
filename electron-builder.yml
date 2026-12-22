@@ -125,6 +125,11 @@ rpm:
 # Node.js and Electron, and the add-ons that would need compiling are left out (see `files`).
 npmRebuild: false
 
+# One file time for the whole app (SOURCE_DATE_EPOCH, else the commit time), so a rebuild of a tag gives the same zip,
+# deb and AppImage (TEST-LIST M4). Both hooks are the same file: see build/stable-mtimes.cjs.
+afterPack: build/stable-mtimes.cjs
+artifactBuildStarted: build/stable-mtimes.cjs
+
 asar: true
 # Electron's own advice for shipped apps (docs/tutorial/fuses.md): the program cannot be started as a
 # bare Node.js or with a debugger attached, and it loads only the app.asar it was built with.

@@ -159,7 +159,8 @@ async function run() {
   // An error: it must say what is wrong in one plain sentence, and leave no money behind.
   // The status title is always "Deployment failed"; the cause the person reads (toast, event, log) is the error line
   // (deploy.ts: push('error', 0, 'Deployment failed', `[time] ${msg}`)). Judge that line (alpine, smoke 50917886529).
-  const cause = String(st.log ?? '').split('\n').filter(Boolean).pop()?.replace(/^\[[^\]]*\]\s*/, '') || st.message;
+  // The last log ENTRY (from its "[time]" on), not its last line: a raw multi-line error (apt output) must be judged whole.
+  const cause = String(st.log ?? '').trim().split(/\n(?=\[)/).pop()?.replace(/^\[[^\]]*\]\s*/, '').trim() || st.message;
   report.error = cause;
   const bad = plainMessage(cause);
   if (node) {
