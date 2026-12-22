@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   fail: null as null | { code: number; stderr: string },
   install: null as null | { code: number; stderr: string },
+  load: null as null | { code: number; stderr: string },
 }));
 
 vi.mock('electron', () => ({ app: { getPath: () => '/tmp/snm-test', isPackaged: false, getAppPath: () => '/tmp' } }));
@@ -25,6 +26,9 @@ vi.mock('../../src/main/services/ssh', () => ({
     // Docker missing (install rows): the probe finds Linux and no docker; the install fails as the row says.
     if (h.install && command.includes('KERNEL')) return { code: 0, stdout: 'KERNEL Linux\n', stderr: '' };
     if (h.install && command.includes('get.docker.com')) return { code: h.install.code, stdout: '', stderr: h.install.stderr };
+    // Image load rows: Docker is there; the prebuilt image's download script fails as the row says.
+    if (h.load && command.includes('KERNEL')) return { code: 0, stdout: 'KERNEL Linux\nDocker version 29.1.0\n', stderr: '' };
+    if (h.load && command === 'bash -s') return { code: h.load.code, stdout: '', stderr: h.load.stderr };
     // A docker command on a server in the failure state of the row.
     if (h.fail && command.includes("'docker'")) return { code: h.fail.code, stdout: '', stderr: h.fail.stderr };
     return { code: 0, stdout: '', stderr: '' };
@@ -32,6 +36,7 @@ vi.mock('../../src/main/services/ssh', () => ({
 }));
 
 import { openRuntime } from '../../src/main/services/node-runtime';
+import { PREBUILT_IMAGE_TAG } from '../../src/shared/prebuilt-image-tag';
 
 const ID = '0b7c1d2e-3f40-4a5b-8c6d-7e8f9a0b1c2d';
 const HOST = '203.0.113.9';
@@ -85,6 +90,7 @@ const ROWS: Array<{ state: string; code: number; stderr: string; want: RegExp; n
 beforeEach(() => {
   h.fail = null;
   h.install = null;
+  h.load = null;
 });
 
 describe('failure catalogue: what the user reads when the server fails', () => {
@@ -127,5 +133,30 @@ describe('failure catalogue: installing Docker on the server', () => {
       expect(msg).not.toMatch(/E: |apt-get|debian\.org|\+ sh/);
     });
   }
+  // Servers half B (50933727128): Arch (get.docker.com: "ERROR: Unsupported distribution 'arch'") and Alpine (no apt-get
+  // for the curl it needed: "sudo: apt-get: command not found") showed the installer's own words.
+  for (const [os, stderr] of [
+    ['Arch', "# Executing docker install script, commit: 0a5a7d1\nERROR: Unsupported distribution 'arch'\n"],
+    ['Alpine', 'sudo: apt-get: command not found\n'],
+  ] as const) {
+    it(`${os}: an operating system Docker's installer does not handle says so and what to do`, async () => {
+      h.install = { code: 1, stderr };
+      const msg = await failure((rt) => rt.ensureDocker(() => undefined));
+      expect(msg).toMatch(new RegExp(`installer does not support the operating system on ${HOST.replace(/\./g, '\\.')}.*docs\.docker\.com`));
+      expect(msg).not.toMatch(/ERROR:|command not found|apt-get/);
+    });
+  }
+});
+
+// Servers half B (50933727128), lane 17: the server could not reach github.com; the deploy said
+// "Loading the node image on … failed (exit 7): curl: (7) Failed to connect to github.com port 443 after 0 ms".
+describe('failure catalogue: downloading the node image on the server', () => {
+  it('no way to the download host names the host and what to check, not curl\'s words', async () => {
+    h.load = { code: 7, stderr: "curl: (7) Failed to connect to github.com port 443 after 0 ms: Couldn't connect to server\n" };
+    const rt = await openRuntime({ ...node, imageTag: PREBUILT_IMAGE_TAG }, creds);
+    const msg = await rt.buildImage(() => undefined).then(() => 'no error', (err: Error) => err.message);
+    expect(msg).toMatch(new RegExp(`${HOST.replace(/\./g, '\\.')} could not download the node image from github\.com.*internet access or firewall`));
+    expect(msg).not.toMatch(/curl: \(7\)/);
+  });
 });
 

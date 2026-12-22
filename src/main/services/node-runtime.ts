@@ -400,7 +400,12 @@ const DOCKER_STOPPED = /Cannot connect to the Docker daemon|Is the docker daemon
 // What apt or dnf print when the server's package sources cannot give what Docker's installer asks for: a release
 // get.docker.com no longer serves (Ubuntu 20.04: "Unable to locate package docker-model-plugin"), or an ended release
 // whose mirrors answer 404 (Debian 11). Servers run 50931504815.
-const PACKAGES_UNAVAILABLE = /Unable to locate package|Failed to fetch .* 404|Unable to fetch some archives|No match for argument|Nothing provides|has no installation candidate|is not supported|Unsupported distribution/i;
+const PACKAGES_UNAVAILABLE = /Unable to locate package|Failed to fetch .* 404|Unable to fetch some archives|No match for argument|Nothing provides|has no installation candidate/i;
+// Docker's installer does not handle this operating system at all: get.docker.com refuses it (Arch), or the server has
+// neither curl nor apt-get to fetch the installer with (Alpine). Servers half B, run 50933727128.
+const OS_UNSUPPORTED = /Unsupported distribution|is not supported|apt-get: (command )?not found/i;
+// curl's own words for a host it cannot reach: (6) name not resolved, (7) no connection, (28) timed out, (35) TLS failed.
+const DOWNLOAD_UNREACHABLE = /curl: \((6|7|28|35)\)/;
 
 class RemoteRuntime implements NodeRuntime {
   readonly kind = 'remote' as const;
@@ -538,6 +543,13 @@ class RemoteRuntime implements NodeRuntime {
       log.warn('server package manager busy', { host: this.label, output: r.output.trim().slice(-300) });
       throw new Error(`${this.label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.`);
     }
+    if (r.exitCode !== 0 && OS_UNSUPPORTED.test(r.output)) {
+      log.warn('server OS not handled by the Docker installer', { host: this.label, output: r.output.trim().slice(-400) });
+      throw new Error(
+        `Docker's installer does not support the operating system on ${this.label}. Install Docker on the server by hand ` +
+          `(docs.docker.com/engine/install), then deploy again.`,
+      );
+    }
     if (r.exitCode !== 0 && PACKAGES_UNAVAILABLE.test(r.output)) {
       log.warn('server package sources lack Docker', { host: this.label, output: r.output.trim().slice(-400) });
       throw new Error(
@@ -574,6 +586,13 @@ class RemoteRuntime implements NodeRuntime {
           throw new Error(
             `Node image ${PREBUILT_IMAGE_TAG.replace(/^.*prebuilt-/, '')} is not published yet: its download returned 404 (${PREBUILT_IMAGE_RELEASE_URL}). ` +
               `Load the image on ${this.label} by hand, or use an app version whose node image is published.`,
+          );
+        }
+        if (DOWNLOAD_UNREACHABLE.test(r.output)) {
+          log.warn('server cannot reach the image download', { host: this.label, output: r.output.trim().slice(-300) });
+          throw new Error(
+            `${this.label} could not download the node image from github.com: the server got no connection to it. ` +
+              `Check the server's internet access or firewall, then deploy again.`,
           );
         }
         throw new Error(`Loading the node image on ${this.label} failed (exit ${r.exitCode}): ${r.output.trim().slice(-600)}`);

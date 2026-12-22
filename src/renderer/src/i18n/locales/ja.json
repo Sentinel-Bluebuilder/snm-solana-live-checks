@@ -3470,5 +3470,8 @@
   "{computer} Press Restart to run it again.": "{computer} もう一度動かすには「再起動」を押してください。",
   "{server} is on, but this node does not answer. Restart the node, or check that its ports are open.": "{server}は動いていますが、このノードは応答しません。ノードを再起動するか、ポートが開いているか確認してください。",
   "Docker is not running on {label}. Start it on the server (sudo systemctl start docker) and try again.": "{label} で Docker が動いていません。サーバーで起動してから (sudo systemctl start docker)、もう一度お試しください。",
-  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} はシステム更新をインストール中のため、まだ Docker をインストールできません。数分待ってからもう一度お試しください。"
+  "{label} is installing system updates, so Docker cannot be installed yet. Wait a few minutes and try again.": "{label} はシステム更新をインストール中のため、まだ Docker をインストールできません。数分待ってからもう一度お試しください。",
+  "Docker's installer does not support the operating system on {label}. Install Docker on the server by hand (docs.docker.com/engine/install), then deploy again.": "Docker のインストーラーは {label} のオペレーティングシステムに対応していません。サーバーに Docker を手動でインストールしてから（docs.docker.com/engine/install）、もう一度デプロイしてください。",
+  "Docker could not be installed on {label}: its package sources do not offer the packages Docker needs, which happens on an operating system past its support date. Install Docker on the server by hand (docs.docker.com/engine/install) or use a supported release, then deploy again.": "{label} に Docker をインストールできませんでした：パッケージソースに Docker が必要とするパッケージがありません。サポート期限が切れたオペレーティングシステムで起こります。サーバーに Docker を手動でインストールする（docs.docker.com/engine/install）か、サポート中のリリースを使ってから、もう一度デプロイしてください。",
+  "{label} could not download the node image from github.com: the server got no connection to it. Check the server's internet access or firewall, then deploy again.": "{label} は github.com からノードイメージをダウンロードできませんでした：サーバーが接続できませんでした。サーバーのインターネット接続またはファイアウォールを確認してから、もう一度デプロイしてください。"
 }
