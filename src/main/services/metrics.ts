@@ -22,6 +22,21 @@ import type { MetricsSample, MetricsWindow } from '../../shared/types';
 
 let db: Database.Database | null = null;
 let dbFailed = false;
+/** Set once a damaged database was moved aside this run: a second failure is not met by moving again. */
+let setAside = false;
+
+// P10 (memory/TEST-LIST.md section 6): a damaged file ("file is not a database", "database disk image is malformed")
+// failed every open for good: the earnings ledger and charts stayed off, one error line per read, until someone
+// deleted the file by hand. It is moved aside, kept for support, and a new one is started.
+const DAMAGED = new Set(['SQLITE_CORRUPT', 'SQLITE_NOTADB']);
+
+function moveAside(file: string): void {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  for (const suffix of ['', '-wal', '-shm']) {
+    if (!fs.existsSync(`${file}${suffix}`)) continue;
+    fs.renameSync(`${file}${suffix}`, `${file}.damaged-${stamp}${suffix}`);
+  }
+}
 
 export function closeMetrics(): void {
   flushWrites();
@@ -100,6 +115,17 @@ export function getDB(): Database.Database | null {
     // A missing native module needs a restart. Filesystem errors and SQLite locks
     // can clear while the app is open, so the next read must be able to retry.
     const code = (err as NodeJS.ErrnoException).code;
+    if (code && DAMAGED.has(code) && !setAside) {
+      setAside = true;
+      const file = path.join(app.getPath('userData'), 'metrics', 'metrics.sqlite');
+      try {
+        moveAside(file);
+        log.warn('metrics DB damaged: moved aside, a new one started', { code, err: (err as Error).message });
+        return getDB();
+      } catch (moveErr) {
+        log.error('metrics DB damaged and could not be moved aside', { err: (moveErr as Error).message });
+      }
+    }
     dbFailed = code === 'ERR_DLOPEN_FAILED' || code === 'MODULE_NOT_FOUND' || (err as Error).message.includes('Could not locate the bindings file');
     log.error('metrics DB unavailable', {
       err: (err as Error).message,

@@ -482,6 +482,14 @@ const ACTIONS = {
       if (!problem && file === 'store.json' && !readdirSync(dir).some((f) => f.startsWith('store.json.damaged-'))) {
         problem = 'the damaged store.json was not kept aside';
       }
+      // P10: garbage in the earnings ledger (metrics/*.sqlite) left it off for good. Now it is moved aside and a new
+      // one started: earnings must answer and the damaged file must be kept.
+      if (!problem && file.startsWith('metrics') && file.endsWith('.sqlite')) {
+        const e = await call('earnings.summary', 120_000).then(() => 'ok', (err) => err.message);
+        if (e !== 'ok') problem = `earnings did not answer after the ledger damage: ${String(e).slice(0, 120)}`;
+        const kept = readdirSync(path.join(dir, 'metrics')).some((f) => f.includes('.damaged-'));
+        if (!problem && how === 'garbage' && !kept) problem = 'the damaged ledger was not moved aside (it stays off for good)';
+      }
     } catch (err) {
       problem = `the app did not come back: ${err.message}`;
     }

@@ -414,7 +414,9 @@ jobs:
             # release host (github.com and its download host point nowhere in /etc/hosts).
             DISTROS=(ubuntu-24.04 ubuntu-22.04 ubuntu-20.04 debian-12 debian-11 fedora alma-9 rocky-9 opensuse-leap arch alpine
               ubuntu-24.04:root ubuntu-24.04:sudopw ubuntu-24.04:rekey ubuntu-24.04:slow ubuntu-24.04:aptlock
-              ubuntu-24.04:dockerstopped ubuntu-24.04:noimage)
+              ubuntu-24.04:dockerstopped ubuntu-24.04:noimage
+              ubuntu-24.04:podman ubuntu-24.04:rootless fedora:selinux ubuntu-24.04:ufwdeny alma-9:firewalld
+              ubuntu-24.04:diskfull ubuntu-24.04:nokey)
             ENTRY="${DISTROS[${{ matrix.lane }}]:-}"
             [ -n "$ENTRY" ] || { echo "::error::no distribution for lane ${{ matrix.lane }} (lanes 0-$(( ${#DISTROS[@]} - 1 )))"; exit 1; }
             DISTRO="${ENTRY%%:*}"; LOGIN=snm; [ "$ENTRY" = "$DISTRO" ] || LOGIN="${ENTRY#*:}"
@@ -423,6 +425,16 @@ jobs:
             [ "$LOGIN" = aptlock ] && { LOGIN=snm; export VM_SETUP='sudo -n systemd-run --unit=hold-apt-lock flock /var/lib/dpkg/lock-frontend sleep 900'; }
             [ "$LOGIN" = noimage ] && { LOGIN=snm; export VM_SETUP='printf "0.0.0.0 github.com\n0.0.0.0 objects.githubusercontent.com\n0.0.0.0 release-assets.githubusercontent.com\n" | sudo -n tee -a /etc/hosts >/dev/null'; }
             [ "$LOGIN" = dockerstopped ] && { LOGIN=snm; export VM_SETUP='curl -fsSL https://get.docker.com | sudo -n sh >/dev/null 2>&1 && sudo -n systemctl disable --now docker.service docker.socket'; }
+            # P1 (memory/TEST-LIST.md section 6), lanes 18-24: podman's docker command only; rootless Docker (the system
+            # one stopped); SELinux enforcing; ufw denying all but SSH; firewalld on; the disk all but full; the SSH key
+            # taken back. Each must deploy, or be refused with a plain message and no money lost.
+            [ "$LOGIN" = podman ] && { LOGIN=snm; export VM_SETUP='sudo -n apt-get update -qq && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq podman-docker >/dev/null && docker --version'; }
+            [ "$LOGIN" = rootless ] && { LOGIN=snm; export VM_SETUP='curl -fsSL https://get.docker.com | sudo -n sh >/dev/null 2>&1 && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq uidmap docker-ce-rootless-extras >/dev/null && sudo -n systemctl disable --now docker.service docker.socket && dockerd-rootless-setuptool.sh install >/dev/null 2>&1; echo rootless set up'; }
+            [ "$LOGIN" = selinux ] && { LOGIN=snm; export VM_SETUP='sudo -n setenforce 1; getenforce'; }
+            [ "$LOGIN" = ufwdeny ] && { LOGIN=snm; export VM_SETUP='sudo -n ufw allow 22/tcp && sudo -n ufw default deny incoming && sudo -n ufw --force enable && sudo -n ufw status | head -3'; }
+            [ "$LOGIN" = firewalld ] && { LOGIN=snm; export VM_SETUP='sudo -n dnf -y -q install firewalld && sudo -n systemctl enable --now firewalld && sudo -n firewall-cmd --state'; }
+            [ "$LOGIN" = diskfull ] && { LOGIN=snm; export VM_SETUP='sudo -n fallocate -l $(( $(df --output=avail -B1 / | tail -1) - 300*1024*1024 )) /fill && df -h / | tail -1'; }
+            [ "$LOGIN" = nokey ] && { LOGIN=snm; export VM_SETUP=': > ~/.ssh/authorized_keys; echo key taken back'; }
             VM_USER=snm; [ "$LOGIN" = root ] && VM_USER=root
             bash .github/live/server-vm.sh "$DISTRO" "$LOGIN" || exit 1
             node tests/e2e/campaign/wait-cli.mjs --max 240 || exit 1
