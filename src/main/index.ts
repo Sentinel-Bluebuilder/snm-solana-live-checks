@@ -1,11 +1,12 @@
 import { autoSweepTestChannels } from './services/test-channels';
-import { app, BrowserWindow, crashReporter, nativeImage, net, powerMonitor, screen, session, shell } from 'electron';
+import { app, BrowserWindow, crashReporter, dialog, nativeImage, net, powerMonitor, screen, session, shell } from 'electron';
 import path from 'node:path';
 import { markPageLoaded, openSimulation } from './services/open-simulation';
 import { registerIpcHandlers } from './ipc';
 import { guardIpc, guardPermissions } from './services/window-guard';
 import { clearSecretClipboard } from './services/secret-clipboard';
 import { fixedWindowSize } from './window-size';
+import { profileWriteProblem } from './profile-check';
 import { externalLinkAllowed, inWindowNavigationAllowed } from './external-link';
 import { attachGlobalHandlers, log, logDir } from './services/logger';
 import { applySavedLogins } from './services/node-manager';
@@ -86,8 +87,17 @@ if (passwordStore) app.commandLine.appendSwitch('password-store', passwordStore)
 
 // Single-instance lock — avoids two app windows racing to manage the same node.
 // A second launch (e.g. from the Start menu while hidden in the tray) re-shows the window.
-const primaryInstance = app.requestSingleInstanceLock();
-if (!primaryInstance) {
+// A data folder this user cannot write fails the lock too, and the app left silently (profile-check.ts). On Linux a
+// dialog before ready only reaches stderr, so it waits for ready; nothing else starts (whenReady checks primaryInstance).
+const profileProblem = profileWriteProblem(app.getPath('userData'));
+const primaryInstance = !profileProblem && app.requestSingleInstanceLock();
+if (profileProblem) {
+  console.error(profileProblem);
+  void app.whenReady().then(() => {
+    dialog.showErrorBox('Sentinel Node Manager cannot start', profileProblem);
+    app.exit(1);
+  });
+} else if (!primaryInstance) {
   // At once and starting nothing: with app.quit() its start-up still ran and took the first copy's CLI socket (round 2).
   app.exit(0);
 } else {

@@ -823,12 +823,28 @@ const ACTIONS = {
     try {
       sh(`chmod -R a-w '${dir}'`);
       let up = true;
+      const logFile = path.join(process.env.RUNNER_TEMP || '.', 'app.log');
+      const logFrom = existsSync(logFile) ? statSync(logFile).size : 0;
       try {
         execFileSync('bash', [START_APP], { stdio: 'inherit' });
         await connectCli();
       } catch (err) {
         up = false;
-        note = `read-only: the app did not start (${String(err.message).slice(0, 80)})`;
+        // Not starting is fine; starting silently is not (run 50955600810: the app left with nothing on screen).
+        // The app says why on stderr and in a dialog (profile-check.ts); the dialog keeps it running.
+        const said = existsSync(logFile) ? readFileSync(logFile, 'utf8').slice(logFrom) : '';
+        let alive = true;
+        try {
+          execFileSync('pgrep', ['-f', '[Ee]lectron \\. --no-sandbox'], { stdio: 'ignore' });
+        } catch (gone) {
+          alive = !gone;
+        }
+        if (!/cannot write to its data folder/.test(said)) {
+          const tail = said.trim().split('\n').slice(-3).join(' | ').slice(0, 200);
+          problem = `read-only: the app ${alive ? 'never answered' : 'left'} and said nothing about its data folder (${String(err.message).slice(0, 60)}; log: ${tail || 'empty'})`;
+        }
+        note = `read-only: the app refused to start, naming the data folder${alive ? ', its dialog open' : ''}`;
+        execFileSync('bash', [STOP_APP], { stdio: 'inherit' });
       }
       if (up) {
         const r = await call(`settings.set --json '${JSON.stringify({ rpcMaxPerSecond: 7 })}'`, 60_000)
