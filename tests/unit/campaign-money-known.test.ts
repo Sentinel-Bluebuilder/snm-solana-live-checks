@@ -6,7 +6,7 @@ import { Keypair } from '@solana/web3.js';
 // @ts-expect-error plain .mjs script, no types
 import { deriveLane } from '../../scripts/campaign/lib.mjs';
 // @ts-expect-error plain .mjs script, no types
-import { campaignLaneOf, isTopUp, knownLaneAddresses } from '../../scripts/campaign/money-check.mjs';
+import { campaignLaneOf, isTopUp, knownLaneAddresses, ownerTopUpSigs } from '../../scripts/campaign/money-check.mjs';
 
 const campaign = Keypair.fromSeed(new Uint8Array(32).fill(7));
 const addr = (rc: string, n: number) => deriveLane(campaign, rc, n).publicKey.toBase58();
@@ -89,5 +89,25 @@ describe('an owner top-up into the campaign wallet', () => {
     expect(isTopUp({ ...base, memo: null })).toBe(false);
     expect(isTopUp({ ...base, wallet: sender })).toBe(false);
     expect(isTopUp({ ...base, campaign: null })).toBe(false);
+  });
+
+  // Sweep collect 50944875689 (12-22): at 03:27Z the owner moved SOL from two old funder-funded test wallets
+  // (DY9g3W…, GZP8v8…) into the campaign wallet by hand, with no memo. Unexplained, and GZP8v8 then counted as an
+  // unsaved node key. A memo-less top-up counts only when its signature is in the committed owner list.
+  it('a memo-less top-up counts only when its signature is in the owner list', () => {
+    const sig = '4U4Zwkr63S3YooWC9sK8Bwnyz36V5Hh3GkiK3E5kmePErnBi5zPqpUE9WHB1tLhDAP7oxFjD3g2mbzKRrD61gk6Y';
+    const listed = new Set([sig]);
+    expect(isTopUp({ ...base, memo: null, sig, ownerTopUps: listed })).toBe(true);
+    expect(isTopUp({ ...base, memo: null, sig: 'other', ownerTopUps: listed })).toBe(false);
+    expect(isTopUp({ ...base, memo: null, sig })).toBe(false);
+    expect(isTopUp({ ...base, memo: null, sig, ownerTopUps: listed, solDelta: -5000 })).toBe(false);
+    expect(isTopUp({ ...base, memo: null, sig, ownerTopUps: listed, feePayer: camp })).toBe(false);
+    expect(isTopUp({ ...base, memo: null, sig, ownerTopUps: listed, wallet: sender })).toBe(false);
+  });
+
+  it('the committed owner list holds the 12-22 hand top-ups', () => {
+    const list: Set<string> = ownerTopUpSigs();
+    expect(list.has('4U4Zwkr63S3YooWC9sK8Bwnyz36V5Hh3GkiK3E5kmePErnBi5zPqpUE9WHB1tLhDAP7oxFjD3g2mbzKRrD61gk6Y')).toBe(true);
+    expect(list.size).toBe(2);
   });
 });

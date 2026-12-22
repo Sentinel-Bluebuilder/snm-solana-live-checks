@@ -17,7 +17,7 @@ import { cpSync, existsSync, readFileSync, readdirSync, rmSync, statSync, writeF
 import path from 'node:path';
 import { AppCli, MINT, PROGRAM_ID, accountInfo, configRoot, rpc, sleep, waitEndpoint } from '../ci-lib.mjs';
 import { closeCovers, pickRound } from './chaos-menu.mjs';
-import { attachWhere, journey } from '../journeys/journey.mjs';
+import { attachWhere, journey, pages } from '../journeys/journey.mjs';
 
 // ─── Args ───
 const argv = process.argv.slice(2);
@@ -504,7 +504,13 @@ const ACTIONS = {
   async windowDoubleSend(id) {
     const to = (await call('nodes.list')).find((x) => x.id === id)?.operatorAddress;
     if (!to) return 'node has no key address yet (checked)';
-    const page = await attachWhere(9333, '!!window.api && !!document.querySelector(".nav-item")', { ms: 60_000, what: 'the app window', width: 1280, height: 720 });
+    // On a miss, say what the debugging port shows (run 50961775762: 60 s with no matching page, cause unknown).
+    const page = await attachWhere(9333, '!!window.api && !!document.querySelector(".nav-item")', { ms: 60_000, what: 'the app window', width: 1280, height: 720 })
+      .catch(async (err) => {
+        const seen = await pages(9333, `JSON.stringify({ api: !!window.api, nav: !!document.querySelector('.nav-item'), url: location.href.slice(0, 60), text: document.body?.innerText.slice(0, 80) })`)
+          .then((l) => l.map((x) => x.value ?? 'no answer').join(' ; ') || 'no page target', (e) => `port unreadable: ${e.message}`);
+        throw new Error(`${err.message}; the port shows: ${seen}`);
+      });
     const t = journey({ page, outDir: process.env.RUNNER_TEMP || '.', size: 'lane' });
     const DIALOG = 'dialog.wl-dialog[open]';
     const [w0, k0] = [(await money()).dvpn, await tokenBalance(to)];

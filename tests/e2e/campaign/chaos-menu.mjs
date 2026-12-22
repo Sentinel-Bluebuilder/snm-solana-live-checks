@@ -33,19 +33,20 @@ export async function pickRound(menu, pick, canPay, canTest) {
 // Continue. Under it a new profile shows the first-run welcome ([data-onboarding]) until Skip (lanes 50955600810).
 // Returns 'none' when nothing covers the window, 'closed' after one close, else what could not be pressed.
 // Self-contained: no outside names, it is sent to the window as text.
+// Button text carries its icon's ligature name first (MIcon: "arrow_forwardContinue", run 50961775762).
 export function closeCovers(doc) {
   const sheet = doc.querySelector('div.fixed.inset-0.z-50');
   if (sheet) {
     const box = sheet.querySelector('input[type=checkbox]');
     if (box && !box.checked) box.click();
-    const go = [...sheet.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Continue');
+    const go = [...sheet.querySelectorAll('button')].find((b) => b.textContent.trim().endsWith('Continue'));
     if (!go) return 'no Continue on the phrase sheet';
     go.click();
     return 'closed';
   }
   const welcome = doc.querySelector('[data-onboarding]');
   if (welcome) {
-    const skip = [...welcome.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Skip');
+    const skip = [...welcome.querySelectorAll('button')].find((b) => b.textContent.trim().endsWith('Skip'));
     if (!skip) return 'no Skip on the welcome';
     skip.click();
     return 'closed';

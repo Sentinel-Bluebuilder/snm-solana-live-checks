@@ -19,6 +19,7 @@ import {
 } from './lib.mjs';
 
 const SYSTEM = '11111111111111111111111111111111';
+const OWNER_TOP_UPS = ownerTopUpSigs();
 
 async function history(conn, addr, sinceSec) {
   const out = [];
@@ -91,9 +92,16 @@ export function campaignLaneOf(memoText, campaign, others) {
  * Explained only when money came IN to the campaign wallet and the sender paid the fee: that cannot be a loss.
  * Efficiency run 50885717713 (12-21) called 13 such top-ups UNEXPLAINED (MONEY BAD) though the wallet gained 1.8 SOL.
  */
-export function isTopUp({ memo, wallet, campaign, feePayer, solDelta, dvpnDelta }) {
-  return memo === 'snm-campaign gather' && !!campaign && wallet === campaign && feePayer !== wallet
+export function isTopUp({ memo, wallet, campaign, feePayer, solDelta, dvpnDelta, sig = null, ownerTopUps = null }) {
+  const vouched = memo === 'snm-campaign gather' || (!!sig && !!ownerTopUps?.has(sig));
+  return vouched && !!campaign && wallet === campaign && feePayer !== wallet
     && solDelta > 0 && dvpnDelta >= 0n;
+}
+
+/** Signatures of memo-less transfers the owner made by hand into the campaign wallet (owner-top-ups.json). */
+export function ownerTopUpSigs() {
+  const file = new URL('./owner-top-ups.json', import.meta.url);
+  return new Set(Object.keys(JSON.parse(readFileSync(file, 'utf8')).signatures ?? {}));
 }
 
 /** The memo text of a parsed transaction, if it carries one. */
@@ -130,7 +138,7 @@ export async function checkWallet(conn, addr, sinceSec, known, campaign = null) 
     let kind = classify({ keys, wallet, solDelta, dvpnDelta: postTok - preTok, fee: tx.meta.fee, feePayer: keys[0], known });
     const others = keys.filter((k) => k !== wallet && !k.startsWith('11111111') && !k.startsWith('Token') && !k.startsWith('ATok') && !k.startsWith('Memo') && !k.startsWith('Compute') && !k.startsWith('Sysvar'));
     if (kind === 'UNEXPLAINED' && campaignLaneOf(memoOf(tx), campaign, others)) kind = 'known';
-    if (kind === 'UNEXPLAINED' && isTopUp({ memo: memoOf(tx), wallet, campaign: campaign?.publicKey.toBase58() ?? null, feePayer: keys[0], solDelta, dvpnDelta: postTok - preTok })) kind = 'topup';
+    if (kind === 'UNEXPLAINED' && isTopUp({ memo: memoOf(tx), wallet, campaign: campaign?.publicKey.toBase58() ?? null, feePayer: keys[0], solDelta, dvpnDelta: postTok - preTok, sig: s.signature, ownerTopUps: OWNER_TOP_UPS })) kind = 'topup';
     rows.push({ sig: s.signature, kind, solDelta, dvpnDelta: postTok - preTok, fee: keys[0] === wallet ? tx.meta.fee : 0, others });
   }
   // A transfer to an address that itself signs dvpn program transactions is the app funding a node's own key
