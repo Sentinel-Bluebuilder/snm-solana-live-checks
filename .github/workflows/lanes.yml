@@ -337,8 +337,14 @@ jobs:
           if [ "$LANE_OS" = windows ]; then
             # Hold the WSL2 server VM for this step too (WSL stops an idle distro; systemd brings docker + sshd back).
             nohup wsl.exe -d Ubuntu-24.04 -u root -- sleep infinity >/dev/null 2>&1 &
+            if [ "${{ inputs.local_docker }}" = true ]; then
+              # Local Docker (C3/A11): no SSH server on this runner (SNM_LIVE_SSH_* unset, lanes 50974014604); the stand-in engine must answer.
+              for i in $(seq 1 30); do curl -fsS -m 5 http://127.0.0.1:2375/_ping >/dev/null 2>&1 && break
+                [ "$i" = 30 ] && { echo "::error::WSL2 docker engine gone"; exit 1; }; sleep 2; done
+            else
             for i in $(seq 1 30); do ssh -o BatchMode=yes -o ConnectTimeout=5 -i "$SNM_LIVE_SSH_KEY" "$SNM_LIVE_SSH_USER@127.0.0.1" \
               'sudo -n docker info >/dev/null' && break; [ "$i" = 30 ] && { echo "::error::WSL2 server gone"; exit 1; }; sleep 2; done
+            fi
           fi
           CHAOS_PROXY=""
           if [ "$LANE_DRIVER" = chaos ] && echo "$LANE_MENU" | grep -qE 'dropSend|rpcFault|offlineStart|staleSend'; then
@@ -445,8 +451,8 @@ jobs:
             LOCAL_DOCKER_ARG=""
             if [ "$LANE_OS" = windows ] && [ "${{ inputs.local_docker }}" = true ]; then LOCAL_DOCKER_ARG="--local-docker $PWD/.github/live/docker-desktop-wsl.sh"; fi
             if [ "$LANE_OS" = mac ] && [ "${{ inputs.local_docker }}" = true ]; then LOCAL_DOCKER_ARG="--local-docker $PWD/.github/live/colima-local.sh"; fi
-            XDG_CONFIG_HOME="$CPROF" node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "$SNM_LIVE_SSH_USER" \
-              --ssh-key "$SNM_LIVE_SSH_KEY" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
+            XDG_CONFIG_HOME="$CPROF" node tests/e2e/campaign/chaos-lane.mjs --keyfile "$RUNNER_TEMP/lane.json" --ssh-user "${SNM_LIVE_SSH_USER:-}" \
+              --ssh-key "${SNM_LIVE_SSH_KEY:-}" --public-ip "$PUBLIC_IP" --lane "${{ matrix.lane }}" --rounds "${{ inputs.rounds }}" \
               --max-deploys "${{ inputs.max_deploys }}" --restart-app "$RUNNER_TEMP/app-restart.sh" \
               --stop-app "$RUNNER_TEMP/app-stop.sh" --start-app "$RUNNER_TEMP/app-start.sh" \
               --app-pid-file "$RUNNER_TEMP/app.pid" --out "$RUNNER_TEMP/chaos-lane-${{ matrix.lane }}.json" \
