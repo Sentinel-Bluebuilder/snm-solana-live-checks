@@ -262,6 +262,7 @@ function createTables(handle: Database.Database): void {
     if (!has('use_leases', 'exact')) handle.exec('ALTER TABLE use_leases ADD COLUMN exact INTEGER NOT NULL DEFAULT 0');
     if (!has('use_sessions', 'channel')) handle.exec('ALTER TABLE use_sessions ADD COLUMN channel TEXT');
     handle.exec('CREATE INDEX IF NOT EXISTS idx_use_sessions_channel ON use_sessions(node_id, channel) WHERE channel IS NOT NULL');
+    addUserTotals(handle);
     if (older) {
       const list = `node_id, slot_ts, paid_by, protocol, ${COLUMNS.join(', ')}`;
       handle.exec(`
@@ -280,6 +281,46 @@ function createTables(handle: Database.Database): void {
     }
     handle.prepare("INSERT OR REPLACE INTO use_meta (key, value) VALUES ('layout', ?)").run(LAYOUT);
   })();
+}
+
+/**
+ * Totals of each user per node, payment and protocol, kept with the sessions by triggers. The Users list over all of
+ * history grouped every session on record per view: 4.5 s at a year of 100 nodes, 1.8 M sessions (db-scale.yml, DB4b).
+ * Exact: an update takes the old values out and puts the new in; a row left without sessions goes, so payments and
+ * node counts stay right; the last end of the key a session left (or whose end moved back) is read again through the
+ * end index, newest first (no INDEXED BY: an older layout has not made it yet). Filled once from the sessions on record when the table is made.
+ */
+function addUserTotals(handle: Database.Database): void {
+  const made = handle.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'use_users'").get();
+  const key = 'user = OLD.user AND node_id = OLD.node_id AND paid_by = OLD.paid_by AND protocol = OLD.protocol';
+  const put = `INSERT INTO use_users (user, node_id, paid_by, protocol, sessions, rx, tx, seconds, last)
+      SELECT NEW.user, NEW.node_id, NEW.paid_by, NEW.protocol, 1, NEW.rx, NEW.tx, NEW.time_to - NEW.started, NEW.time_to WHERE NEW.user IS NOT NULL
+      ON CONFLICT(user, node_id, paid_by, protocol) DO UPDATE SET sessions = sessions + 1, rx = rx + excluded.rx, tx = tx + excluded.tx,
+        seconds = seconds + excluded.seconds, last = MAX(last, excluded.last);`;
+  handle.exec(`
+    CREATE TABLE IF NOT EXISTS use_users (
+      user TEXT NOT NULL, node_id TEXT NOT NULL, paid_by TEXT NOT NULL, protocol TEXT NOT NULL,
+      sessions INTEGER NOT NULL, rx INTEGER NOT NULL, tx INTEGER NOT NULL, seconds INTEGER NOT NULL, last INTEGER NOT NULL,
+      PRIMARY KEY (user, node_id, paid_by, protocol)
+    ) WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS use_users_add AFTER INSERT ON use_sessions BEGIN ${put} END;
+    CREATE TRIGGER IF NOT EXISTS use_users_change AFTER UPDATE OF user, paid_by, protocol, started, time_to, rx, tx ON use_sessions BEGIN
+      UPDATE use_users SET sessions = sessions - 1, rx = rx - OLD.rx, tx = tx - OLD.tx, seconds = seconds - (OLD.time_to - OLD.started)
+        WHERE OLD.user IS NOT NULL AND ${key};
+      DELETE FROM use_users WHERE OLD.user IS NOT NULL AND ${key} AND sessions <= 0;
+      ${put}
+      UPDATE use_users SET last = COALESCE((SELECT s.time_to FROM use_sessions s
+          WHERE s.user = OLD.user AND s.node_id = OLD.node_id AND s.paid_by = OLD.paid_by AND s.protocol = OLD.protocol ORDER BY s.time_to DESC LIMIT 1), 0)
+        WHERE OLD.user IS NOT NULL AND ${key} AND last = OLD.time_to
+          AND (NEW.time_to < OLD.time_to OR NEW.user IS NOT OLD.user OR NEW.paid_by != OLD.paid_by OR NEW.protocol != OLD.protocol);
+    END;
+  `);
+  if (made) return;
+  const t0 = performance.now();
+  handle.exec(`INSERT INTO use_users (user, node_id, paid_by, protocol, sessions, rx, tx, seconds, last)
+    SELECT user, node_id, paid_by, protocol, COUNT(*), SUM(rx), SUM(tx), SUM(time_to - started), MAX(time_to)
+    FROM use_sessions WHERE user IS NOT NULL GROUP BY user, node_id, paid_by, protocol`);
+  log.info('usage: user totals filled from the sessions on record', { ms: Math.round(performance.now() - t0) });
 }
 
 /** For the pages, the CLI and the exports: without the nodes of other wallets. */
@@ -1082,10 +1123,29 @@ export function usageUsers(q: Pick<UsageQuery, 'range' | 'filter'>, page: UsageU
   const none = sql(handle, `SELECT COUNT(*) sessions,SUM(rx) rx,SUM(tx) tx,SUM(time_to-started) seconds FROM use_sessions WHERE user IS NULL AND ${predicates}`).get(...args) as UsageTotals;
   const sort = page.sort ?? 'data';
   const first = '(SELECT MIN(f.started) FROM use_sessions f WHERE f.user=s.user)';
+  // All of history from the user totals (addUserTotals): one row per user, node, payment and protocol, not a session each.
+  const kept = q.range === 'all';
   const order: Record<UserSort, string> = {
-    data: 'SUM(rx+tx)', time: 'SUM(time_to-started)', sessions: 'COUNT(*)', nodes: 'COUNT(DISTINCT node_id)',
-    first, last: 'CASE WHEN user IN (SELECT value FROM json_each(?)) THEN 9007199254740991 ELSE MAX(time_to) END',
+    data: 'SUM(rx+tx)', time: kept ? 'SUM(seconds)' : 'SUM(time_to-started)', sessions: kept ? 'SUM(sessions)' : 'COUNT(*)', nodes: 'COUNT(DISTINCT node_id)',
+    first, last: `CASE WHEN user IN (SELECT value FROM json_each(?)) THEN 9007199254740991 ELSE MAX(${kept ? 'last' : 'time_to'}) END`,
   };
+  if (kept) {
+    const where = `user IS NOT NULL${a.sql}` + (search ? ' AND instr(lower(user), ?) > 0' : '');
+    const whereArgs = search ? [...a.args, search] : a.args;
+    const found = sql(handle, `WITH page AS MATERIALIZED (
+      SELECT user, ${order[sort]} rank_value, COUNT(*) OVER () total
+        FROM use_users s WHERE ${where} GROUP BY user ORDER BY rank_value ${page.up ? 'ASC' : 'DESC'}, user LIMIT ? OFFSET ?
+    ), details AS (
+      SELECT user, SUM(sessions) sessions, COUNT(DISTINCT node_id) nodes, SUM(rx) rx, SUM(tx) tx, SUM(seconds) seconds,
+        GROUP_CONCAT(DISTINCT paid_by) paid, MAX(last) last, ${first} first
+        FROM use_users s WHERE user IN (SELECT user FROM page)${a.sql} GROUP BY user
+    )
+    SELECT details.*, page.total FROM page JOIN details USING (user) ORDER BY rank_value ${page.up ? 'ASC' : 'DESC'}, user`)
+      .all(...(sort === 'last' ? [JSON.stringify([...open])] : []), ...whereArgs, page.limit, page.offset, ...a.args) as UserRow[];
+    const total = found[0]?.total ?? (page.offset > 0 || page.limit === 0
+      ? (sql(handle, `SELECT COUNT(DISTINCT user) n FROM use_users WHERE ${where}`).get(...whereArgs) as { n: number }).n : 0);
+    return usersOut(total, found, open, none);
+  }
   const direction = page.up ? 'ASC' : 'DESC';
   // A bounded range reads only its own sessions, through the time index. Grouping by wallet made SQLite walk the wallet
   // index instead, which reads every session on record: 240-290 ms for a 24 h page at 182,000 sessions
@@ -1103,12 +1163,15 @@ export function usageUsers(q: Pick<UsageQuery, 'range' | 'filter'>, page: UsageU
       FROM use_sessions s${by} WHERE user IN (SELECT user FROM page) AND ${predicates} GROUP BY user
   )
   SELECT details.*, page.total FROM page JOIN details USING (user) ORDER BY rank_value ${direction}, user`)
-    .all(...(sort === 'last' ? [JSON.stringify([...open])] : []), ...namedArgs, page.limit, page.offset, ...args) as Array<{
-      user: string; sessions: number; nodes: number; rx: number; tx: number; seconds: number;
-      paid: string; last: number; first: number; total: number;
-    }>;
+    .all(...(sort === 'last' ? [JSON.stringify([...open])] : []), ...namedArgs, page.limit, page.offset, ...args) as UserRow[];
   const total = result[0]?.total ?? (page.offset > 0 || page.limit === 0
     ? (sql(handle, `SELECT COUNT(DISTINCT user) n FROM use_sessions WHERE ${named}`).get(...namedArgs) as { n: number }).n : 0);
+  return usersOut(total, result, open, none);
+}
+
+type UserRow = { user: string; sessions: number; nodes: number; rx: number; tx: number; seconds: number; paid: string; last: number; first: number; total: number };
+
+function usersOut(total: number, result: UserRow[], open: ReadonlySet<string>, none: UsageTotals): UsageUsers {
   return {
     total, rows:result.map(({user,sessions,nodes,rx,tx,seconds,paid,last,first}) => ({
       user,sessions,nodes,rx,tx,seconds,paidBy:PAID_BY.filter(k => paid.split(',').includes(k)),
@@ -1189,7 +1252,7 @@ export function usageByNode(q: Pick<UsageQuery, 'range' | 'measure' | 'filter'>,
 }
 
 /** Sessions that were open at some time in the range, newest first, with their totals from start to end. */
-export function usageSessions(q: Pick<UsageQuery, 'range' | 'filter'>, page: { limit: number; offset: number } & SessionOptions = { limit: 50, offset: 0 }, now = Date.now()): { total: number; rows: UsageSessionRow[] } {
+export function usageSessions(q: Pick<UsageQuery, 'range' | 'filter'>, page: { limit: number; offset: number; visit?: (row: UsageSessionRow) => void } & SessionOptions = { limit: 50, offset: 0 }, now = Date.now()): { total: number; rows: UsageSessionRow[] } {
   const handle = readDb();
   if (!handle) return { total: 0, rows: [] };
   const w = rangeWindow(q.range, now, 0);
@@ -1208,17 +1271,16 @@ export function usageSessions(q: Pick<UsageQuery, 'range' | 'filter'>, page: { l
   // without loading peer, channel and payment details for the skipped rows.
   const selection = `SELECT node_id, session_id, ${order} sort_key ${cond}
     ORDER BY sort_key ${page.up ? 'ASC' : 'DESC'}, session_id, node_id LIMIT ? OFFSET ?`;
+  const readAt = new Map((sql(handle, 'SELECT node_id id, read_at t FROM use_state').all() as Array<{ id: string; t: number }>).map((s) => [s.id, Math.floor(s.t / 1000)]));
   const found = sql(handle, `WITH page AS MATERIALIZED (${selection})
     SELECT s.channel, s.node_id nodeId, s.session_id id, s.paid_by paidBy, s.protocol, s.user, s.provider, s.lease,
       s.started, s.time_to timeTo, s.rx, s.tx, s.closed, s.read_at readAt, s.close_reason reason
     FROM page JOIN use_sessions s USING(node_id, session_id)
-    ORDER BY page.sort_key ${page.up ? 'ASC' : 'DESC'}, page.session_id, page.node_id`).all(...args, page.limit, page.offset) as Found[];
-  const readAt = new Map((sql(handle, 'SELECT node_id id, read_at t FROM use_state').all() as Array<{ id: string; t: number }>).map((s) => [s.id, Math.floor(s.t / 1000)]));
+    ORDER BY page.sort_key ${page.up ? 'ASC' : 'DESC'}, page.session_id, page.node_id`);
   // The node gave a later answer without this session, or it is gone: the end was never read.
-  const rows = found.map((r) => ({ ...r, moniker: a.nodes.get(r.nodeId)?.moniker, lost: a.nodes.get(r.nodeId)?.removedAt !== undefined || r.readAt < (readAt.get(r.nodeId) ?? 0) }));
-  return {
-    total,
-    rows: rows.map((r) => ({
+  const toRow = (f: Found): UsageSessionRow => {
+    const r = { ...f, moniker: a.nodes.get(f.nodeId)?.moniker, lost: a.nodes.get(f.nodeId)?.removedAt !== undefined || f.readAt < (readAt.get(f.nodeId) ?? 0) };
+    return {
       nodeId: r.nodeId,
       moniker: r.moniker ?? r.nodeId.slice(0, 8),
       id: r.id,
@@ -1235,8 +1297,15 @@ export function usageSessions(q: Pick<UsageQuery, 'range' | 'filter'>, page: { l
       tx: r.tx,
       seconds: r.timeTo - r.started,
       closeReason: r.reason ?? undefined,
-    })),
+    };
   };
+  // An export visits each row as it is read and keeps none (DB4c: all of a year of 100 nodes held 2.7 GB). The read
+  // runs to its end in this one synchronous call, so no snapshot outlives it (DB8).
+  if (page.visit) {
+    for (const f of found.iterate(...args, page.limit, page.offset) as IterableIterator<Found>) page.visit(toRow(f));
+    return { total, rows: [] };
+  }
+  return { total, rows: (found.all(...args, page.limit, page.offset) as Found[]).map(toRow) };
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -1413,8 +1482,15 @@ export async function usageKnowsNode(nodeId: string): Promise<boolean> {
   return withUsageScope(() => Boolean(readDb()?.prepare('SELECT 1 FROM use_days WHERE node_id = ? LIMIT 1').get(nodeId)));
 }
 
-export async function exportUsageCsv(what: UsageExport, q: UsageQuery, selection: UsageTableSelection = {}, endAt = Date.now()): Promise<string> {
-  return withUsageScope(() => what === 'users' ? usageUsersCsv(q,endAt,{sort:oneOf('sort',selection.sort??'data',USER_SORTS),search:address('search',selection.search,false),up:selection.up===true}) : what === 'sessions' ? usageSessionsCsv(q,endAt,sessionOptions(selection)) : what === 'months' ? usageMonthsCsv(q.filter) : usageCsv(q,endAt));
+/** The CSV of an export; with `out`, handed out in chunks as it is made (sessions: as read) and '' returned. */
+export async function exportUsageCsv(what: UsageExport, q: UsageQuery, selection: UsageTableSelection = {}, endAt = Date.now(), out?: (chunk: string) => void): Promise<string> {
+  return withUsageScope(() => {
+    if (what === 'sessions') return usageSessionsCsv(q, endAt, sessionOptions(selection), out);
+    const text = what === 'users' ? usageUsersCsv(q,endAt,{sort:oneOf('sort',selection.sort??'data',USER_SORTS),search:address('search',selection.search,false),up:selection.up===true}) : what === 'months' ? usageMonthsCsv(q.filter) : usageCsv(q,endAt);
+    if (!out) return text;
+    out(text);
+    return '';
+  });
 }
 
 // ─── Export ───
@@ -1459,13 +1535,35 @@ export function usageCsv(q: Pick<UsageQuery, 'range' | 'filter'>, now = Date.now
   }));
 }
 
-export function usageSessionsCsv(q: Pick<UsageQuery, 'range' | 'filter'>, now = Date.now(), selection:SessionOptions={}): string {
-  const { rows } = usageSessions(q, { ...selection, limit: -1, offset: 0 }, now);
-  return reportCsv(
-    ['started', 'ended', 'node', 'payment', 'protocol', 'user', 'provider', 'downloaded_by_user_bytes', 'uploaded_by_user_bytes', 'connected_seconds', 'close_reason', 'session', 'lease', 'channel', 'node_id', 'end_estimated','amount_scope','range','from_utc','through_exclusive_utc','filters'],
-    rows.map((r) => [new Date(r.startedAt).toISOString(), r.endedAt ? new Date(r.endedAt).toISOString() : '', r.moniker, r.paidBy, r.protocol || 'unknown', r.user, r.provider, r.tx, r.rx, r.seconds, r.closeReason, r.id, r.lease, r.channel, r.nodeId, r.lost?'yes':'no', 'full_session', q.range, new Date(rangeWindow(q.range,now,0).start).toISOString(), new Date(now).toISOString(), JSON.stringify(q.filter)]),
-  );
+/** Lines of a CSV handed out in chunks of about 1 MB: the export never holds the whole file. */
+function csvWriter(head: string[], out: (chunk: string) => void): { row: (r: Array<string | number | undefined>) => void; end: () => void } {
+  let buffer = `${head.join(',')}\n`;
+  return {
+    row: (r) => {
+      buffer += `${r.map(cell).join(',')}\n`;
+      if (buffer.length >= 1_048_576) {
+        out(buffer);
+        buffer = '';
+      }
+    },
+    end: () => {
+      if (buffer) out(buffer);
+      buffer = '';
+    },
+  };
 }
+
+/** The sessions CSV, as text (screens, tests) or written out as it is read (an export to a file: `out`). */
+export function usageSessionsCsv(q: Pick<UsageQuery, 'range' | 'filter'>, now = Date.now(), selection:SessionOptions={}, out?: (chunk: string) => void): string {
+  const parts: string[] = [];
+  const csv = csvWriter(SESSION_HEAD, out ?? ((chunk) => void parts.push(chunk)));
+  const scope = [q.range, new Date(rangeWindow(q.range,now,0).start).toISOString(), new Date(now).toISOString(), JSON.stringify(q.filter)];
+  usageSessions(q, { ...selection, limit: -1, offset: 0, visit: (r) => csv.row([new Date(r.startedAt).toISOString(), r.endedAt ? new Date(r.endedAt).toISOString() : '', r.moniker, r.paidBy, r.protocol || 'unknown', r.user, r.provider, r.tx, r.rx, r.seconds, r.closeReason, r.id, r.lease, r.channel, r.nodeId, r.lost?'yes':'no', 'full_session', ...scope]) }, now);
+  csv.end();
+  return parts.join('');
+}
+
+const SESSION_HEAD = ['started', 'ended', 'node', 'payment', 'protocol', 'user', 'provider', 'downloaded_by_user_bytes', 'uploaded_by_user_bytes', 'connected_seconds', 'close_reason', 'session', 'lease', 'channel', 'node_id', 'end_estimated','amount_scope','range','from_utc','through_exclusive_utc','filters'];
 
 /** One line per user, and a last one without an address for the sessions that name nobody. */
 export function usageUsersCsv(q: Pick<UsageQuery, 'range' | 'filter'>, now = Date.now(), selection:Omit<UsageUserPage,'limit'|'offset'>={}): string {

@@ -483,6 +483,24 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
           for (const report of ['usage', 'earnings'] as const) await time(`history ${report} ${range} ${interval}`, () => readReportHistory({ report, range, interval }, NOW), 3_000);
         }
       }
+      // DB4c: an export to a file holds about a chunk, not the whole history; the same bytes as the text.
+      {
+        const out = path.join(tmp, 'sessions.csv');
+        const fd = require('node:fs').openSync(out, 'w');
+        const heap0 = process.memoryUsage().heapUsed;
+        let heapMax = heap0;
+        await time('sessions csv all, to a file', () => u.usageSessionsCsv({ range: 'all', filter: {} }, NOW, {}, (chunk: string) => {
+          require('node:fs').writeSync(fd, chunk);
+          heapMax = Math.max(heapMax, process.memoryUsage().heapUsed);
+        }), 5_000);
+        require('node:fs').closeSync(fd);
+        const grew = (heapMax - heap0) / 1_048_576;
+        const text = u.usageSessionsCsv({ range: 'all', filter: {} }, NOW);
+        const file = require('node:fs').readFileSync(out, 'utf8');
+        console.log(`[db-growth] sessions export to a file: heap +${grew.toFixed(0)} MB while writing ${(file.length / 1_048_576).toFixed(0)} MB`);
+        expect(file === text).toBe(true);
+        expect(grew).toBeLessThan(Math.max(64, file.length / 1_048_576 / 4));
+      }
       await time('earnings months', () => e.earningsMonths());
       await time('months csv', () => e.monthsCsv());
       await time('usage months csv', () => u.usageMonthsCsv());

@@ -12,6 +12,7 @@ function lowGraphics(): boolean {
   return comp.startsWith('disabled') || comp.startsWith('unavailable');
 }
 import fs from 'node:fs/promises';
+import { closeSync, openSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import QRCode from 'qrcode';
 import {
@@ -550,9 +551,23 @@ export function registerIpcHandlers(): void {
         filters: [{ name: 'CSV', extensions: ['csv'] }],
       });
       if (canceled || !filePath || (await readStore()).wallet !== wallet) return { ok: false, cancelled: true };
-      const csv = await withWalletScope(() => exportUsageCsv(what, query, selection, end), wallet);
-      if ((await readStore()).wallet !== wallet) return { ok: false, cancelled: true };
-      await fs.writeFile(filePath, csv, 'utf8');
+      // Written as it is made, next to the file and moved over it when whole: an export of a year of 100 nodes held
+      // 2.7 GB as one text (DB4c). A wallet switch meanwhile leaves no file.
+      const part = `${filePath}.part`;
+      const fd = openSync(part, 'w');
+      try {
+        await withWalletScope(() => exportUsageCsv(what, query, selection, end, (chunk) => void writeSync(fd, chunk, null, 'utf8')), wallet);
+      } catch (err) {
+        closeSync(fd);
+        await fs.rm(part, { force: true });
+        throw err;
+      }
+      closeSync(fd);
+      if ((await readStore()).wallet !== wallet) {
+        await fs.rm(part, { force: true });
+        return { ok: false, cancelled: true };
+      }
+      await fs.rename(part, filePath);
       shell.showItemInFolder(filePath);
       return { ok: true, path: filePath };
     } catch (err) {

@@ -26,6 +26,7 @@ after 6 months come from `tests/unit/db-growth.test.ts`.
 | `earn_traffic_slots`, `earn_traffic_days` | per quarter hour with bytes served (`traffic-revenue.ts`); empty days deleted | revenue by traffic | for ever | derived from the ledger |
 | `earn_meta` | flags (`samples_imported`, `days_zone`, ...) | start-up | a few rows | |
 | `use_sessions` | one row per user session served | Usage, session list | for ever | the usage record; grows with sessions served (a node with 1,000 sessions a day: ~35 MB/year). Measured in db-growth |
+| `use_users` | totals of each user per node, payment and protocol, kept by triggers on `use_sessions` | Usage, Users list over all of history | for ever | one row per user, node, payment and protocol (far fewer than sessions); WITHOUT ROWID. Users 'all' at a year of 100 nodes 4.5 s -> 1-2 ms; writes +1 MB/h at 20 nodes (db-growth, usage-user-totals) |
 | `use_slots` | per node, quarter hour, payment type, protocol; all-zero rows deleted | Usage, any range | for ever | the usage record |
 | `use_days`, `use_hours` | totals of `use_slots` | long ranges | for ever | totals, so long ranges do not read every quarter hour |
 | `use_pending` | a session whose payment type is not known yet | its labelling | deleted when labelled, or **90 days after the session closed** | a work queue; before, a session never labelled kept its rows for ever |

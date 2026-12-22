@@ -192,6 +192,13 @@ describe('failure catalogue: downloading the node image on the server', () => {
 // P1: a server step that fails for a reason the app does not know by its words is said plainly; the server's own
 // output goes to the log only (before: "Docker install failed: <the installer's last 400 characters>").
 describe('failure catalogue: unknown server failures', () => {
+  // Servers lane 23 (srv-p1-a, 50984811069): apt on a full disk said "Installing Docker … failed" instead of the disk.
+  it('a full disk during the Docker install names the disk', async () => {
+    h.install = { code: 100, stderr: "+ sh -c DEBIAN_FRONTEND=noninteractive apt-get -y -qq install docker-ce >/dev/null\nE: You don't have enough free space in /var/cache/apt/archives/.\n" };
+    const msg = await failure((rt) => rt.ensureDocker(() => undefined));
+    expect(msg).toMatch(new RegExp(`${HOST.replace(/\./g, '\\.')} is out of disk space`));
+    expect(msg).not.toMatch(/apt|archives/);
+  });
   it('an install failing for an unknown reason names the step and the server, without the installer\'s words', async () => {
     h.install = { code: 1, stderr: '+ sh -c curl -fsSL https://download.docker.com/linux/ubuntu/gpg\ngpg: no valid OpenPGP data found.\n' };
     const msg = await failure((rt) => rt.ensureDocker(() => undefined));

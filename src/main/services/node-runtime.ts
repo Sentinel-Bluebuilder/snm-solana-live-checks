@@ -496,7 +496,8 @@ class RemoteRuntime implements NodeRuntime {
       throw new Error(`The connection to ${this.label} was lost while a command was running.`);
     }
     // Every command on a full disk fails in its own words; the user needs only this (round 3, R3).
-    if (r.code !== 0 && /No space left on device|ENOSPC/i.test(`${r.stdout}${r.stderr}`)) {
+    // apt says it its own way (servers lane 23, P1: "E: You don't have enough free space in /var/cache/apt/archives/.").
+    if (r.code !== 0 && /No space left on device|ENOSPC|have enough free space/i.test(`${r.stdout}${r.stderr}`)) {
       log.warn('server disk full', { host: this.label, command: command.slice(0, 200), output: `${r.stdout}${r.stderr}`.slice(-300) });
       throw new Error(`${this.label} is out of disk space. Free some space on the server (old Docker images, logs) and try again.`);
     }

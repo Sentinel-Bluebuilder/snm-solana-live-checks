@@ -165,7 +165,9 @@ async function run() {
   const bad = plainMessage(cause);
   if (node) {
     await sleep(7_000);
-    await call(`nodes.remove ${started.nodeId}`, 600_000).catch((err) => {
+    // A deploy refused before any money moved drops its own record (servers lane 23): nothing to remove then.
+    await call(`nodes.remove ${started.nodeId}`, 600_000).catch(async (err) => {
+      if (!(await call('nodes.list')).some((x) => x.id === started.nodeId)) return;
       throw new Error(`deploy failed ("${st.message}"), then Remove failed: ${err.message}`);
     });
     for (const until = Date.now() + 10 * 60_000; Date.now() < until; await sleep(10_000)) {
