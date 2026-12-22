@@ -200,9 +200,19 @@ interface Reading {
   full?: Promise<NetworkFacts>;
   /** `full`, once it is there. */
   known?: NetworkFacts;
+  /** Asked for with "check again": its details are read anew, never taken from before. */
+  fresh?: boolean;
 }
 
 let last: Reading | undefined;
+/**
+ * The details last read (adapter, UDP, firewall, Docker, IPv6): up to 16 s of commands, and they rarely change. A
+ * visit within DETAILS_KEEP_MS answers from them and they are read again behind it; each Network visit after a minute
+ * waited ~10 s for them (eff5b, data efficiency pass 3, C1).
+ */
+let lastDetails: { at: number; facts: NetworkFacts } | undefined;
+const DETAILS_KEEP_MS = 10 * 60_000;
+const DETAIL_PARTS = new Set(['adapter', 'UDP', 'firewall']);
 /** The last outside answer per port: one closed port says nothing about the node on another. */
 const outsideByPort = new Map<number, OutsideCheck>();
 let lastStatus: NetworkStatus | undefined;
@@ -289,14 +299,28 @@ async function gatherDetails(facts: NetworkFacts): Promise<NetworkFacts> {
 /** `full` waits for the details too. Without it they are included once another caller had them read. */
 export async function networkFacts(fresh = false, full = false): Promise<NetworkFacts> {
   if (!last || (fresh && Date.now() - last.at > 2_000) || Date.now() - last.at >= FRESH_MS) {
-    const reading: Reading = { at: Date.now(), facts: gather() };
+    const reading: Reading = { at: Date.now(), facts: gather(), fresh };
     last = reading;
     // The reading is as old as its end, and a failed one is not kept.
     reading.facts.then(() => void (reading.at = Date.now()), () => void (last === reading && (last = undefined)));
   }
   const reading = last;
   if (full) {
-    reading.full ??= reading.facts.then(gatherDetails).then((facts) => (reading.known = facts));
+    const kept = !reading.fresh && !reading.known && lastDetails && Date.now() - lastDetails.at < DETAILS_KEEP_MS ? lastDetails.facts : undefined;
+    reading.full ??= reading.facts.then(gatherDetails).then((facts) => {
+      lastDetails = { at: Date.now(), facts };
+      return (reading.known = facts);
+    });
+    if (kept) {
+      reading.full.catch((err: unknown) => log.debug('network details not read again', { err: (err as Error).message }));
+      return reading.facts.then((facts) => ({
+        ...facts,
+        adapter: kept.adapter ?? facts.adapter,
+        gateway: kept.gateway ?? facts.gateway,
+        details: kept.details,
+        missing: [...new Set([...facts.missing, ...kept.missing.filter((m) => DETAIL_PARTS.has(m))])],
+      }));
+    }
     return reading.full;
   }
   return reading.known ?? reading.facts;

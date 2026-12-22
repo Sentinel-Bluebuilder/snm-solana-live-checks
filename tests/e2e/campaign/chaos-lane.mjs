@@ -251,6 +251,34 @@ const ACTIONS = {
     assert(answers, `node did not answer within 4 min after the kill (container ${state()})`);
     return `container killed (was ${before}, then ${after}); app said ${st.health?.state ?? n.status}; daemon answers again (${state()})`;
   },
+  // P3-1: Docker reports a paused container as running. The app must not call a paused node Online, and must say
+  // so; unpaused, the node answers again with no Restart.
+  async dockerPause(id) {
+    if (LOCAL_DOCKER) return 'skipped: pauses through sudo docker on a Linux host (checked)';
+    const name = `sentinel-sol-${id.slice(0, 12)}`;
+    const docker = (...a) => execFileSync('sudo', ['-n', 'docker', ...a], { stdio: 'pipe' }).toString().trim();
+    const before = docker('inspect', '-f', '{{.State.Status}}', name);
+    if (before !== 'running') return `skipped: container ${before} before the pause (checked)`;
+    docker('pause', name);
+    let st;
+    try {
+      await sleep(5_000);
+      st = await call(`nodes.status ${id}`, 180_000).catch((err) => ({ error: err.message }));
+      assert(st.answers !== true, `the app says the node answers while its container is paused (${docker('inspect', '-f', '{{.State.Status}}', name)})`);
+      assert(st.health?.state !== 'online', `the app shows Online for a paused node: ${JSON.stringify(st.health ?? {}).slice(0, 200)}`);
+      assert(/paused/i.test(String(st.error ?? '')), `the app does not say the container is paused: ${String(st.error ?? '').slice(0, 160)}`);
+    } finally {
+      docker('unpause', name);
+    }
+    let answers = false;
+    for (const until = Date.now() + 240_000; !answers && Date.now() < until; ) {
+      answers = (await call(`nodes.status ${id}`, 180_000).catch(() => ({}))).answers === true;
+      if (!answers) await sleep(10_000);
+    }
+    assert(answers, 'the node did not answer within 4 min of the unpause');
+    await waitStatus(id, 'online');
+    return `paused: answers=${st.answers}, health ${st.health?.state ?? '?'}, said "${String(st.error).slice(0, 60)}"; unpaused: answers again, online`;
+  },
   async appKill() {
     if (!RESTART_APP) return 'skipped: no --restart-app (checked)';
     const before = (await call('nodes.list')).map((n) => n.id).sort().join(',');
@@ -1533,7 +1561,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'emptyWallet', 'killRemove', 'killWithdraw', 'killSend', 'claimAll'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'emptyWallet', 'killRemove', 'killWithdraw', 'killSend', 'claimAll', 'dockerPause'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

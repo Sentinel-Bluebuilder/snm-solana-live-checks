@@ -115,6 +115,11 @@ export interface NodeRuntime {
   restartContainer(): Promise<void>;
   removeContainer(): Promise<void>;
   isRunning(requireEvidence?: boolean): Promise<boolean>;
+  /**
+   * After isRunning(true) answered true: the container is paused (docker pause) or between two starts of a restart
+   * loop. Docker reports both as running (State.Running), yet the node serves nobody (P3, sweep-P P3-1).
+   */
+  heldAfterCheck?(): 'paused' | 'restarting' | undefined;
   /** Epoch ms of the container's current start (Docker's State.StartedAt); undefined when it is not running or cannot be read. */
   startedAtMs(): Promise<number | undefined>;
   /** Bridge IP of the node container (for same-host test clients). */
@@ -306,11 +311,16 @@ class LocalRuntime implements NodeRuntime {
    * instead of a second inspect of the same container (Mac eff5: 2 inspects a node a round, 100 in 25 min with 2 nodes).
    */
   private lastState: { Running?: boolean; StartedAt?: string } | undefined;
+  private held: 'paused' | 'restarting' | undefined;
+
+  heldAfterCheck(): 'paused' | 'restarting' | undefined {
+    return this.held;
+  }
 
   async isRunning(requireEvidence = false): Promise<boolean> {
     if (!requireEvidence) return withDockerTimeout(() => isRunning(this.ref, requireEvidence), 10_000, 'isRunning');
     const c = await getClient();
-    let info: { State?: { Running?: boolean; StartedAt?: string } };
+    let info: { State?: { Running?: boolean; StartedAt?: string; Paused?: boolean; Restarting?: boolean } };
     try {
       info = await withDockerTimeout(() => c.getContainer(this.ref).inspect(), 10_000, 'inspect');
     } catch (err) {
@@ -319,6 +329,7 @@ class LocalRuntime implements NodeRuntime {
     }
     if (typeof info.State?.Running !== 'boolean') throw new Error('Docker did not report the container state.');
     this.lastState = info.State;
+    this.held = !info.State.Running ? undefined : info.State.Paused ? 'paused' : info.State.Restarting ? 'restarting' : undefined;
     return info.State.Running;
   }
 
@@ -950,11 +961,21 @@ class RemoteRuntime implements NodeRuntime {
     }
   }
 
+  private held: 'paused' | 'restarting' | undefined;
+
+  heldAfterCheck(): 'paused' | 'restarting' | undefined {
+    return this.held;
+  }
+
   async isRunning(requireEvidence = false): Promise<boolean> {
     if (requireEvidence) {
-      const result = await this.sh(this.docker(['inspect', '-f', '{{.State.Running}}', containerName(this.nodeId)]), 30_000);
-      const running = result.stdout.trim();
-      if (result.exitCode === 0 && (running === 'true' || running === 'false')) return running === 'true';
+      const result = await this.sh(this.docker(['inspect', '-f', '{{.State.Running}}_{{.State.Paused}}_{{.State.Restarting}}', containerName(this.nodeId)]), 30_000);
+      const state = /^(true|false)_(true|false)_(true|false)$/.exec(result.stdout.trim());
+      if (result.exitCode === 0 && state) {
+        const running = state[1] === 'true';
+        this.held = !running ? undefined : state[2] === 'true' ? 'paused' : state[3] === 'true' ? 'restarting' : undefined;
+        return running;
+      }
       if (result.exitCode !== 0 && (/\bno such (container|object)\b/i.test(result.stderr) || NO_DOCKER.test(result.stderr))) return false;
       throw new Error(result.stderr.trim() || 'Docker did not report the container state.');
     }

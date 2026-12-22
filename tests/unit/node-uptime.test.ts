@@ -131,8 +131,19 @@ describe('the start time Docker reports', () => {
       await expect(rt.isRunning(true)).rejects.toThrow('permission denied');
       fake.remoteInspect = { code: 1, stdout: '', stderr: 'Error: No such container: node' };
       await expect(rt.isRunning(true)).resolves.toBe(false);
-      fake.remoteInspect = { code: 0, stdout: 'true\n', stderr: 'Docker warning' };
+      fake.remoteInspect = { code: 0, stdout: 'true_false_false\n', stderr: 'Docker warning' };
       await expect(rt.isRunning(true)).resolves.toBe(true);
+      expect(rt.heldAfterCheck?.()).toBeUndefined();
+      // P3-1: Docker reports a paused container and one in a restart loop as running.
+      fake.remoteInspect = { code: 0, stdout: 'true_true_false\n', stderr: '' };
+      await expect(rt.isRunning(true)).resolves.toBe(true);
+      expect(rt.heldAfterCheck?.()).toBe('paused');
+      fake.remoteInspect = { code: 0, stdout: 'true_false_true\n', stderr: '' };
+      await expect(rt.isRunning(true)).resolves.toBe(true);
+      expect(rt.heldAfterCheck?.()).toBe('restarting');
+      fake.remoteInspect = { code: 0, stdout: 'false_false_false\n', stderr: '' };
+      await expect(rt.isRunning(true)).resolves.toBe(false);
+      expect(rt.heldAfterCheck?.()).toBeUndefined();
     } finally {
       await rt.close();
     }

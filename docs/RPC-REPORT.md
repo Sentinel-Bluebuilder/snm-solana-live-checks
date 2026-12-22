@@ -254,6 +254,13 @@ there; the driver now saves each node key right after deploy (2495193).
 
 ## Pass 3, database
 
+**Live: one write batch a status round (eff7 50975320786, many: 4 nodes, rc1 lane 6 against main lane 7, public
+c922a3e).** Database commits a minute: collecting 14.0 -> 1.0, away 14.1 -> 1.0, looking 19.6 -> 2.9 (-93%). The same run
+repeats eff6: window pushes away 114.1 -> 3.8 KB/min, CPU 0.20 -> 0.12 s/min, Docker 27.0 -> 21.0 calls/min, store
+writes 0.84 -> 0.36/min; RPC 0.6/min on both. Lanes 0/1 (full) passed every phase and started every removal, then were
+cancelled by GitHub ("owner invocation blocked") before their reports were uploaded. The lanes' "0 keys saved" was the
+driver's own save running twice (fixed 37744d42); every key was on disk and every removal started.
+
 Measured on the 6-month, 20-node database of `db-growth.test.ts`; each fix fails its test on the old code.
 
 | Found | Before | After |

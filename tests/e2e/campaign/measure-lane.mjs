@@ -30,7 +30,7 @@
 // statements and commits, store.json writes, screen IPC, outside HTTP) and its settings.rpcUsage.
 // Both sides of a before/after pair run THIS file and the same proxy and hook: only the app differs.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AppCli, sleep, waitEndpoint } from '../ci-lib.mjs';
 
@@ -416,6 +416,19 @@ const appMethods = (bySource = {}) => {
 const run = (script) => execFileSync('bash', [script], { stdio: 'inherit', env: process.env });
 
 /** Stop the app cleanly and start `script` (the same profile unless moved), then reconnect CLI and window. */
+/** Waits until the stopped app's debugging port answers no more. eff7 lane 6: the new app started 1.5 s after the old
+ *  one quit, found the port still held ("bind() failed: Address already in use") and never opened it. */
+async function portFreed() {
+  for (const until = Date.now() + 60_000; Date.now() < until; await sleep(1_000)) {
+    try {
+      await fetch(`http://127.0.0.1:${CDP_PORT}/json/version`, { signal: AbortSignal.timeout(2_000) });
+    } catch (err) {
+      if (err?.name !== 'TimeoutError') return;
+    }
+  }
+  console.log(`      · port ${CDP_PORT} still answered 60 s after the app was stopped`);
+}
+
 async function restartWith(script, between) {
   try {
     cli?.close();
@@ -429,6 +442,7 @@ async function restartWith(script, between) {
     console.log(`      · window socket close: ${err.message}`);
   }
   run(STOP_APP);
+  await portFreed();
   if (between) await between();
   run(script);
   await connectCli();
@@ -578,7 +592,9 @@ async function keepNodeKeys() {
   for (const n of (await call('nodes.list', 60_000)) ?? []) {
     if (!n.operatorAddress) continue;
     try {
-      await call(`nodes.exportKey ${n.id} --file ${path.join(KEEP_KEYS, `${n.operatorAddress}.json`)}`, 30_000);
+      // Saved after each deploy: a key written by an earlier call is kept (the export refuses to write over it).
+      const file = path.join(KEEP_KEYS, `${n.operatorAddress}.json`);
+      if (!(statSync(file, { throwIfNoEntry: false })?.size > 0)) await call(`nodes.exportKey ${n.id} --file ${file}`, 30_000);
       operators.push(n.operatorAddress);
       nodes.push({ id: n.id, operator: n.operatorAddress, removalStage: n.removalStage ?? null });
     } catch (err) {

@@ -2501,7 +2501,10 @@ async function liveStatusRaw(node: DeployedNode, maxAgeMs: number, withLogs = tr
         if (node.host) noteHostUp(node.host);
         const running = await rt.isRunning(true);
         signal.throwIfAborted();
-        status.answers = running;
+        // Paused, or in a restart loop: Docker says running, the node serves nobody (P3-1).
+        const held = running ? rt.heldAfterCheck?.() : undefined;
+        status.answers = running && !held;
+        if (held) status.error = held === 'paused' ? 'The node container is paused (docker pause). Unpause it, or restart the node.' : 'The node container keeps restarting. Its logs say why: see Container logs.';
         if (status.answers) {
           try {
             const since = await rt.startedAtMs();

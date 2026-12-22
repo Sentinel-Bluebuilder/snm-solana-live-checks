@@ -232,6 +232,28 @@ node and real paid sessions behind the counting proxy, in phases (looking, payin
 source apart (app, node, client) and run the same tools on the old and the new version. The node is the control: when
 its numbers agree on both sides, the pair is fair.
 
+## The database on disk
+
+Calls are one cost; what the app writes to its own SQLite file every minute is another. What we learned (data
+efficiency pass 3, `docs/RPC-REPORT.md` "Pass 3, database", tests in `tests/unit/db-growth.test.ts`):
+
+- **One transaction per status round, not one per writer.** Each writer committing alone wrote 92 MB an hour into the
+  WAL for 20 nodes; one batch a round (`write-batch.ts`) writes 17 MB. Live with 4 nodes: commits 14 -> 1 a minute.
+  SQLite writes whole 4 KB pages, so a few bytes changed in a page cost a page; group the changes.
+- **Cap the WAL file** (`journal_size_limit`): without it the file keeps the size of the biggest write ever.
+- **Seed the database at the size it reaches** (a year of 100 busy nodes: 1.8 M sessions, 1.77 GB) and time every
+  screen, export and housekeeping job on it. At that size we found a 5.5 s daily trim, a 4.5 s Users list and an
+  export holding 2.7 GB; none showed at 6 months.
+- **Bound each pause of the main process by time, not by amount** (the trim stops after 200 ms and goes on later).
+- **Keep totals that grow with history** (per-user totals by trigger) instead of grouping all rows per view. Make such
+  tables WITHOUT ROWID: one b-tree a write, not two.
+- **Stream exports** to the file as rows are read, in one synchronous pass so no read snapshot outlives it.
+- **Keep statistics** (`PRAGMA optimize` at open, after big deletes, at close) and **keep prepared statements**.
+- **Measure memory settings**: a 256 MB `mmap_size` added ~140 MB of memory and made nothing faster; the 32 MB page
+  cache did pay.
+- **Rate-limit failure logs**: a full disk failed every save each minute and wrote 298 warnings an hour to a log on the
+  same disk.
+
 ## How we compare with known practice
 
 | Practice | Source | Here |
@@ -243,13 +265,15 @@ its numbers agree on both sides, the pair is fair.
 | Backoff with jitter, honour `Retry-After` | eRPC, Helius SDK | `rpc-gateway.ts` |
 | Evict unused entries | TanStack `gcTime` | Account cache keeps 20,000, oldest out |
 | Conditional requests | GitHub REST (`ETag`, 304 not counted) | GitHub Verify |
-| WAL; durability before speed | better-sqlite3 docs | WAL and mmap; `synchronous` FULL on purpose |
+| WAL; durability before speed | better-sqlite3 docs; sqlite.org wal.html | WAL capped at 4 MB, one commit a round, no mmap (measured); `synchronous` FULL on purpose (costs one flush a minute) |
+| Planner statistics on long-lived connections | sqlite.org pragma.html (`optimize`) | at open, after the daily trim, at close |
 
 ## Mistakes we made
 
 - Our counting proxy did not pass on WebSockets at first, so programs failed for a reason that had nothing to do with them.
 - A measurement ran on an old build because the new one had failed to compile. Check the build before you trust a number.
 - We trusted the documented rate limits. The server's own headers were stricter.
+- Our database tests ran at 6 months only; the year-scale run found three pauses of seconds. Test at the size it grows to.
 - Waiting 20 seconds before the first block-height check made expired transactions slow to notice. We went back to 2 seconds.
 
 ## What you give up

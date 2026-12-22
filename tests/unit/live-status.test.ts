@@ -29,7 +29,7 @@ const describeMaybe = broken ? describe.skip : describe;
 
 interface Pushed { channel: string; payload: { wallet: string; nodeId: string; status: NodeLiveStatus } }
 interface Row { id: string; status: string }
-interface Host { running: boolean; login: boolean; sessions: unknown; inspect?: () => Promise<boolean>; logs?: () => Promise<string[]> }
+interface Host { running: boolean; login: boolean; sessions: unknown; inspect?: () => Promise<boolean>; logs?: () => Promise<string[]>; held?: 'paused' | 'restarting' }
 const fake = vi.hoisted(() => ({
   pushed: [] as unknown[],
   onPush: undefined as ((channel: string) => void) | undefined,
@@ -89,6 +89,7 @@ vi.mock('../../src/main/services/node-runtime', () => ({
       kind: 'remote', label: node.id, imageTag: 'test:0.3.9',
       logs: async () => host.logs ? host.logs() : [],
       isRunning: async () => host.inspect ? host.inspect() : host.running,
+      heldAfterCheck: () => host.held,
       close: async () => undefined,
       exec: async (cmd: string[]) => {
         if (cmd.includes('positions')) return { exitCode: 0, output: '[]' };
@@ -308,6 +309,15 @@ describeMaybe('status scan concurrency and evidence', () => {
     expect(sibling).toMatchObject({ answers: true, reachable: true });
     expect((await manager.getNode(A))?.status).toBe('online');
     expect(fake.store.events).toEqual([]);
+  });
+
+  // P3-1 (sweep-P): Docker reports a paused container, and one between two starts of a restart loop, as running.
+  it.each(['paused', 'restarting'] as const)('a %s container is not a node that answers', async (held) => {
+    const { manager } = await load();
+    serve(A, [], { held });
+    const s = await manager.liveStatus(A);
+    expect(s).toMatchObject({ answers: false, reachable: false });
+    expect(s.error).toMatch(held === 'paused' ? /paused/ : /keeps restarting/);
   });
 
   it('keeps a successful container check when reading logs fails', async () => {

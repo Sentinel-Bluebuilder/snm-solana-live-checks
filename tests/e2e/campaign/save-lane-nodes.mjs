@@ -7,7 +7,7 @@
 //  - writes the node keys' PUBLIC addresses to --list ({ lane, operators, nodes }), read by money-check.mjs --saved.
 // A node the app no longer lists holds nothing: the app drops a record only once its key is swept empty.
 // Exits 1 when a listed node's key could not be written (the money check then names it).
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { connectCli } from '../../../scripts/e2e/nm032/nm032-cli.mjs';
 
@@ -33,7 +33,10 @@ try {
   for (const n of list) {
     if (!n.operatorAddress) continue;
     try {
-      await cli.call(`nodes.exportKey ${n.id} --file ${path.join(KEYS, `${n.operatorAddress}.json`)}`, 30_000);
+      // measure-lane.mjs saves each key right after its deploy: a file already there is that key (eff7: 4 keys were
+      // there, and the export refused to write over them, so the lane read as "0 saved, 4 NOT written").
+      const file = path.join(KEYS, `${n.operatorAddress}.json`);
+      if (!(statSync(file, { throwIfNoEntry: false })?.size > 0)) await cli.call(`nodes.exportKey ${n.id} --file ${file}`, 30_000);
       // Counted as saved only once its key file exists: a key not written must stay BAD in the money check.
       operators.push(n.operatorAddress);
       nodes.push({ id: n.id, operator: n.operatorAddress, removalStage: n.removalStage ?? null });
