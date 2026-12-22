@@ -27,7 +27,7 @@ export function walletView(handle: Database.Database): Database.Database {
   }
   if (!view) {
     const db = new Database(handle.name, { readonly: true });
-    db.pragma('mmap_size = 268435456');
+    // Same page cache as the main connection, no memory map (metrics.ts getDB, DB9).
     db.pragma('cache_size = -32768');
     db.exec('CREATE TEMP TABLE wallet_nodes (id TEXT PRIMARY KEY) WITHOUT ROWID');
     view = { of: handle, db, schemaVersion: -1 };

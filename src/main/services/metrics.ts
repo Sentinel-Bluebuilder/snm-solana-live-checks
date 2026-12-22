@@ -72,9 +72,9 @@ export function getDB(): Database.Database | null {
     const file = path.join(dir, 'metrics.sqlite');
     const opened = new Database(file);
     instance = opened;
-    // Reports repeatedly scan date and node indexes on the same ledger.
-    // SQLite maps existing pages on demand and falls back to ordinary reads.
-    opened.pragma('mmap_size = 268435456');
+    // Reports repeatedly scan date and node indexes on the same ledger: a 32 MB page cache (2 MB made the users
+    // export of 6 months 4x slower). No memory map: 256 MB of it added ~140 MB to the app's memory at 6 months and
+    // no read was faster (db-growth.test.ts, data efficiency pass 3, DB9).
     opened.pragma('cache_size = -32768');
     opened.pragma('journal_mode = WAL');
     // After a checkpoint the log file is cut back to 4 MB; without it the file kept the size of the biggest write ever
@@ -234,11 +234,26 @@ export function lastRevenue(nodeId: string): { dvpn: number; at: string } | unde
 }
 
 /** Drop all samples for a node (called when the node is removed). Its earnings ledger is kept (earnings.ts). */
+/** Gap between the passes of a removal: other work runs in between. */
+const PURGE_AGAIN_MS = 1_000;
+
+/**
+ * A removed node's samples go a day a pass, newest first, so its pages are empty at once. In one delete, 32 days of
+ * minute samples held the main process 1.2 s (db-growth.test.ts, data efficiency pass 3). A pass that finds the
+ * database closed stops; what is left goes with the daily trim.
+ */
 export function purgeNode(nodeId: string): void {
-  const handle = getDB();
-  if (!handle) return;
+  const handle = db ?? getDB();
+  if (!handle?.open) return;
   try {
-    handle.prepare('DELETE FROM node_samples WHERE node_id = ?').run(nodeId);
+    const newest = statement(handle, 'SELECT MAX(ts) FROM node_samples WHERE node_id = ?').pluck().get(nodeId) as number | null;
+    if (newest === null) return;
+    statement(handle, 'DELETE FROM node_samples WHERE node_id = ? AND ts > ?').run(nodeId, newest - TRIM_DAY_MS);
+    if (statement(handle, 'SELECT 1 FROM node_samples WHERE node_id = ? LIMIT 1').get(nodeId)) {
+      setTimeout(() => {
+        if (db === handle) purgeNode(nodeId);
+      }, PURGE_AGAIN_MS).unref?.();
+    }
   } catch (err) {
     log.debug('metrics purge failed', { err: (err as Error).message });
   }

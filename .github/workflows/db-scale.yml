@@ -1,0 +1,55 @@
+name: Database at scale
+
+# The app's database after a year of 20 and of 100 busy nodes (data efficiency pass 3, DB4): file size, open time,
+# every screen, CLI read and export timed with its plans checked, the WAL, the bytes an hour and the trims.
+# Too heavy for a laptop or every push: run by hand, in the public test copy where Mac and Windows runners are free.
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: 'JSON list of runners'
+        default: '["ubuntu-latest", "macos-15-intel", "windows-latest"]'
+
+permissions:
+  contents: read
+
+jobs:
+  scale:
+    name: ${{ matrix.days }} days x ${{ matrix.nodes }} nodes (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        days: [365]
+        nodes: [20, 100]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      # As in ci.yml: the runner's antivirus makes file work ~12x slower than a normal Windows PC.
+      - name: Antivirus off the test folders (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, $env:TEMP -ErrorAction Stop
+          Add-MpPreference -ExclusionProcess 'node.exe' -ErrorAction Stop
+      - shell: bash
+        run: npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }} || { sleep 20; npm ci ${{ runner.os == 'Windows' && '--foreground-scripts' || '' }}; }
+      - name: Database tests at ${{ matrix.days }} days x ${{ matrix.nodes }} nodes
+        shell: bash
+        env:
+          DB_DAYS: ${{ matrix.days }}
+          DB_NODES: ${{ matrix.nodes }}
+        run: npx vitest run tests/unit/db-growth.test.ts --testTimeout=3600000 --hookTimeout=3600000 2>&1 | tee db-scale.log; exit "${PIPESTATUS[0]}"
+      - name: Keep the numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: db-scale-${{ matrix.days }}d-${{ matrix.nodes }}n-${{ matrix.os }}
+          path: db-scale.log

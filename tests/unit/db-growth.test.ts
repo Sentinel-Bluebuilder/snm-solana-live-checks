@@ -39,8 +39,11 @@ vi.mock('../../src/main/services/chain-read', () => ({ readProgramParams: async 
 const MIN = 60_000;
 const DAY = 1_440 * MIN;
 const SLOT = 15 * MIN;
-const NODES = 20;
-const DAYS = 182;
+// DB_SCALE runs (db-scale.yml, Actions only): DB_DAYS=365 with DB_NODES=20 and 100. The laptop runs the default.
+const NODES = Number(process.env['DB_NODES'] ?? 20);
+const DAYS = Number(process.env['DB_DAYS'] ?? 182);
+/** How many times the default seed: budgets that grow with what is on record grow by it, never shrink below the default. */
+const SCALE = Math.max(1, (NODES * DAYS) / (20 * 182));
 /** Quarter hours a day with money or traffic on record, and user sessions a day, per node: a busy node. */
 const SLOTS_PER_DAY = 24;
 const SESSIONS_PER_DAY = 50;
@@ -51,6 +54,25 @@ const nodeId = (i: number): string => `${String(i).padStart(8, '0')}-0000-4000-8
 /** Tables that grow with time or use: reading one of them end to end on a timer is the waste this guards. */
 const GROWING = /\b(node_samples|earn_slots|earn_days|earn_payments|earn_payouts|earn_stream_receipts|earn_traffic_slots|use_slots|use_days|use_hours|use_sessions|use_leases|sub_leases)\b/;
 const SLOW = process.platform === 'linux' ? 1 : 4;
+/** Reads that go through all of history by design, each with why (DB5). */
+const SCAN_ALLOWED: RegExp[] = [
+  // Lifetime totals, summed once at open and kept (earnings.ts totals()).
+  /SCAN earn_(slots|days) <- SELECT COALESCE\(SUM\(earned\), 0\) e, COALESCE\(SUM\(bytes\), 0\) b FROM earn_(slots|days)$/,
+  // Once at open: the day and hour totals checked against each other (usage.ts totalsInStep).
+  /SCAN use_(days|hours) <- SELECT COALESCE\(SUM\(rx\), 0\) rx, COALESCE\(SUM\(tx\), 0\) tx, COALESCE\(SUM\(mixed\), 0\) mixed, COALESCE\(SUM\(seconds\), 0\) seconds, COALESCE\(SUM\(sess/,
+  // Last paid slot per node: one index row per node-day (36,500 rows at 100 nodes a year), read by the node list.
+  /SCAN earn_days USING INDEX sqlite_autoindex_earn_days_1 <- SELECT node_id id, MAX\(last_slot\)/,
+  // Open sessions only: a partial index of the sessions still running.
+  /SCAN use_sessions USING INDEX idx_use_sessions_open </,
+  // Withdrawals: a few rows per node a month.
+  /SCAN earn_payouts /,
+  // Once a start: nodes with traffic before the usage ledger (usage.ts prepareUsage).
+  /SCAN earn_slots USING INDEX sqlite_autoindex_earn_slots_1 <- SELECT DISTINCT node_id id FROM earn_slots WHERE bytes > 0/,
+  // The months lists and their CSVs: all of history by definition, from the day and hour totals.
+  /\[(earnings months|months csv|usage months csv)\] SCAN (earn_days|use_days|use_hours)/,
+  // A time-zone change rebuilds the day totals from every slot: once per change.
+  /\[days rebuilt \(time zone change\)\] SCAN earn_slots/,
+];
 
 describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
   let tmp: string;
@@ -124,8 +146,9 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
   });
 
   it('stays under 300 MB (node samples trimmed to 32 days, one index on them; the rest is the ledger)', () => {
+    console.log(`[db-growth] ${fileMb.toFixed(1)} MB for ${NODES} nodes over ${DAYS} days: ${(fileMb / NODES).toFixed(1)} MB a node`);
     expect(fileMb).toBeGreaterThan(1);
-    expect(fileMb).toBeLessThan(300);
+    expect(fileMb).toBeLessThan(300 * SCALE);
   });
 
   it('opens with its earnings ready in 250 ms (the ledger sums on open)', async () => {
@@ -136,7 +159,7 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     e.earningsSummary({ range: '24h' }, NOW);
     const ms = performance.now() - t0;
     console.log(`[db-growth] first earnings read after open: ${ms.toFixed(0)} ms`);
-    expect(ms).toBeLessThan(250 * SLOW);
+    expect(ms).toBeLessThan(250 * SLOW * SCALE);
   });
 
   it('the Usage lists answer within 300 ms with 182,000 sessions on record (first page, deep page, each sort)', async () => {
@@ -157,9 +180,10 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
       return ms.sort((a, b) => a - b)[1];
     };
     const time = (what: string, run: () => unknown): void => {
+      const budget = 300 * SLOW * (what.includes(' all') || what === 'months' ? SCALE : Math.max(1, NODES / 20));
       let mid = middle(run);
-      if (mid > 300 * SLOW) mid = Math.min(mid, middle(run));
-      if (mid > 300 * SLOW) slow.push(`${what} ${mid.toFixed(0)} ms`);
+      if (mid > budget) mid = Math.min(mid, middle(run));
+      if (mid > budget) slow.push(`${what} ${mid.toFixed(0)} ms`);
       console.log(`[db-growth] ${what}: ${mid.toFixed(0)} ms`);
     };
     for (const range of ['24h', '30d', 'all'] as const) {
@@ -177,7 +201,7 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     // A day's users read only that day's sessions (before: every session on record, 240-290 ms).
     const t0 = performance.now();
     u.usageUsers({ range: '24h', filter: {} }, { limit: 50, offset: 0, sort: 'data' }, NOW);
-    expect(performance.now() - t0).toBeLessThan(50 * SLOW);
+    expect(performance.now() - t0).toBeLessThan(50 * SLOW * Math.max(1, NODES / 20));
   }, 300_000);
 
   it('the work of each minute finds its rows by index, never reading a growing table end to end', async () => {
@@ -414,4 +438,91 @@ describeMaybe(`database after ${DAYS} days of ${NODES} busy nodes`, () => {
     expect(ms).toBeLessThan(5_000 * SLOW);
     expect(wal).toBeLessThan(8);
   }, 300_000);
+
+  // ─── Every read of every screen, CLI and export at this size (DB4, DB5, DB9) ───
+  it('every screen, CLI read and export: each statement found by index, timed, and the memory it takes (data efficiency pass 3)', async () => {
+    const u = await import('../../src/main/services/usage');
+    const e = await import('../../src/main/services/earnings');
+    const m = await import('../../src/main/services/metrics');
+    const { readReportHistory } = await import('../../src/main/services/report-history');
+    const db = m.getDB()!;
+    const Database = require('better-sqlite3');
+    const prepare = Database.prototype.prepare;
+    const asked = new Map<string, string>();
+    let reading = '';
+    Database.prototype.prepare = function (sql: string, ...rest: unknown[]) {
+      const text = String(sql).replace(/\s+/g, ' ').trim();
+      if (!asked.has(text)) asked.set(text, reading);
+      return prepare.call(this, sql, ...rest);
+    };
+    const rssBefore = process.memoryUsage().rss;
+    const times: string[] = [];
+    const slow: string[] = [];
+    const time = async (what: string, run: () => unknown, budgetMs = 1_000): Promise<void> => {
+      reading = what;
+      const t0 = performance.now();
+      await run();
+      const ms = performance.now() - t0;
+      times.push(`${what} ${ms.toFixed(0)}`);
+      if (ms > budgetMs * SLOW * SCALE) slow.push(`${what} ${ms.toFixed(0)} ms`);
+    };
+    try {
+      for (const range of ['24h', '7d', '30d', '90d', 'all'] as const) {
+        await time(`earnings ${range}`, () => e.earningsSummary({ range }, NOW));
+        await time(`earnings by node ${range}`, () => e.earningsByNode(range, NOW));
+        await time(`payouts ${range}`, () => e.payoutList(range, NOW));
+        await time(`earnings csv ${range}`, () => e.earningsCsv(range, NOW), 3_000);
+        await time(`usage csv ${range}`, () => u.usageCsv({ range, filter: {} }, NOW), 3_000);
+        await time(`sessions csv ${range}`, () => u.usageSessionsCsv({ range, filter: {} }, NOW), 5_000);
+        await time(`users csv ${range}`, () => u.usageUsersCsv({ range, filter: {} }, NOW), 5_000);
+        for (const interval of ['hour', 'day', 'week', 'month'] as const) {
+          if (interval === 'hour' && range !== '24h' && range !== '7d') continue;
+          for (const report of ['usage', 'earnings'] as const) await time(`history ${report} ${range} ${interval}`, () => readReportHistory({ report, range, interval }, NOW), 3_000);
+        }
+      }
+      await time('earnings months', () => e.earningsMonths());
+      await time('months csv', () => e.monthsCsv());
+      await time('usage months csv', () => u.usageMonthsCsv());
+      await time('node page earnings 30d', () => e.earningsSummary({ range: '30d', nodeId: nodeId(5) }, NOW));
+      await time('node page usage all', () => u.usageSummary({ range: 'all', split: 'payment', measure: 'data', filter: { nodeId: [nodeId(5)] } }, NOW));
+      for (const w of ['1h', '24h', '7d', '30d'] as const) await time(`node history ${w}`, () => m.history(nodeId(5), w, NOW));
+      await time('served by day', () => u.servedByDay());
+      await time('days rebuilt (time zone change)', () => e.rebuildEarningsDays(), 10_000);
+      // Last: a node with all its history is removed (samples dropped, ledger marked).
+      await time('remove a node', () => (m.purgeNode(nodeId(NODES - 1)), e.markRemoved(nodeId(NODES - 1), NOW)), 2_000);
+    } finally {
+      Database.prototype.prepare = prepare;
+    }
+    const rssAfter = process.memoryUsage().rss;
+    const scans: string[] = [];
+    const sorts: string[] = [];
+    let explained = 0;
+    for (const [sql, by] of asked) {
+      if (!/^(SELECT|UPDATE|DELETE|INSERT[\s\S]*SELECT|WITH)/i.test(sql) || !GROWING.test(sql)) continue;
+      let plan: Array<{ detail: string }> | undefined;
+      for (let n = 0; n <= 32 && !plan; n++) {
+        try {
+          plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...new Array(n).fill(null)) as Array<{ detail: string }>;
+        } catch (err) {
+          if (!/parameter|bind|Too (few|many)|named|no such table/i.test((err as Error).message)) throw err;
+        }
+      }
+      if (!plan) continue;
+      explained += 1;
+      for (const p of plan) {
+        if (/^SCAN /.test(p.detail) && GROWING.test(p.detail)) scans.push(`[${by}] ${p.detail} <- ${sql.slice(0, 140)}`);
+        if (/TEMP B-TREE/.test(p.detail)) sorts.push(`[${by}] ${p.detail} <- ${sql.slice(0, 100)}`);
+      }
+    }
+    const pragma = (k: string): unknown => Object.values(db.prepare(`PRAGMA ${k}`).get() as object)[0];
+    console.log(`[db-growth] ${NODES} nodes, ${DAYS} days: ${times.join(' | ')}`);
+    console.log(`[db-growth] ${asked.size} statements, ${explained} on growing tables explained; RSS ${(rssBefore / 1_048_576).toFixed(0)} -> ${(rssAfter / 1_048_576).toFixed(0)} MB (mmap_size ${pragma('mmap_size')}, cache_size ${pragma('cache_size')})`);
+    console.log(`[db-growth] full reads of a growing table:\n  ${scans.join('\n  ') || 'none'}`);
+    console.log(`[db-growth] sorts outside an index:\n  ${sorts.join('\n  ') || 'none'}`);
+    expect(explained).toBeGreaterThan(10);
+    // No memory map (DB9): a mapped file grew the app's memory with the database and made no read faster.
+    expect(pragma('mmap_size')).toBe(0);
+    expect(slow).toEqual([]);
+    expect(scans.filter((x) => !SCAN_ALLOWED.some((a) => a.test(x)))).toEqual([]);
+  }, 1_800_000);
 });

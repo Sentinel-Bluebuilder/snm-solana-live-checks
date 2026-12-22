@@ -111,6 +111,43 @@ describeMaybe('metrics store', () => {
     expect(history('n2', '1h').length).toBe(0);
   });
 
+  it('removes a node with 30 days of samples in passes of a day: the first takes its recent samples off at once (data efficiency pass 3, DB4)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { getDB, history, purgeNode } = await import('../../src/main/services/metrics');
+      const db = getDB()!;
+      const add = db.prepare('INSERT INTO node_samples (node_id, ts, peers, bytes_in, bytes_out, earnings_udvpn, reachable) VALUES (?, ?, 0, 0, 0, 0, 1)');
+      const now = Date.now();
+      db.transaction(() => {
+        for (let t = now - 30 * 86_400_000; t <= now; t += 600_000) add.run('n9', t);
+      })();
+      const left = (): number => (db.prepare("SELECT COUNT(*) FROM node_samples WHERE node_id = 'n9'").pluck().get() as number);
+      const all = left();
+      let most = 0;
+      const del = db.prepare('SELECT 1').constructor.prototype;
+      const run = del.run;
+      del.run = function (this: { source: string }, ...args: unknown[]) {
+        const before = /^DELETE FROM node_samples/.test(this.source) ? left() : -1;
+        const out = run.apply(this, args);
+        if (before >= 0) most = Math.max(most, before - left());
+        return out;
+      };
+      try {
+        purgeNode('n9');
+        expect(history('n9', '24h')).toEqual([]);
+        await vi.runAllTimersAsync();
+      } finally {
+        del.run = run;
+      }
+      expect(left()).toBe(0);
+      // A day of 10-minute samples is 144 rows: no single delete takes the whole history.
+      expect(most).toBeLessThanOrEqual(145);
+      expect(all).toBeGreaterThan(4_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('filters out samples older than the window', async () => {
     const { recordSample, history } = await import('../../src/main/services/metrics');
     const old = Date.now() - 2 * 60 * 60 * 1000;
