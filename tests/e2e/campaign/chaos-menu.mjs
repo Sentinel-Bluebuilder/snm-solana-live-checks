@@ -5,7 +5,7 @@
 export const PAID_KINDS = new Set(['cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'twinDeploy', 'crashDump', 'engineDeploy', 'switchDuringDeploy']);
 // Rounds that open a test session (0.2 tDVPN escrow): after the deploys the lane's tDVPN is in bonds, and the app now
 // refuses the test plainly (rc8 run 50947100372: 21 such rounds failed on money the campaign locked itself).
-export const SESSION_KINDS = new Set(['session', 'receipts', 'killWithdraw', 'twinWithdraw', 'withdrawPartial']);
+export const SESSION_KINDS = new Set(['session', 'receipts', 'killWithdraw', 'twinWithdraw', 'withdrawPartial', 'claimAll']);
 
 async function affordable(kind, check) {
   try {

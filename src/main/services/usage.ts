@@ -504,9 +504,25 @@ export function recordUsage(nodeId: string, nowMs: number, sessions: readonly Us
     return true;
   } catch (err) {
     seenFirst = undefined;
-    log.warn('usage reading not saved', { id: nodeId, err: (err as Error).message });
+    notSaved(nodeId, err as Error);
     return false;
   }
+}
+
+/** One warning in 10 minutes with how many it stands for: a full disk failed every node every minute, 298 lines an hour (DB10). */
+const NOT_SAVED_EVERY_MS = 600_000;
+let notSavedAt = 0;
+let notSavedSince = 0;
+function notSaved(nodeId: string, err: Error): void {
+  const now = Date.now();
+  if (now - notSavedAt < NOT_SAVED_EVERY_MS) {
+    notSavedSince += 1;
+    log.debug('usage reading not saved', { id: nodeId, err: err.message });
+    return;
+  }
+  log.warn('usage reading not saved', { id: nodeId, err: err.message, alsoSinceLast: notSavedSince });
+  notSavedAt = now;
+  notSavedSince = 0;
 }
 
 /** A session closed this long ago is not labelled any more: what it filed while waiting for one can go. */

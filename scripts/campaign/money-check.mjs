@@ -96,7 +96,7 @@ export function campaignLaneOf(memoText, campaign, others) {
 export function isTopUp({ memo, wallet, campaign, feePayer, solDelta, dvpnDelta, sig = null, ownerTopUps = null }) {
   const vouched = memo === 'snm-campaign gather' || (!!sig && !!ownerTopUps?.has(sig));
   return vouched && !!campaign && wallet === campaign && feePayer !== wallet
-    && solDelta > 0 && dvpnDelta >= 0n;
+    && solDelta >= 0 && dvpnDelta >= 0n && (solDelta > 0 || dvpnDelta > 0n);
 }
 
 /** Transfers out of the campaign wallet the owner ordered, signature -> receiving address (owner-top-ups.json). */

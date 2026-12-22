@@ -79,6 +79,9 @@ describe('an owner top-up into the campaign wallet', () => {
 
   it('a gather transfer that only adds SOL to the campaign wallet is a top-up', () => {
     expect(isTopUp(base)).toBe(true);
+    // tDVPN only, sent by the funder (12-22: lanes waited for tDVPN): the wallet's SOL does not move.
+    expect(isTopUp({ ...base, solDelta: 0, dvpnDelta: 100_000_000n })).toBe(true);
+    expect(isTopUp({ ...base, solDelta: 0, dvpnDelta: 0n })).toBe(false);
   });
   it('money leaving, a fee paid by the wallet, tDVPN leaving, another memo or another wallet: not a top-up', () => {
     expect(isTopUp({ ...base, solDelta: -5000 })).toBe(false);

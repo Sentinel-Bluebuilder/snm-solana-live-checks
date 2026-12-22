@@ -57,7 +57,7 @@ describe('chaos lane: rounds that open a test session', () => {
   const WITH_SESSIONS = [...MENU, 'session', 'receipts', 'killWithdraw', 'twinWithdraw', 'withdrawPartial'];
 
   it('names the rounds that open a session', () => {
-    expect([...SESSION_KINDS].sort()).toEqual(['killWithdraw', 'receipts', 'session', 'twinWithdraw', 'withdrawPartial']);
+    expect([...SESSION_KINDS].sort()).toEqual(['claimAll', 'killWithdraw', 'receipts', 'session', 'twinWithdraw', 'withdrawPartial']);
   });
 
   it('swaps a session round for a free one when the lane cannot pay the escrow', async () => {

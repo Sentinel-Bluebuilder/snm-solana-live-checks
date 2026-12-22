@@ -482,13 +482,12 @@ const ACTIONS = {
       if (!problem && file === 'store.json' && !readdirSync(dir).some((f) => f.startsWith('store.json.damaged-'))) {
         problem = 'the damaged store.json was not kept aside';
       }
-      // P10: garbage in the earnings ledger (metrics/*.sqlite) left it off for good. Now it is moved aside and a new
-      // one started: earnings must answer and the damaged file must be kept.
+      // P10: a damaged earnings ledger (metrics/*.sqlite) is kept as it is and told to the page as a failure (C8 of the
+      // Earnings plan: "0 earned" would be a wrong figure). Earnings must answer or refuse in a sentence, never hang.
       if (!problem && file.startsWith('metrics') && file.endsWith('.sqlite')) {
         const e = await call('earnings.summary', 120_000).then(() => 'ok', (err) => err.message);
-        if (e !== 'ok') problem = `earnings did not answer after the ledger damage: ${String(e).slice(0, 120)}`;
-        const kept = readdirSync(path.join(dir, 'metrics')).some((f) => f.includes('.damaged-'));
-        if (!problem && how === 'garbage' && !kept) problem = 'the damaged ledger was not moved aside (it stays off for good)';
+        if (/timed? ?out/i.test(e)) problem = 'earnings got no answer after the ledger damage';
+        else if (e !== 'ok' && /\n|^\s*at\s|SQLITE_/.test(e)) problem = `earnings refused with raw text after the ledger damage: ${String(e).slice(0, 120)}`;
       }
     } catch (err) {
       problem = `the app did not come back: ${err.message}`;
@@ -559,6 +558,66 @@ const ACTIONS = {
     const left = Math.round((w0 - w1) * 1e6);
     assert(got === 1 && left === 1, `double click on Confirm and send: the node key got ${got / 1e6}, the wallet lost ${left / 1e6} (want 0.000001 once)`);
     return 'double click on "Confirm and send" in the window: 0.000001 tDVPN left once';
+  },
+  // A6/E3/P5/P7 (memory/TEST-LIST.md): Claim all through the window, its Withdraw confirm double-clicked. Every live node
+  // with earnings (a paid session first where there are none) is withdrawn exactly once: wallet + earnings + node keys
+  // conserved, every node's earnings 0 after, the wallet up by their sum, and the window says how many it withdrew.
+  async claimAll() {
+    const nodes = live.slice(0, 4);
+    if (nodes.length < 2) return 'skipped: fewer than 2 live nodes (checked)';
+    for (const id of nodes) {
+      if (!(Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0) > 0)) await ACTIONS.session(id);
+    }
+    const list = await call('nodes.list');
+    const keys = nodes.map((id) => list.find((x) => x.id === id)?.operatorAddress);
+    assert(keys.every(Boolean), 'a node has no key address');
+    const total = async () => {
+      const wallet = (await money()).dvpn;
+      let revenue = 0;
+      let key = 0;
+      for (const [i, id] of nodes.entries()) {
+        revenue += Number((await call(`nodes.status ${id}`, 120_000))?.revenueDVPN ?? 0);
+        key += await tokenBalance(keys[i]);
+      }
+      return { wallet, revenue, key };
+    };
+    const before = await total();
+    assert(before.revenue > 0, 'no earnings to claim after paid sessions');
+    const page = await attachWhere(9333, '!!window.api && !!document.querySelector(".nav-item")', { ms: 60_000, what: 'the app window', width: 1280, height: 720 });
+    const t = journey({ page, outDir: process.env.RUNNER_TEMP || '.', size: 'lane' });
+    let said = '';
+    try {
+      for (let i = 0; i < 10; i++) {
+        const shut = await page.js(`(${closeCovers})(document)`);
+        if (shut === 'none') break;
+        assert(shut === 'closed', `the window could not be uncovered (${shut})`);
+        await sleep(800);
+      }
+      await t.click('Earnings', { sel: '.nav-item' });
+      await t.until(`!!document.querySelector('.claim-button:not([disabled])')`, 'Claim all enabled', 120_000);
+      await t.click('Claim all', { sel: '.claim-button' });
+      await t.until(`!!document.querySelector('.confirm[role=alertdialog]')`, 'the Withdraw question', 10_000);
+      const box = await t.locate('Withdraw', { within: '.confirm[role=alertdialog]', sel: 'button' });
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      for (const clickCount of [1, 2]) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount });
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount });
+      }
+      await t.until(`[...document.querySelectorAll('.toast')].some((e) => /Withdrew/.test(e.textContent))`, 'the Claim all result', 15 * 60_000);
+      said = await page.js(`[...document.querySelectorAll('.toast')].map((e) => e.textContent.trim()).find((x) => /Withdrew/.test(x)) ?? ''`);
+    } finally {
+      page.close?.();
+    }
+    await sleep(20_000);
+    const after = await total();
+    const sum = (x) => x.wallet + x.revenue + x.key;
+    assert(Math.abs(sum(after) - sum(before)) < 1e-6, `Claim all: tDVPN not conserved ${JSON.stringify(before)} → ${JSON.stringify(after)}`);
+    assert(after.revenue < 1e-6 && after.key < 1e-6, `Claim all left ${after.revenue} earned and ${after.key} on node keys (said "${said}")`);
+    assert(Math.abs(after.wallet - before.wallet - before.revenue - before.key) < 1e-6, `wallet ${before.wallet} → ${after.wallet}, expected +${before.revenue + before.key}`);
+    assert(/Withdrew .* from \d+ node/.test(said) && !/failed/.test(said), `the window said "${said}"`);
+    for (const id of nodes) await waitStatus(id, 'online', 300_000);
+    return `Claim all over ${nodes.length} nodes, Withdraw double-clicked: +${(after.wallet - before.wallet).toFixed(6)} tDVPN once; window: "${said.slice(0, 80)}"`;
   },
   // J9 (memory/TEST-LIST.md): the window and the CLI give the same answer for the same read, back to back: the wallet,
   // every node's record and the earnings summary (top-level numbers). Moving values (times, ages) are left out.
@@ -1472,7 +1531,7 @@ const ACTIONS = {
 };
 // Weighted: sessions and app kills are the slow ones.
 const MENU = ['restart', 'stopStart', 'pricing', 'reads', 'reads', 'dockerKill', 'withdraw', 'session', 'appKill', 'pricing',
-  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'emptyWallet', 'killRemove', 'killWithdraw', 'killSend'];
+  'cancelDeploy', 'cutDeploy', 'killFund', 'killOpen', 'killOpened', 'killEarly', 'sixProtocols', 'damageFile', 'rpcFault', 'twinWithdraw', 'twinDeploy', 'crashDump', 'withdrawPartial', 'receipts', 'sendEdges', 'offlineStart', 'diskFull', 'engineOff', 'windowDoubleSend', 'windowVsCli', 'switchDuringDeploy', 'switchDuringRemove', 'readOnlyProfile', 'staleSend', 'longHistory', 'emptyWallet', 'killRemove', 'killWithdraw', 'killSend', 'claimAll'];
 for (const k of ONLY) if (!(k in ACTIONS)) throw new Error(`--menu: unknown round ${k}; known: ${Object.keys(ACTIONS).join(',')}`);
 const DRAW = ONLY.length ? ONLY : MENU;
 

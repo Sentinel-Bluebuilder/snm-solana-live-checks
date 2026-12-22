@@ -247,6 +247,15 @@ function containerStats() {
       } catch (err) {
         rows[name].logBytes = 'unreadable: ' + err.message.split('\n')[0].slice(0, 80);
       }
+      // The node's own database (DB12): its growth against the sessions served, for the 128 MB copy cut-off and the
+      // 64 MB/h copy budget of node-records.ts. Test clients have no /root/.dvpnd and are skipped.
+      try {
+        const sizes = execFileSync('docker', ['exec', name, 'sh', '-c', 'cd /root/.dvpnd 2>/dev/null || exit 0; for f in data.db data.db-wal; do [ -f $f ] && wc -c < $f || echo 0; done'],
+          { encoding: 'utf8', timeout: 20_000 }).trim().split(/\s+/).filter(Boolean).map(Number);
+        if (sizes.length === 2) Object.assign(rows[name], { nodeDbBytes: sizes[0], nodeWalBytes: sizes[1] });
+      } catch (err) {
+        rows[name].nodeDbBytes = 'unreadable: ' + err.message.split('\n')[0].slice(0, 80);
+      }
     }
     return rows;
   } catch (err) {
